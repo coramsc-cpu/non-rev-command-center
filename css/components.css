@@ -3596,3 +3596,64 @@ input[type="date"]:hover::-webkit-calendar-picker-indicator {
   font-weight: 800;
   white-space: nowrap;
 }
+
+/* ===== ROUTE FLIGHT SEARCH ACTION ROW & FILTERABLE PICKER ===== */
+.lookup-action-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 6px;
+  align-items: stretch;
+}
+
+.lookup-action-row .lookup-btn {
+  min-height: var(--touch-min);
+  padding: 0 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+@media (max-width: 520px) {
+  .lookup-action-row {
+    grid-template-columns: 1fr 1fr;
+  }
+  .lookup-action-row input[type="date"] {
+    grid-column: 1 / -1;
+  }
+}
+
+.lookup-choices__filters {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.lookup-filter-chip {
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(15, 23, 42, 0.85);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.14s, background 0.14s, color 0.14s;
+}
+
+.lookup-filter-chip:hover {
+  border-color: var(--cyan-border);
+  color: var(--text-primary);
+}
+
+.lookup-filter-chip.is-active {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: var(--cyan);
+  color: #f0f9ff;
+}
+
+.lookup-choices__list--scroll {
+  max-height: 230px;
+  overflow-y: auto;
+  padding-right: 2px;
+}

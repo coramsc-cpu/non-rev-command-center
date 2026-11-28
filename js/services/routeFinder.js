@@ -354,6 +354,107 @@ export async function discoverRouteOptions(origin, dest, depDate, carrierFilter 
 }
 
 /**
+ * Fast AeroDataBox single-corridor nonstop flight search for Origin + Destination + Date.
+ * Queries only the origin's two 12-hour departure FIDS windows (2 API calls) and returns
+ * every matching nonstop flight sorted chronologically with `scheduleSource: 'aerodatabox'`.
+ */
+export async function searchRouteFlights(
+  origin,
+  dest,
+  depDate,
+  { rapidApiKey = '', feedConfig = '' } = {}
+) {
+  const orig = String(origin || '').trim().toUpperCase();
+  const dst = String(dest || '').trim().toUpperCase();
+  const cleanDate = normalizeDateISO(depDate);
+  const key = String(rapidApiKey || '').trim();
+
+  if (orig.length !== 3 || dst.length !== 3 || orig === dst) {
+    return {
+      ok: false,
+      flights: [],
+      error: 'Enter distinct 3-letter Origin and Destination IATA codes (e.g. SEA and DTW).'
+    };
+  }
+  if (!cleanDate) {
+    return {
+      ok: false,
+      flights: [],
+      error: 'Select a Departure Date first.'
+    };
+  }
+  if (!key) {
+    return {
+      ok: false,
+      needsKey: true,
+      flights: [],
+      error: 'No live flights returned from AeroDataBox — verify RapidAPI key or date'
+    };
+  }
+
+  const [depAm, depPm] = await Promise.all([
+    fetchFidsWindow(orig, `${cleanDate}T00:00`, `${cleanDate}T11:59`, 'Departure', key, feedConfig),
+    fetchFidsWindow(orig, `${cleanDate}T12:00`, `${cleanDate}T23:59`, 'Departure', key, feedConfig)
+  ]);
+
+  if (!depAm.ok && !depPm.ok) {
+    return {
+      ok: false,
+      needsKey: Boolean(depAm.authError || depPm.authError),
+      flights: [],
+      error: depAm.authError || depPm.authError
+        ? 'RapidAPI key rejected (401/403). Check your AeroDataBox key in Schedule API settings.'
+        : 'No live flights returned from AeroDataBox — verify RapidAPI key or date'
+    };
+  }
+
+  const verifiedAt = new Date().toISOString();
+  const seen = new Set();
+  const allDepartures = [
+    ...(depAm.ok ? parseFidsResponse(depAm.data, orig, 'Departure') : []),
+    ...(depPm.ok ? parseFidsResponse(depPm.data, orig, 'Departure') : [])
+  ];
+
+  const flights = allDepartures
+    .filter((f) => f.origin === orig && f.dest === dst)
+    .filter((f) => {
+      const k = `${f.compact}|${f.depDate}|${f.dep}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    })
+    .sort((a, b) => (a.dep || '').localeCompare(b.dep || ''))
+    .map((f) => ({
+      ...f,
+      flightNumber: f.flight,
+      depTime: f.dep,
+      arrTime: f.arr,
+      depDate: f.depDate || cleanDate,
+      arrDate: f.arrDate || addDaysISO(f.depDate || cleanDate, f.dayOffset || 0),
+      source: 'aerodatabox',
+      scheduleSource: 'aerodatabox',
+      verifiedAt
+    }));
+
+  if (flights.length === 0) {
+    return {
+      ok: false,
+      flights: [],
+      error: `No nonstop AeroDataBox flights found for ${orig} → ${dst} on ${cleanDate}. Try Multi-Leg or Auto-Build Routes for 1-stop connections.`
+    };
+  }
+
+  return {
+    ok: true,
+    origin: orig,
+    dest: dst,
+    depDate: cleanDate,
+    verifiedAt,
+    flights
+  };
+}
+
+/**
  * Convert selected discovered route options into Plan A–D leg objects.
  * Guarantees every leg has null seat/standby counts (no fake numbers ever injected)
  * and scheduleSource: 'aerodatabox' with an ISO verifiedAt timestamp.

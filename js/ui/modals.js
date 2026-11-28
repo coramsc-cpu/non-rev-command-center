@@ -8,6 +8,7 @@
 import { formatSyncTimestamp, isSyncConfigured } from '../services/gistSync.js';
 import { evaluateTripBranches, verdictClass } from '../engine/scoring.js';
 import { formatSegmentChoiceText, addDaysISO } from '../services/flightSchedule.js';
+import { matchesCarrierFilter } from '../services/routeFinder.js';
 import { normalizeTripType } from '../data/presets.js';
 import { escapeHtml } from './builder.js';
 import { normalizeDateISO } from './datePicker.js';
@@ -47,7 +48,15 @@ export function createExtraLegCardHtml({
       </div>
       <div class="form-grid form-grid--2">
         <div class="field">
-          <label class="field__label">Flight #</label>
+          <label class="field__label">Origin (IATA)</label>
+          <input class="input input--mono" type="text" maxlength="4" data-extra-field="origin" value="${escapeHtml(defaultOrigin)}" placeholder="${role === 'return' ? 'Auto (Outbound Dest)' : 'Auto (Leg ' + (legNumber - 1) + ' Dest)'}" />
+        </div>
+        <div class="field">
+          <label class="field__label">Destination (IATA)</label>
+          <input class="input input--mono" type="text" maxlength="4" data-extra-field="dest" value="${escapeHtml(defaultDest)}" placeholder="${role === 'return' ? 'Auto (Outbound Origin)' : 'Auto (Final Dest)'}" />
+        </div>
+        <div class="field">
+          <label class="field__label">Flight # <span class="muted">(optional)</span></label>
           <input class="input input--mono" type="text" data-extra-field="flight" placeholder="${role === 'return' ? 'e.g. AS 313, DL 813' : 'e.g. AS 622, JL 1'}" />
         </div>
         <div class="field">
@@ -55,27 +64,22 @@ export function createExtraLegCardHtml({
           <input class="input input--mono" type="text" maxlength="6" data-extra-field="carrier" placeholder="Auto (AS / DL / JL)" />
         </div>
         <div class="field field--full">
-          <label class="field__label">Dep Date &amp; Schedule Lookup</label>
-          <div class="lookup-date-row">
+          <label class="field__label">Dep Date &amp; AeroDataBox Search</label>
+          <div class="lookup-action-row">
             <input class="input input--mono input--date" type="date" data-extra-field="depDate" value="${escapeHtml(defaultDepDate)}" />
-            <button class="btn btn--primary btn--sm lookup-btn" type="button" data-extra-action="lookup" title="Look up flight times, arrival date, route, and aircraft via AeroDataBox">
+            <button class="btn btn--accent btn--sm lookup-btn" type="button" data-extra-action="route-search" title="Find all AeroDataBox flights matching Origin → Dest on this date">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="11" cy="11" r="7"/>
                 <path d="M21 21l-4.35-4.35"/>
               </svg>
-              <span>Lookup</span>
+              <span>Find Flights</span>
+            </button>
+            <button class="btn btn--primary btn--sm lookup-btn" type="button" data-extra-action="lookup" title="Look up exact Flight # on this date">
+              <span>Flight #</span>
             </button>
           </div>
           <div class="lookup-status" data-extra-status aria-live="polite"></div>
           <div class="lookup-choices hidden" data-extra-choices aria-live="polite"></div>
-        </div>
-        <div class="field">
-          <label class="field__label">Origin (IATA)</label>
-          <input class="input input--mono" type="text" maxlength="4" data-extra-field="origin" value="${escapeHtml(defaultOrigin)}" placeholder="${role === 'return' ? 'Auto (Outbound Dest)' : 'Auto (Leg ' + (legNumber - 1) + ' Dest)'}" />
-        </div>
-        <div class="field">
-          <label class="field__label">Destination (IATA)</label>
-          <input class="input input--mono" type="text" maxlength="4" data-extra-field="dest" value="${escapeHtml(defaultDest)}" placeholder="${role === 'return' ? 'Auto (Outbound Origin)' : 'Auto (Final Dest)'}" />
         </div>
         <div class="field">
           <label class="field__label">Aircraft Type</label>
@@ -249,6 +253,87 @@ export function renderLookupSegmentPicker(
         if (!Number.isNaN(idx) && segments[idx]) {
           onSelect(segments[idx], idx);
         }
+      });
+    });
+  }
+}
+
+/**
+ * Render filterable AeroDataBox Origin -> Dest flight picker inside + New Trip
+ * (shows all matching flights for Origin, Dest & Date with instant carrier filter chips).
+ */
+export function renderRouteFlightPicker(
+  containerEl,
+  flights = [],
+  {
+    selectedKey = '',
+    origin = '',
+    dest = '',
+    depDate = '',
+    activeFilter = 'all',
+    onFilterChange = null,
+    onSelect = null
+  } = {}
+) {
+  if (!containerEl) return;
+  if (!Array.isArray(flights) || flights.length === 0) {
+    containerEl.innerHTML = '';
+    containerEl.classList.add('hidden');
+    return;
+  }
+
+  const allCount = flights.length;
+  const alaskaCount = flights.filter((f) => matchesCarrierFilter(f.carrier, 'alaska')).length;
+  const owCount = flights.filter((f) => matchesCarrierFilter(f.carrier, 'oneworld_zed')).length;
+  const visible = flights.filter((f) => matchesCarrierFilter(f.carrier, activeFilter));
+
+  containerEl.classList.remove('hidden');
+  containerEl.innerHTML = `
+    <div class="lookup-choices__header">
+      <span class="lookup-choices__title">MATCHING FLIGHTS: ${escapeHtml(origin)} → ${escapeHtml(dest)} (${visible.length}/${allCount})</span>
+      <span class="lookup-choices__hint">${escapeHtml(depDate)} • Click any flight to fill</span>
+    </div>
+    <div class="lookup-choices__filters" role="group" aria-label="Filter flights by airline">
+      <button type="button" class="lookup-filter-chip ${activeFilter === 'all' ? 'is-active' : ''}" data-rf-filter="all">All (${allCount})</button>
+      <button type="button" class="lookup-filter-chip ${activeFilter === 'alaska' ? 'is-active' : ''}" data-rf-filter="alaska">Alaska (${alaskaCount})</button>
+      <button type="button" class="lookup-filter-chip ${activeFilter === 'oneworld_zed' ? 'is-active' : ''}" data-rf-filter="oneworld_zed">OneWorld/ZED (${owCount})</button>
+    </div>
+    <div class="lookup-choices__list lookup-choices__list--scroll" role="listbox" aria-label="AeroDataBox flights for ${escapeHtml(origin)} to ${escapeHtml(dest)}">
+      ${visible.length === 0
+        ? '<div class="muted" style="font-size:11.5px;padding:6px 4px;">No flights match this airline filter — click "All" above to see every carrier.</div>'
+        : visible.map((seg) => {
+          const key = `${seg.compact}|${seg.depDate}|${seg.dep}`;
+          const isSel = selectedKey && key === selectedKey;
+          const summary = formatSegmentChoiceText(seg);
+          return `
+            <button
+              type="button"
+              class="lookup-choice-btn ${isSel ? 'is-selected' : ''}"
+              data-route-flight-key="${escapeHtml(key)}"
+              role="option"
+              aria-selected="${isSel}"
+            >
+              <span class="lookup-choice-btn__main mono">${escapeHtml(summary)}</span>
+              <span class="lookup-choice-btn__tag">${isSel ? '✓ SELECTED' : 'SELECT'}</span>
+            </button>
+          `;
+        }).join('')}
+    </div>
+  `;
+
+  if (typeof onFilterChange === 'function') {
+    containerEl.querySelectorAll('[data-rf-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => onFilterChange(btn.dataset.rfFilter));
+    });
+  }
+
+  if (typeof onSelect === 'function') {
+    const byKey = new Map(visible.map((s) => [`${s.compact}|${s.depDate}|${s.dep}`, s]));
+    containerEl.querySelectorAll('[data-route-flight-key]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.routeFlightKey;
+        const seg = byKey.get(key);
+        if (seg) onSelect(seg, key);
       });
     });
   }
@@ -511,9 +596,13 @@ export function openNewTripModal(defaultHomeBase = 'SEA') {
   }
 
   dialog.showModal();
-  const flightEl = document.getElementById('new-trip-flight');
-  if (flightEl && typeof flightEl.focus === 'function') {
-    flightEl.focus();
+  const originEl = document.getElementById('new-trip-origin');
+  if (originEl) {
+    if (!originEl.value) originEl.value = defaultHomeBase === 'PAE' ? 'PAE' : 'SEA';
+  }
+  const destEl = document.getElementById('new-trip-dest');
+  if (destEl && typeof destEl.focus === 'function') {
+    destEl.focus();
   }
 }
 

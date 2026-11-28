@@ -489,8 +489,17 @@
         <div id="new-trip-leg1-heading" class="modal-section-label">2. FIRST FLIGHT LEG (PLAN A — AERODATABOX LOOKUP) [OUTBOUND]</div>
         <div class="form-grid form-grid--2">
           <div class="field">
-            <label class="field__label" for="new-trip-flight">Flight #</label>
-            <input id="new-trip-flight" class="input input--mono" type="text" placeholder="e.g. AS 313, AS 622, DL 167" />
+            <label class="field__label" for="new-trip-origin">Origin (IATA)</label>
+            <input id="new-trip-origin" class="input input--mono" type="text" maxlength="4" placeholder="e.g. SEA" />
+          </div>
+          <div class="field">
+            <label class="field__label" for="new-trip-dest">Destination (IATA)</label>
+            <input id="new-trip-dest" class="input input--mono" type="text" maxlength="4" placeholder="e.g. DTW / HND" />
+          </div>
+
+          <div class="field">
+            <label class="field__label" for="new-trip-flight">Flight # <span class="muted">(optional if searching route)</span></label>
+            <input id="new-trip-flight" class="input input--mono" type="text" placeholder="e.g. AS 313, DL 167" />
           </div>
           <div class="field">
             <label class="field__label" for="new-trip-carrier">Carrier</label>
@@ -498,28 +507,22 @@
           </div>
 
           <div class="field field--full">
-            <label class="field__label" for="new-trip-start-date">Dep Date &amp; Schedule Lookup</label>
-            <div class="lookup-date-row">
+            <label class="field__label" for="new-trip-start-date">Dep Date &amp; AeroDataBox Search</label>
+            <div class="lookup-action-row">
               <input id="new-trip-start-date" class="input input--mono input--date" type="date" />
-              <button id="btn-new-trip-lookup" class="btn btn--primary btn--sm lookup-btn" type="button" title="Look up departure/arrival times, date rollover, route, and aircraft via AeroDataBox">
+              <button id="btn-new-trip-route-search" class="btn btn--accent btn--sm lookup-btn" type="button" title="Find all AeroDataBox flights matching Origin → Destination on Dep Date">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <circle cx="11" cy="11" r="7"/>
                   <path d="M21 21l-4.35-4.35"/>
                 </svg>
-                <span>Lookup</span>
+                <span>Find Flights</span>
+              </button>
+              <button id="btn-new-trip-lookup" class="btn btn--primary btn--sm lookup-btn" type="button" title="Look up exact Flight # on Dep Date (or search Origin → Dest if Flight # is blank)">
+                <span>Flight #</span>
               </button>
             </div>
             <div id="new-trip-lookup-status" class="lookup-status" aria-live="polite"></div>
             <div id="new-trip-lookup-choices" class="lookup-choices hidden" aria-live="polite"></div>
-          </div>
-
-          <div class="field">
-            <label class="field__label" for="new-trip-origin">Origin (IATA)</label>
-            <input id="new-trip-origin" class="input input--mono" type="text" maxlength="4" placeholder="Auto (SEA)" />
-          </div>
-          <div class="field">
-            <label class="field__label" for="new-trip-dest">Destination (IATA)</label>
-            <input id="new-trip-dest" class="input input--mono" type="text" maxlength="4" placeholder="Auto (DTW / HND)" />
           </div>
 
           <div class="field">

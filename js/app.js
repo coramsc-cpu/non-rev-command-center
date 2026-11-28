@@ -39,7 +39,8 @@ import {
 } from './services/flightSchedule.js';
 import {
   discoverRouteOptions,
-  buildPlanLegsFromDiscovery
+  buildPlanLegsFromDiscovery,
+  searchRouteFlights
 } from './services/routeFinder.js';
 import { fetchCombinedAviationWeather } from './services/weather.js';
 import { startAviationClock } from './ui/clock.js';
@@ -65,6 +66,7 @@ import {
   openTripManagerModal,
   isDefaultBranchPlaceholder,
   renderLookupSegmentPicker,
+  renderRouteFlightPicker,
   getTripTypeMeta,
   nextTripType,
   setNewTripModalType,
@@ -1527,9 +1529,14 @@ function wireEvents() {
     const depDateVal = normalizeDateISO(depDateInput?.value);
 
     if (!flightVal) {
+      const origVal = String(originInput?.value || '').trim().toUpperCase();
+      const destVal = String(destInput?.value || '').trim().toUpperCase();
+      if (overwrite && origVal.length === 3 && destVal.length === 3) {
+        return runExtraLegRouteSearch(card);
+      }
       if (overwrite && statusEl) {
         statusEl.className = 'lookup-status lookup-status--miss';
-        statusEl.textContent = 'Enter a Flight # first (e.g. AS 313, AS 622, or DL 167)';
+        statusEl.textContent = 'Enter Origin & Destination (click Find Flights) or enter a Flight #';
       }
       renderLookupSegmentPicker(choicesEl, []);
       return;
@@ -1673,6 +1680,185 @@ function wireEvents() {
     syncExtraLegsFromLeg1();
   }
 
+  async function runExtraLegRouteSearch(card) {
+    if (!card) return;
+    const originInput = card.querySelector('[data-extra-field="origin"]');
+    const destInput = card.querySelector('[data-extra-field="dest"]');
+    const depDateInput = card.querySelector('[data-extra-field="depDate"]');
+    const statusEl = card.querySelector('[data-extra-status]');
+    const choicesEl = card.querySelector('[data-extra-choices]');
+    const searchBtn = card.querySelector('[data-extra-action="route-search"]');
+
+    const orig = String(originInput?.value || '').trim().toUpperCase();
+    const dst = String(destInput?.value || '').trim().toUpperCase();
+    const depDateVal = normalizeDateISO(depDateInput?.value);
+
+    if (orig.length !== 3 || dst.length !== 3 || orig === dst) {
+      if (statusEl) {
+        statusEl.className = 'lookup-status lookup-status--miss';
+        statusEl.textContent = 'Enter 3-letter Origin and Destination IATA codes first (e.g. DTW and SEA).';
+      }
+      renderRouteFlightPicker(choicesEl, []);
+      return;
+    }
+    if (!depDateVal) {
+      if (statusEl) {
+        statusEl.className = 'lookup-status lookup-status--miss';
+        statusEl.textContent = 'Select a Departure Date first.';
+      }
+      renderRouteFlightPicker(choicesEl, []);
+      return;
+    }
+
+    if (statusEl) {
+      statusEl.className = 'lookup-status lookup-status--busy';
+      statusEl.textContent = `Searching AeroDataBox flights for ${orig} → ${dst} on ${depDateVal}...`;
+    }
+    if (searchBtn) searchBtn.disabled = true;
+
+    const res = await searchRouteFlights(orig, dst, depDateVal, {
+      rapidApiKey: scheduleApiConfig.rapidApiKey || state.rapidApiKey || '',
+      feedConfig
+    });
+    if (searchBtn) searchBtn.disabled = false;
+
+    if (!res.ok || !res.flights.length) {
+      renderRouteFlightPicker(choicesEl, []);
+      if (statusEl) {
+        statusEl.className = 'lookup-status lookup-status--miss';
+        statusEl.textContent = res.error || 'No live flights returned from AeroDataBox — verify RapidAPI key or date';
+      }
+      return;
+    }
+
+    let currentFilter = 'all';
+    let selectedKey = '';
+
+    const rerenderPicker = () => {
+      renderRouteFlightPicker(choicesEl, res.flights, {
+        selectedKey,
+        origin: res.origin,
+        dest: res.dest,
+        depDate: res.depDate,
+        activeFilter: currentFilter,
+        onFilterChange(nextFilter) {
+          currentFilter = nextFilter;
+          rerenderPicker();
+        },
+        onSelect(seg, key) {
+          selectedKey = key;
+          applySegmentToExtraLegCard(card, seg, {
+            overwrite: true,
+            resultSource: 'aerodatabox',
+            resultVerifiedAt: seg.verifiedAt || res.verifiedAt
+          });
+          if (!state.learnedSchedules) state.learnedSchedules = {};
+          recordLearnedSchedule(state.learnedSchedules, seg);
+          rerenderPicker();
+          if (statusEl) {
+            statusEl.className = 'lookup-status lookup-status--ok';
+            statusEl.textContent = `${formatScheduleSuccessSummary(seg)} (click another flight to switch)`;
+          }
+        }
+      });
+    };
+
+    if (statusEl) {
+      statusEl.className = 'lookup-status lookup-status--ok';
+      statusEl.textContent = `Found ${res.flights.length} AeroDataBox flight${res.flights.length === 1 ? '' : 's'} for ${res.origin} → ${res.dest} — click one to select:`;
+    }
+    rerenderPicker();
+  }
+
+  async function runNewTripRouteSearch() {
+    const originInput = document.getElementById('new-trip-origin');
+    const destInput = document.getElementById('new-trip-dest');
+    const depDateInput = document.getElementById('new-trip-start-date');
+    const statusEl = document.getElementById('new-trip-lookup-status');
+    const choicesEl = document.getElementById('new-trip-lookup-choices');
+    const searchBtn = document.getElementById('btn-new-trip-route-search');
+
+    const orig = String(originInput?.value || '').trim().toUpperCase();
+    const dst = String(destInput?.value || '').trim().toUpperCase();
+    const depDateVal = normalizeDateISO(depDateInput?.value);
+
+    if (orig.length !== 3 || dst.length !== 3 || orig === dst) {
+      if (statusEl) {
+        statusEl.className = 'lookup-status lookup-status--miss';
+        statusEl.textContent = 'Enter 3-letter Origin and Destination IATA codes first (e.g. SEA and DTW).';
+      }
+      renderRouteFlightPicker(choicesEl, []);
+      return;
+    }
+    if (!depDateVal) {
+      if (statusEl) {
+        statusEl.className = 'lookup-status lookup-status--miss';
+        statusEl.textContent = 'Select a Departure Date first.';
+      }
+      renderRouteFlightPicker(choicesEl, []);
+      return;
+    }
+
+    if (statusEl) {
+      statusEl.className = 'lookup-status lookup-status--busy';
+      statusEl.textContent = `Searching AeroDataBox flights for ${orig} → ${dst} on ${depDateVal}...`;
+    }
+    if (searchBtn) searchBtn.disabled = true;
+
+    const res = await searchRouteFlights(orig, dst, depDateVal, {
+      rapidApiKey: scheduleApiConfig.rapidApiKey || state.rapidApiKey || '',
+      feedConfig
+    });
+    if (searchBtn) searchBtn.disabled = false;
+
+    if (!res.ok || !res.flights.length) {
+      renderRouteFlightPicker(choicesEl, []);
+      if (statusEl) {
+        statusEl.className = 'lookup-status lookup-status--miss';
+        statusEl.textContent = res.error || 'No live flights returned from AeroDataBox — verify RapidAPI key or date';
+      }
+      return;
+    }
+
+    let currentFilter = 'all';
+    let selectedKey = '';
+
+    const rerenderPicker = () => {
+      renderRouteFlightPicker(choicesEl, res.flights, {
+        selectedKey,
+        origin: res.origin,
+        dest: res.dest,
+        depDate: res.depDate,
+        activeFilter: currentFilter,
+        onFilterChange(nextFilter) {
+          currentFilter = nextFilter;
+          rerenderPicker();
+        },
+        onSelect(seg, key) {
+          selectedKey = key;
+          applySegmentToNewTripModal(seg, {
+            overwrite: true,
+            resultSource: 'aerodatabox',
+            resultVerifiedAt: seg.verifiedAt || res.verifiedAt
+          });
+          if (!state.learnedSchedules) state.learnedSchedules = {};
+          recordLearnedSchedule(state.learnedSchedules, seg);
+          rerenderPicker();
+          if (statusEl) {
+            statusEl.className = 'lookup-status lookup-status--ok';
+            statusEl.textContent = `${formatScheduleSuccessSummary(seg)} (click another flight to switch)`;
+          }
+        }
+      });
+    };
+
+    if (statusEl) {
+      statusEl.className = 'lookup-status lookup-status--ok';
+      statusEl.textContent = `Found ${res.flights.length} AeroDataBox flight${res.flights.length === 1 ? '' : 's'} for ${res.origin} → ${res.dest} — click one to select:`;
+    }
+    rerenderPicker();
+  }
+
   async function runNewTripModalLookup({ overwrite = false } = {}) {
     const flightInput = document.getElementById('new-trip-flight');
     const originInput = document.getElementById('new-trip-origin');
@@ -1687,9 +1873,14 @@ function wireEvents() {
     const depDateVal = normalizeDateISO(depDateInput?.value);
 
     if (!flightVal) {
+      const origVal = String(originInput?.value || '').trim().toUpperCase();
+      const destVal = String(destInput?.value || '').trim().toUpperCase();
+      if (overwrite && origVal.length === 3 && destVal.length === 3) {
+        return runNewTripRouteSearch();
+      }
       if (overwrite && statusEl) {
         statusEl.className = 'lookup-status lookup-status--miss';
-        statusEl.textContent = 'Enter a Flight # first (e.g. AS 313, AS 622, or DL 167)';
+        statusEl.textContent = 'Enter Origin & Destination (click Find Flights) or enter a Flight # (e.g. AS 313)';
       }
       renderLookupSegmentPicker(choicesEl, []);
       return;
@@ -1870,6 +2061,8 @@ function wireEvents() {
       if (!actionBtn) return;
       if (actionBtn.dataset.extraAction === 'lookup') {
         runExtraLegLookup(card, { overwrite: true });
+      } else if (actionBtn.dataset.extraAction === 'route-search') {
+        runExtraLegRouteSearch(card);
       } else if (actionBtn.dataset.extraAction === 'remove-leg') {
         card.remove();
         // Re-label remaining connecting leg cards
@@ -1916,6 +2109,9 @@ function wireEvents() {
     });
   }
 
+  document.getElementById('btn-new-trip-route-search')?.addEventListener('click', () => {
+    runNewTripRouteSearch();
+  });
   document.getElementById('btn-new-trip-lookup')?.addEventListener('click', () => {
     runNewTripModalLookup({ overwrite: true });
   });
