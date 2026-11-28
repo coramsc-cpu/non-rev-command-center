@@ -7,7 +7,12 @@ import { getInitialTrips, createBlankTrip, isLegacySampleTrip, makeId } from '..
 import { createDefaultChecklist, createDefaultZedCarriers } from '../data/zedCarriers.js';
 import { normalizeDateISO } from '../ui/datePicker.js';
 import { normalizeStandbyPosition, normalizeNullableCount } from '../engine/scoring.js';
-import { inferDayOffset, addDaysISO } from './flightSchedule.js';
+import {
+  inferDayOffset,
+  addDaysISO,
+  normalizeScheduleSource,
+  normalizeVerifiedAt
+} from './flightSchedule.js';
 
 const STATE_KEY = 'nrfcc_state_v1';
 const SYNC_CFG_KEY = 'nrfcc_sync_config_v1';
@@ -108,6 +113,8 @@ export function normalizeTrip(trip) {
 
     const depDate = normalizeDateISO(leg.depDate) || startDate;
     const arrDate = normalizeDateISO(leg.arrDate) || (depDate ? addDaysISO(depDate, inferDayOffset(leg)) : '');
+    const scheduleSource = normalizeScheduleSource(leg.scheduleSource);
+    const verifiedAt = normalizeVerifiedAt(leg.verifiedAt, scheduleSource);
 
     return {
       ...leg,
@@ -127,7 +134,9 @@ export function normalizeTrip(trip) {
       isInternational: typeof leg.isInternational === 'boolean'
         ? leg.isInternational
         : ['HND', 'NRT', 'YVR'].includes((leg.origin || '').toUpperCase()) ||
-          ['HND', 'NRT', 'YVR'].includes((leg.dest || '').toUpperCase())
+          ['HND', 'NRT', 'YVR'].includes((leg.dest || '').toUpperCase()),
+      scheduleSource,
+      verifiedAt
     };
   });
 

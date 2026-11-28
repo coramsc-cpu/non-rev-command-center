@@ -179,6 +179,28 @@ export function openLegModal({
     lookupStatus.textContent = '';
   }
 
+  // Track schedule provenance on the form so editing seats/notes preserves verification,
+  // while manually editing flight/airports/dates/times downgrades to 'manual'.
+  const legForm = document.getElementById('leg-editor-form');
+  if (legForm) {
+    const src = leg?.scheduleSource === 'aerodatabox' || leg?.scheduleSource === 'cached'
+      ? leg.scheduleSource
+      : 'manual';
+    legForm.dataset.scheduleSource = src;
+    legForm.dataset.verifiedAt = src !== 'manual' ? (leg?.verifiedAt || '') : '';
+    legForm.dataset.verifiedSnapshot = src !== 'manual'
+      ? JSON.stringify({
+        flight: String(leg?.flight || '').trim().toUpperCase(),
+        origin: String(leg?.origin || '').trim().toUpperCase(),
+        dest: String(leg?.dest || '').trim().toUpperCase(),
+        depDate: resolvedDepDate,
+        arrDate: resolvedArrDate,
+        dep: String(leg?.dep || '').trim(),
+        arr: String(leg?.arr || '').trim()
+      })
+      : '';
+  }
+
   dialog.showModal();
 }
 

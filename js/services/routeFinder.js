@@ -348,18 +348,21 @@ export async function discoverRouteOptions(origin, dest, depDate, carrierFilter 
     carrierFilter,
     direct,
     oneStops,
+    verifiedAt: new Date().toISOString(),
     totalScanned: originDepartures.length + destArrivals.length
   };
 }
 
 /**
  * Convert selected discovered route options into Plan A–D leg objects.
- * Guarantees every leg has null seat/standby counts (no fake numbers ever injected).
+ * Guarantees every leg has null seat/standby counts (no fake numbers ever injected)
+ * and scheduleSource: 'aerodatabox' with an ISO verifiedAt timestamp.
  */
-export function buildPlanLegsFromDiscovery(selectedOptions = []) {
+export function buildPlanLegsFromDiscovery(selectedOptions = [], verifiedAtIso = null) {
   const slots = ['A', 'B', 'C', 'D'];
   const legs = [];
   let primaryBranch = 'Plan A: Nonstop';
+  const verifiedAt = verifiedAtIso || new Date().toISOString();
 
   const chosen = selectedOptions.slice(0, 4);
 
@@ -401,6 +404,8 @@ export function buildPlanLegsFromDiscovery(selectedOptions = []) {
         isLastFlightOut: false,
         isInternational: Boolean(f.isInternational),
         status: 'SCHEDULED',
+        scheduleSource: 'aerodatabox',
+        verifiedAt,
         notes: ''
       });
     });

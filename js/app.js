@@ -108,7 +108,8 @@ const uiState = {
   drawerTab: 'checklist', // 'checklist' | 'carriers'
   drawerSearch: '',
   drawerShowForm: false,
-  drawerEditingCarrierId: null
+  drawerEditingCarrierId: null,
+  verifyingLegId: null
 };
 
 let autoSyncTimer = null;
@@ -449,6 +450,9 @@ function renderAll() {
         const trip = getActiveTrip();
         if (trip) toggleTripStatus(trip.id);
       },
+      onVerifyLeg(legId) {
+        handleVerifyManualLeg(legId);
+      },
       onChangeFilter(filter) {
         uiState.boardFilter = filter;
         renderAll();
@@ -538,6 +542,8 @@ function renderAll() {
             if (leg.flight !== nextFlight) {
               leg.flight = nextFlight;
               if (norm.carrier) leg.carrier = norm.carrier;
+              leg.scheduleSource = 'manual';
+              leg.verifiedAt = null;
               if (!state.learnedSchedules) state.learnedSchedules = {};
               recordLearnedSchedule(state.learnedSchedules, leg);
               changed = true;
@@ -661,7 +667,7 @@ function handleApplyDiscoveredRoutes(selectedIds = []) {
     return;
   }
 
-  const { legs, primaryBranch } = buildPlanLegsFromDiscovery(selected);
+  const { legs, primaryBranch } = buildPlanLegsFromDiscovery(selected, res.verifiedAt);
   trip.legs = legs;
   trip.primaryBranch = primaryBranch;
   trip.startDate = res.depDate;
@@ -675,6 +681,48 @@ function handleApplyDiscoveredRoutes(selectedIds = []) {
   commitState();
   switchMobilePanel('board');
   showToast(`Loaded ${Math.min(4, selected.length)} route plan(s) into Plans A–D (enter Open/Stby counts in Load Table).`, 'go');
+}
+
+async function handleVerifyManualLeg(legId) {
+  const trip = getActiveTrip();
+  const leg = trip?.legs.find((l) => l.id === legId);
+  if (!leg) return;
+  if (uiState.verifyingLegId) return;
+
+  const queryDate = normalizeDateISO(leg.depDate) || normalizeDateISO(trip.startDate || trip.date);
+  uiState.verifyingLegId = legId;
+  renderAll();
+
+  const result = await lookupFlightSchedule(leg.flight, queryDate, {
+    learnedSchedules: state.learnedSchedules || {},
+    trips: state.trips || [],
+    scheduleApiConfig,
+    feedConfig,
+    forceLive: true
+  });
+
+  uiState.verifyingLegId = null;
+
+  if (result?.found && result.schedule) {
+    const s = result.schedule;
+    if (s.flight) leg.flight = s.flight;
+    if (s.carrier) leg.carrier = s.carrier;
+    if (s.origin) leg.origin = s.origin;
+    if (s.dest) leg.dest = s.dest;
+    if (s.dep) leg.dep = s.dep;
+    if (s.arr) leg.arr = s.arr;
+    if (s.arrDate) leg.arrDate = s.arrDate;
+    if (s.aircraft) leg.aircraft = s.aircraft;
+    leg.scheduleSource = 'aerodatabox';
+    leg.verifiedAt = result.verifiedAt || new Date().toISOString();
+    if (!state.learnedSchedules) state.learnedSchedules = {};
+    recordLearnedSchedule(state.learnedSchedules, leg);
+    commitState();
+    showToast(`✓ Verified ${leg.flight} via live AeroDataBox (${leg.origin}→${leg.dest} ${leg.dep}–${leg.arr})`, 'go');
+  } else {
+    renderAll();
+    showToast(result?.message || 'No live flights returned from AeroDataBox — verify RapidAPI key or date', 'caution');
+  }
 }
 
 async function handleScheduleLookup(flight, depDate) {
@@ -736,13 +784,42 @@ async function runLegModalLookup({ overwrite = false } = {}) {
     if (originInput && s.origin && (overwrite || !originInput.value.trim())) originInput.value = s.origin;
     if (destInput && s.dest && (overwrite || !destInput.value.trim())) destInput.value = s.dest;
     if (aircraftInput && (overwrite || !aircraftInput.value.trim())) aircraftInput.value = s.aircraft || '';
+
+    const legForm = document.getElementById('leg-editor-form');
+    if (legForm) {
+      const nextSource = result.scheduleSource === 'aerodatabox' || result.scheduleSource === 'cached'
+        ? result.scheduleSource
+        : 'manual';
+      legForm.dataset.scheduleSource = nextSource;
+      legForm.dataset.verifiedAt = nextSource !== 'manual' ? (result.verifiedAt || new Date().toISOString()) : '';
+      legForm.dataset.verifiedSnapshot = nextSource !== 'manual'
+        ? JSON.stringify({
+          flight: String(flightInput?.value || '').trim().toUpperCase(),
+          origin: String(originInput?.value || '').trim().toUpperCase(),
+          dest: String(destInput?.value || '').trim().toUpperCase(),
+          depDate: normalizeDateISO(depDateInput?.value),
+          arrDate: normalizeDateISO(arrDateInput?.value),
+          dep: String(depInput?.value || '').trim(),
+          arr: String(arrInput?.value || '').trim()
+        })
+        : '';
+    }
+
     if (statusEl) {
       statusEl.className = 'lookup-status lookup-status--ok';
       statusEl.textContent = result.message;
     }
-  } else if (statusEl) {
-    statusEl.className = 'lookup-status lookup-status--miss';
-    statusEl.textContent = result?.message || 'No schedule cached — enter times once to save for future lookups';
+  } else {
+    const legForm = document.getElementById('leg-editor-form');
+    if (legForm) {
+      legForm.dataset.scheduleSource = 'manual';
+      legForm.dataset.verifiedAt = '';
+      legForm.dataset.verifiedSnapshot = '';
+    }
+    if (statusEl) {
+      statusEl.className = 'lookup-status lookup-status--miss';
+      statusEl.textContent = result?.message || 'No live flights returned from AeroDataBox — verify RapidAPI key or date';
+    }
   }
 }
 
@@ -1323,19 +1400,51 @@ function wireEvents() {
     const openJRaw = normalizeNullableCount(document.getElementById('leg-open-j').value);
     const openWRaw = normalizeNullableCount(document.getElementById('leg-open-w').value);
 
+    const submittedFlight = document.getElementById('leg-flight').value.trim().toUpperCase();
+    const submittedOrigin = document.getElementById('leg-origin').value.trim().toUpperCase();
+    const submittedDest = document.getElementById('leg-dest').value.trim().toUpperCase();
+    const submittedDep = document.getElementById('leg-dep').value;
+    const submittedArr = document.getElementById('leg-arr').value;
+
+    // Resolve provenance: preserve aerodatabox/cached only if schedule fields still match the verified snapshot
+    const legForm = document.getElementById('leg-editor-form');
+    let scheduleSource = 'manual';
+    let verifiedAt = null;
+    if (legForm && (legForm.dataset.scheduleSource === 'aerodatabox' || legForm.dataset.scheduleSource === 'cached')) {
+      try {
+        const snap = legForm.dataset.verifiedSnapshot ? JSON.parse(legForm.dataset.verifiedSnapshot) : null;
+        if (
+          snap &&
+          snap.flight === submittedFlight &&
+          snap.origin === submittedOrigin &&
+          snap.dest === submittedDest &&
+          snap.depDate === depDate &&
+          snap.arrDate === arrDate &&
+          snap.dep === submittedDep &&
+          snap.arr === submittedArr
+        ) {
+          scheduleSource = legForm.dataset.scheduleSource;
+          verifiedAt = legForm.dataset.verifiedAt || new Date().toISOString();
+        }
+      } catch {
+        scheduleSource = 'manual';
+        verifiedAt = null;
+      }
+    }
+
     const legObj = {
       id: existingId || makeId('leg'),
       planSlot,
       branch: document.getElementById('leg-branch').value.trim() || `Plan ${planSlot}`,
       seq: Number(document.getElementById('leg-seq').value) || 1,
       carrier: document.getElementById('leg-carrier').value.trim().toUpperCase() || 'AS',
-      flight: document.getElementById('leg-flight').value.trim().toUpperCase(),
-      origin: document.getElementById('leg-origin').value.trim().toUpperCase(),
-      dest: document.getElementById('leg-dest').value.trim().toUpperCase(),
+      flight: submittedFlight,
+      origin: submittedOrigin,
+      dest: submittedDest,
       depDate,
       arrDate,
-      dep: document.getElementById('leg-dep').value,
-      arr: document.getElementById('leg-arr').value,
+      dep: submittedDep,
+      arr: submittedArr,
       aircraft: document.getElementById('leg-aircraft').value.trim().toUpperCase(),
       priorityCode,
       passType: getPriorityMeta(priorityCode).label,
@@ -1349,6 +1458,8 @@ function wireEvents() {
       terminalNote: document.getElementById('leg-terminal-note').value.trim(),
       isLastFlightOut: document.getElementById('leg-last-flight').checked,
       isInternational: document.getElementById('leg-intl').checked,
+      scheduleSource,
+      verifiedAt,
       notes: document.getElementById('leg-notes').value.trim()
     };
 

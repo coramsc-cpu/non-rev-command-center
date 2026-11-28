@@ -135,8 +135,28 @@ export function inferDayOffset({ origin = '', dest = '', dep = '', arr = '', dep
   return 0;
 }
 
+export function normalizeScheduleSource(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'aerodatabox') return 'aerodatabox';
+  if (s === 'cached') return 'cached';
+  return 'manual';
+}
+
+export function normalizeVerifiedAt(raw, scheduleSource = 'manual') {
+  const src = normalizeScheduleSource(scheduleSource);
+  if (src === 'manual') return null;
+  if (!raw) return null;
+  const s = String(raw).trim();
+  const ts = Date.parse(s);
+  return Number.isNaN(ts) ? null : new Date(ts).toISOString();
+}
+
 export function seedLearnedSchedulesFromPresets() {
   return {};
+}
+
+function isVerifiedScheduleSource(source) {
+  return ['aerodatabox', 'live', 'public', 'cached'].includes(String(source || '').toLowerCase());
 }
 
 export function recordLearnedSchedule(learnedSchedules, leg) {
@@ -151,6 +171,21 @@ export function recordLearnedSchedule(learnedSchedules, leg) {
       ? explicitDiff
       : inferDayOffset(leg));
 
+  const incomingSource = leg.scheduleSource || leg.source || 'manual';
+  const incomingVerified = isVerifiedScheduleSource(incomingSource);
+  const existing = learnedSchedules[norm.compact];
+  const existingVerified = existing && isVerifiedScheduleSource(existing.scheduleSource || existing.source);
+
+  // Never downgrade an already verified AeroDataBox schedule in cache with an unverified manual entry
+  if (existingVerified && !incomingVerified) {
+    return learnedSchedules;
+  }
+
+  const nowIso = new Date().toISOString();
+  const verifiedAt = incomingVerified
+    ? (normalizeVerifiedAt(leg.verifiedAt, 'aerodatabox') || nowIso)
+    : null;
+
   learnedSchedules[norm.compact] = {
     flight: norm.display,
     carrier: norm.carrier || (leg.carrier || '').toUpperCase(),
@@ -160,8 +195,10 @@ export function recordLearnedSchedule(learnedSchedules, leg) {
     arr: leg.arr,
     dayOffset,
     aircraft: (leg.aircraft || '').trim().toUpperCase(),
-    source: leg.source || 'learned',
-    updatedAt: new Date().toISOString()
+    source: incomingVerified ? (leg.source || 'aerodatabox') : 'manual',
+    scheduleSource: incomingVerified ? 'aerodatabox' : 'manual',
+    verifiedAt,
+    updatedAt: nowIso
   };
 
   return learnedSchedules;
@@ -415,13 +452,20 @@ async function fetchPublicProxySchedule(normFlight, depDate, feedConfig) {
  */
 function lookupLearnedOrSavedTrips(normFlight, learnedSchedules = {}, trips = []) {
   if (learnedSchedules && learnedSchedules[normFlight.compact] && learnedSchedules[normFlight.compact].source !== 'preset') {
-    return learnedSchedules[normFlight.compact];
+    const entry = learnedSchedules[normFlight.compact];
+    const verified = isVerifiedScheduleSource(entry.scheduleSource || entry.source);
+    return {
+      ...entry,
+      scheduleSource: verified ? 'cached' : 'manual',
+      verifiedAt: verified ? (entry.verifiedAt || entry.updatedAt || null) : null
+    };
   }
 
   for (const trip of trips || []) {
     for (const leg of trip.legs || []) {
       const legNorm = normalizeFlightCode(leg.flight);
       if (legNorm.compact === normFlight.compact && leg.dep && leg.arr) {
+        const verified = isVerifiedScheduleSource(leg.scheduleSource);
         return {
           flight: legNorm.display,
           origin: (leg.origin || '').toUpperCase(),
@@ -429,7 +473,9 @@ function lookupLearnedOrSavedTrips(normFlight, learnedSchedules = {}, trips = []
           dep: leg.dep,
           arr: leg.arr,
           dayOffset: inferDayOffset(leg),
-          aircraft: (leg.aircraft || '').toUpperCase()
+          aircraft: (leg.aircraft || '').toUpperCase(),
+          scheduleSource: verified ? 'cached' : 'manual',
+          verifiedAt: verified ? (leg.verifiedAt || null) : null
         };
       }
     }
@@ -454,7 +500,8 @@ export async function lookupFlightSchedule(arg1, arg2, arg3) {
     trips = [],
     scheduleApiConfig = {},
     feedConfig = {},
-    skipPublicProxy = false
+    skipPublicProxy = false,
+    forceLive = false
   } = opts;
 
   const norm = normalizeFlightCode(flight);
@@ -462,6 +509,8 @@ export async function lookupFlightSchedule(arg1, arg2, arg3) {
     return {
       found: false,
       source: 'invalid',
+      scheduleSource: 'manual',
+      verifiedAt: null,
       message: 'Enter a valid flight # (e.g. AS 313, AS 622, or DL 167)',
       schedule: null
     };
@@ -473,6 +522,7 @@ export async function lookupFlightSchedule(arg1, arg2, arg3) {
   const adb = await fetchAeroDataBoxFlight(norm, normalizedDepDate, scheduleApiConfig, feedConfig);
   if (adb.ok && adb.schedule) {
     const arrDate = normalizedDepDate ? addDaysISO(normalizedDepDate, adb.schedule.dayOffset) : '';
+    const verifiedAt = new Date().toISOString();
     const resolved = {
       ...adb.schedule,
       flight: norm.display,
@@ -480,12 +530,16 @@ export async function lookupFlightSchedule(arg1, arg2, arg3) {
       compact: norm.compact,
       depDate: normalizedDepDate,
       arrDate,
-      source: 'aerodatabox'
+      source: 'aerodatabox',
+      scheduleSource: 'aerodatabox',
+      verifiedAt
     };
     recordLearnedSchedule(learnedSchedules, resolved);
     return {
       found: true,
       source: 'aerodatabox',
+      scheduleSource: 'aerodatabox',
+      verifiedAt,
       learnedUpdated: true,
       message: formatScheduleSuccessSummary(resolved),
       schedule: resolved
@@ -496,6 +550,7 @@ export async function lookupFlightSchedule(arg1, arg2, arg3) {
   const live = await fetchLiveScheduleApi(norm, normalizedDepDate, scheduleApiConfig, feedConfig);
   if (live.ok && live.schedule) {
     const arrDate = normalizedDepDate ? addDaysISO(normalizedDepDate, live.schedule.dayOffset) : '';
+    const verifiedAt = new Date().toISOString();
     const resolved = {
       ...live.schedule,
       flight: norm.display,
@@ -503,12 +558,16 @@ export async function lookupFlightSchedule(arg1, arg2, arg3) {
       compact: norm.compact,
       depDate: normalizedDepDate,
       arrDate,
-      source: 'live'
+      source: 'live',
+      scheduleSource: 'aerodatabox',
+      verifiedAt
     };
     recordLearnedSchedule(learnedSchedules, resolved);
     return {
       found: true,
       source: 'live',
+      scheduleSource: 'aerodatabox',
+      verifiedAt,
       learnedUpdated: true,
       message: formatScheduleSuccessSummary(resolved),
       schedule: resolved
@@ -516,10 +575,11 @@ export async function lookupFlightSchedule(arg1, arg2, arg3) {
   }
 
   // Tier B: Zero-Key Public Schedule Resolver (/api/proxy?flight=...&date=...)
-  if (!skipPublicProxy) {
+  if (!skipPublicProxy && !forceLive) {
     const pub = await fetchPublicProxySchedule(norm, normalizedDepDate, feedConfig);
     if (pub.ok && pub.schedule) {
       const arrDate = normalizedDepDate ? addDaysISO(normalizedDepDate, pub.schedule.dayOffset) : '';
+      const verifiedAt = new Date().toISOString();
       const resolved = {
         ...pub.schedule,
         flight: norm.display,
@@ -527,12 +587,16 @@ export async function lookupFlightSchedule(arg1, arg2, arg3) {
         compact: norm.compact,
         depDate: normalizedDepDate,
         arrDate,
-        source: 'public'
+        source: 'public',
+        scheduleSource: 'aerodatabox',
+        verifiedAt
       };
       recordLearnedSchedule(learnedSchedules, resolved);
       return {
         found: true,
         source: 'public',
+        scheduleSource: 'aerodatabox',
+        verifiedAt,
         learnedUpdated: true,
         message: formatScheduleSuccessSummary(resolved),
         schedule: resolved
@@ -540,34 +604,44 @@ export async function lookupFlightSchedule(arg1, arg2, arg3) {
     }
   }
 
-  // Tier C: Learned Schedule Cache + Saved Trips + Presets
-  const cached = lookupLearnedOrSavedTrips(norm, learnedSchedules, trips);
-  if (cached) {
-    const dayOffset = typeof cached.dayOffset === 'number'
-      ? cached.dayOffset
-      : inferDayOffset(cached);
-    const arrDate = normalizedDepDate ? addDaysISO(normalizedDepDate, dayOffset) : '';
-    const resolved = {
-      ...cached,
-      flight: norm.display,
-      carrier: norm.carrier,
-      compact: norm.compact,
-      dayOffset,
-      depDate: normalizedDepDate,
-      arrDate
-    };
-    return {
-      found: true,
-      source: 'cache',
-      learnedUpdated: false,
-      message: formatScheduleSuccessSummary(resolved),
-      schedule: resolved
-    };
+  // Tier C: Learned Schedule Cache + Saved Trips (skipped when forceLive is true)
+  if (!forceLive) {
+    const cached = lookupLearnedOrSavedTrips(norm, learnedSchedules, trips);
+    if (cached) {
+      const dayOffset = typeof cached.dayOffset === 'number'
+        ? cached.dayOffset
+        : inferDayOffset(cached);
+      const arrDate = normalizedDepDate ? addDaysISO(normalizedDepDate, dayOffset) : '';
+      const scheduleSource = cached.scheduleSource === 'cached' ? 'cached' : 'manual';
+      const verifiedAt = scheduleSource === 'cached' ? (cached.verifiedAt || new Date().toISOString()) : null;
+      const resolved = {
+        ...cached,
+        flight: norm.display,
+        carrier: norm.carrier,
+        compact: norm.compact,
+        dayOffset,
+        depDate: normalizedDepDate,
+        arrDate,
+        scheduleSource,
+        verifiedAt
+      };
+      return {
+        found: true,
+        source: 'cache',
+        scheduleSource,
+        verifiedAt,
+        learnedUpdated: false,
+        message: formatScheduleSuccessSummary(resolved),
+        schedule: resolved
+      };
+    }
   }
 
   return {
     found: false,
     source: 'none',
+    scheduleSource: 'manual',
+    verifiedAt: null,
     message: 'No live flights returned from AeroDataBox — verify RapidAPI key or date',
     schedule: null
   };

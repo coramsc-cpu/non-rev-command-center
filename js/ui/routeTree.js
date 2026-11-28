@@ -17,6 +17,64 @@ import { evaluateWindowDisruption } from '../services/weather.js';
 import { escapeHtml } from './builder.js';
 import { normalizeDateISO } from './datePicker.js';
 
+function formatVerifiedTimestamp(iso) {
+  if (!iso) return '';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return String(iso);
+  return dt.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit'
+  });
+}
+
+export function renderVerificationPill(leg, verifyingLegId = null) {
+  if (verifyingLegId && verifyingLegId === leg.id) {
+    return `<span class="verif-pill verif-pill--busy" title="Querying live AeroDataBox schedule...">⟳ VERIFYING...</span>`;
+  }
+
+  const src = leg.scheduleSource === 'aerodatabox'
+    ? 'aerodatabox'
+    : leg.scheduleSource === 'cached'
+      ? 'cached'
+      : 'manual';
+
+  if (src === 'aerodatabox') {
+    const ts = formatVerifiedTimestamp(leg.verifiedAt);
+    const tip = ts
+      ? `Verified via live AeroDataBox schedule on ${ts}`
+      : 'Verified via live AeroDataBox schedule';
+    return `<span class="verif-pill verif-pill--adb" title="${escapeHtml(tip)}">✓ AERODATABOX</span>`;
+  }
+
+  if (src === 'cached') {
+    const ts = formatVerifiedTimestamp(leg.verifiedAt);
+    const tip = ts
+      ? `Matched from previously verified AeroDataBox schedule (${ts})`
+      : 'Matched from previously verified AeroDataBox schedule';
+    return `<span class="verif-pill verif-pill--cached" title="${escapeHtml(tip)}">✓ CACHED VERIFIED</span>`;
+  }
+
+  return `<button type="button" class="verif-pill verif-pill--manual" data-action="verify-leg" data-leg-id="${escapeHtml(leg.id)}" title="Manually entered — not verified via live schedule API. Click to verify via AeroDataBox now.">✎ MANUAL ENTRY</button>`;
+}
+
+export function renderTripVerificationBadge(trip) {
+  const legs = Array.isArray(trip?.legs) ? trip.legs : [];
+  if (legs.length === 0) return '';
+
+  const total = legs.length;
+  const verified = legs.filter((l) => l.scheduleSource === 'aerodatabox' || l.scheduleSource === 'cached').length;
+  const unverified = total - verified;
+
+  if (unverified === 0) {
+    return `<span class="verif-summary-pill verif-summary-pill--verified" title="All ${total} flight(s) in this trip are verified against AeroDataBox schedule data">✓ ${verified}/${total} FLIGHTS SCHEDULE-VERIFIED</span>`;
+  }
+
+  return `<span class="verif-summary-pill verif-summary-pill--unverified" title="${unverified} of ${total} flight(s) manually entered — click any MANUAL ENTRY badge to verify via AeroDataBox">⚠ ${unverified}/${total} UNVERIFIED</span>`;
+}
+
 function formatLegDateChip(leg, tripDate) {
   const depD = normalizeDateISO(leg.depDate) || normalizeDateISO(tripDate);
   const arrD = normalizeDateISO(leg.arrDate) || depD;
@@ -211,7 +269,7 @@ function renderWindowRiskStrip(leg, airportStates) {
   `;
 }
 
-function renderTreeView(branches, trip, airportStates, activeBottleneckId) {
+function renderTreeView(branches, trip, airportStates, activeBottleneckId, verifyingLegId = null) {
   if (!branches.length) {
     return `
       <div class="empty-state">
@@ -271,6 +329,7 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId) {
                         <span class="leg-route-pair">${escapeHtml(leg.origin)} → ${escapeHtml(leg.dest)}</span>
                         ${formatLegDateChip(leg, trip.date)}
                         <span class="leg-times">${escapeHtml(leg.dep)}–${escapeHtml(leg.arr)}</span>
+                        ${renderVerificationPill(leg, verifyingLegId)}
                         ${renderStandbyPosPill(leg, ev)}
                         <span class="ratio-pill" title="Seat-to-standby demand ratio">${ratioDisplay}</span>
                         ${isBottleneck ? '<span class="badge badge--caution">BOTTLENECK</span>' : ''}
@@ -436,7 +495,7 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId) {
   `;
 }
 
-function renderTableView(branches, airportStates) {
+function renderTableView(branches, airportStates, verifyingLegId = null) {
   const rows = [];
   for (const branch of branches) {
     for (const item of branch.legs) {
@@ -487,6 +546,7 @@ function renderTableView(branches, airportStates) {
                 <td data-label="Flight & Type" class="mono">
                   <strong>${escapeHtml(leg.flight)}</strong>
                   <div class="muted" style="font-size:11px;">${escapeHtml(leg.aircraft || 'TBD')}</div>
+                  <div class="tbl-verif-row">${renderVerificationPill(leg, verifyingLegId)}</div>
                 </td>
                 <td data-label="Route & Times" class="mono">
                   <span style="color:var(--cyan);font-weight:700;">${escapeHtml(orig)}→${escapeHtml(dest)}</span>
@@ -638,6 +698,7 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
           >
             ${isLoose ? 'LOOSE / WATCHLIST ⇄' : 'FIRM / LISTED ⇄'}
           </button>
+          ${renderTripVerificationBadge(activeTrip)}
         </div>
         <p class="decision-summary__meta">${escapeHtml(evaluation.summary)}</p>
         ${bn ? `
@@ -687,13 +748,19 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
     </div>
 
     ${uiState.boardView === 'table'
-      ? renderTableView(filteredBranches, state.airportStates)
-      : renderTreeView(filteredBranches, activeTrip, state.airportStates, bn?.leg?.id || null)
+      ? renderTableView(filteredBranches, state.airportStates, uiState.verifyingLegId || null)
+      : renderTreeView(filteredBranches, activeTrip, state.airportStates, bn?.leg?.id || null, uiState.verifyingLegId || null)
     }
   `;
 
   container.querySelector('[data-action="toggle-trip-status"]')?.addEventListener('click', () => {
     if (handlers.onToggleTripStatus) handlers.onToggleTripStatus();
+  });
+
+  container.querySelectorAll('[data-action="verify-leg"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (handlers.onVerifyLeg) handlers.onVerifyLeg(btn.dataset.legId);
+    });
   });
 
   container.querySelectorAll('[data-filter]').forEach((btn) => {

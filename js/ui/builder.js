@@ -374,7 +374,7 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
     });
   }
 
-  // Wire quick-add schedule auto-fill lookup
+  // Wire quick-add schedule auto-fill lookup & provenance tracking
   const qlFlight = container.querySelector('#ql-flight');
   const qlOrigin = container.querySelector('#ql-origin');
   const qlDest = container.querySelector('#ql-dest');
@@ -383,6 +383,47 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
   const qlArr = container.querySelector('#ql-arr');
   const qlLookupBtn = container.querySelector('#btn-ql-lookup');
   const qlStatus = container.querySelector('#ql-lookup-status');
+
+  let qlProvenance = {
+    scheduleSource: 'manual',
+    verifiedAt: null,
+    snapshot: null
+  };
+
+  function captureQuickScheduleSnapshot() {
+    return {
+      flight: String(qlFlight?.value || '').trim().toUpperCase(),
+      origin: String(qlOrigin?.value || '').trim().toUpperCase(),
+      dest: String(qlDest?.value || '').trim().toUpperCase(),
+      depDate: normalizeDateISO(qlDepDate?.value),
+      arrDate: normalizeDateISO(qlArrDate?.value),
+      dep: String(qlDep?.value || '').trim(),
+      arr: String(qlArr?.value || '').trim()
+    };
+  }
+
+  function snapshotsMatch(a, b) {
+    if (!a || !b) return false;
+    return a.flight === b.flight &&
+      a.origin === b.origin &&
+      a.dest === b.dest &&
+      a.depDate === b.depDate &&
+      a.arrDate === b.arrDate &&
+      a.dep === b.dep &&
+      a.arr === b.arr;
+  }
+
+  function invalidateQuickProvenanceIfEdited() {
+    if (qlProvenance.scheduleSource === 'manual') return;
+    if (!snapshotsMatch(captureQuickScheduleSnapshot(), qlProvenance.snapshot)) {
+      qlProvenance = { scheduleSource: 'manual', verifiedAt: null, snapshot: null };
+    }
+  }
+
+  [qlFlight, qlOrigin, qlDest, qlDepDate, qlArrDate, qlDep, qlArr].forEach((el) => {
+    el?.addEventListener('input', invalidateQuickProvenanceIfEdited);
+    el?.addEventListener('change', invalidateQuickProvenanceIfEdited);
+  });
 
   async function runQuickLookup({ overwrite = false } = {}) {
     if (!qlFlight || !handlers.onLookupSchedule) return;
@@ -415,13 +456,26 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
       if (qlOrigin && s.origin && (overwrite || !qlOrigin.value.trim())) qlOrigin.value = s.origin;
       if (qlDest && s.dest && (overwrite || !qlDest.value.trim())) qlDest.value = s.dest;
       if (qlAircraft && (overwrite || !qlAircraft.value.trim())) qlAircraft.value = s.aircraft || '';
+
+      const nextSource = result.scheduleSource === 'aerodatabox' || result.scheduleSource === 'cached'
+        ? result.scheduleSource
+        : 'manual';
+      qlProvenance = {
+        scheduleSource: nextSource,
+        verifiedAt: nextSource !== 'manual' ? (result.verifiedAt || new Date().toISOString()) : null,
+        snapshot: nextSource !== 'manual' ? captureQuickScheduleSnapshot() : null
+      };
+
       if (qlStatus) {
         qlStatus.className = 'lookup-status lookup-status--ok';
         qlStatus.textContent = result.message;
       }
-    } else if (qlStatus) {
-      qlStatus.className = 'lookup-status lookup-status--miss';
-      qlStatus.textContent = result?.message || 'No schedule cached — enter times once to save for future lookups';
+    } else {
+      qlProvenance = { scheduleSource: 'manual', verifiedAt: null, snapshot: null };
+      if (qlStatus) {
+        qlStatus.className = 'lookup-status lookup-status--miss';
+        qlStatus.textContent = result?.message || 'No live flights returned from AeroDataBox — verify RapidAPI key or date';
+      }
     }
   }
 
@@ -437,6 +491,7 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
   if (quickForm) {
     quickForm.addEventListener('submit', (e) => {
       e.preventDefault();
+      invalidateQuickProvenanceIfEdited();
       const fd = new FormData(quickForm);
       const flight = String(fd.get('flight') || '').trim().toUpperCase();
       const carrier = flight.split(/\s+/)[0].replace(/[^A-Z0-9]/g, '').slice(0, 3) || 'AS';
@@ -447,6 +502,11 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
       const arrDate = normalizeDateISO(fd.get('arrDate')) || depDate;
       const openY = normalizeNullableCount(fd.get('openY'));
       const standby = normalizeNullableCount(fd.get('standby'));
+      const verifiedMatch = qlProvenance.scheduleSource !== 'manual' &&
+        snapshotsMatch(captureQuickScheduleSnapshot(), qlProvenance.snapshot);
+      const scheduleSource = verifiedMatch ? qlProvenance.scheduleSource : 'manual';
+      const verifiedAt = verifiedMatch ? qlProvenance.verifiedAt : null;
+
       handlers.onQuickAddLeg({
         planSlot: String(fd.get('planSlot') || 'A'),
         branch: String(fd.get('branch') || 'Plan A: Primary Metal').trim(),
@@ -472,6 +532,8 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
         isLastFlightOut: false,
         isInternational: isIntl,
         status: 'SCHEDULED',
+        scheduleSource,
+        verifiedAt,
         notes: ''
       });
     });
