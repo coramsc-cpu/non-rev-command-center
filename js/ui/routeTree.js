@@ -16,7 +16,17 @@ import {
 import { PLAN_SLOTS, PRIORITY_OPTIONS } from '../data/zedCarriers.js';
 import { evaluateWindowDisruption } from '../services/weather.js';
 import { escapeHtml } from './builder.js';
+import { getTripTypeMeta } from './modals.js';
 import { normalizeDateISO } from './datePicker.js';
+
+function renderLegRoleBadge(leg, idx, tripType) {
+  if (tripType !== 'roundtrip' && leg?.legRole !== 'return' && leg?.legRole !== 'outbound') return '';
+  const isRet = leg?.legRole === 'return' || (tripType === 'roundtrip' && (idx > 0 || Number(leg?.seq) > 1));
+  if (isRet) {
+    return '<span class="leg-role-pill leg-role-pill--return">RETURN</span>';
+  }
+  return '<span class="leg-role-pill leg-role-pill--outbound">OUTBOUND</span>';
+}
 
 function formatVerifiedTimestamp(iso) {
   if (!iso) return '';
@@ -183,13 +193,17 @@ function renderVisualRouteStrip(branch, airportStates) {
     }
     const conn = ev.connCheck;
     if (idx > 0) {
-      const layStr = conn.layoverMin !== null ? formatDuration(conn.layoverMin) : 'CONN';
-      const warnCls = conn.status === 'CRITICAL'
-        ? 'route-layover--critical'
-        : conn.status === 'WARN'
-          ? 'route-layover--warn'
-          : '';
-      parts.push(`<span class="route-layover ${warnCls}" title="${escapeHtml(conn.warning || 'Layover buffer')}">${escapeHtml(layStr)}</span>`);
+      if (conn.status === 'RETURN') {
+        parts.push(`<span class="route-stay" title="${escapeHtml(conn.stayLabel || 'Destination stay')}">${escapeHtml(conn.stayLabel || 'RETURN')}</span>`);
+      } else {
+        const layStr = conn.layoverMin !== null ? formatDuration(conn.layoverMin) : 'CONN';
+        const warnCls = conn.status === 'CRITICAL'
+          ? 'route-layover--critical'
+          : conn.status === 'WARN'
+            ? 'route-layover--warn'
+            : '';
+        parts.push(`<span class="route-layover ${warnCls}" title="${escapeHtml(conn.warning || 'Layover buffer')}">${escapeHtml(layStr)}</span>`);
+      }
     }
     parts.push(`<span class="route-hop" aria-hidden="true">──▶</span>`);
     const d = (leg.dest || '').toUpperCase();
@@ -201,6 +215,17 @@ function renderVisualRouteStrip(branch, airportStates) {
 function renderConnectionConnector(prevLeg, leg, ev, airportStates) {
   if (!prevLeg && Number(leg.seq) <= 1) return '';
   const conn = ev.connCheck;
+  if (conn.status === 'RETURN') {
+    return `
+      <div class="stay-card" aria-label="Destination stay duration">
+        <div class="stay-card__spine" aria-hidden="true"></div>
+        <div class="stay-card__content">
+          <span class="mono"><strong>DESTINATION STAY:</strong> ${escapeHtml(conn.stayLabel || 'Return flight')}</span>
+          <span class="badge badge--cyan">ROUND-TRIP TURN</span>
+        </div>
+      </div>
+    `;
+  }
   const hub = (leg.origin || prevLeg?.dest || '').toUpperCase();
   const minLabel = conn.isIntl ? '2.5h Intl' : '90m Dom';
   const durStr = conn.layoverMin !== null ? formatDuration(conn.layoverMin) : 'Set layover';
@@ -362,6 +387,7 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId, verif
                     <div class="leg-calc__header">
                       <div class="leg-card__top">
                         <span class="badge badge--${lCls}">${formatVerdictBadgeText(ev.verdict, ev.score)}</span>
+                        ${renderLegRoleBadge(leg, idx, trip.tripType)}
                         <span class="leg-route-pair">${escapeHtml(leg.origin)} → ${escapeHtml(leg.dest)}</span>
                         ${formatLegDateChip(leg, trip.date)}
                         <span class="leg-times">${escapeHtml(leg.dep)}–${escapeHtml(leg.arr)}</span>
@@ -531,12 +557,12 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId, verif
   `;
 }
 
-function renderTableView(branches, airportStates, verifyingLegId = null) {
+function renderTableView(branches, trip, airportStates, verifyingLegId = null) {
   const rows = [];
   for (const branch of branches) {
-    for (const item of branch.legs) {
-      rows.push({ branch, ...item });
-    }
+    branch.legs.forEach((item, idx) => {
+      rows.push({ branch, legIndexInBranch: idx, ...item });
+    });
   }
 
   if (!rows.length) {
@@ -575,7 +601,7 @@ function renderTableView(branches, airportStates, verifyingLegId = null) {
           </tr>
         </thead>
         <tbody>
-          ${rows.map(({ branch, leg, eval: ev }) => {
+          ${rows.map(({ branch, legIndexInBranch, leg, eval: ev }) => {
             const vCls = verdictClass(ev.verdict);
             const orig = (leg.origin || '').toUpperCase();
             const dest = (leg.dest || '').toUpperCase();
@@ -586,11 +612,16 @@ function renderTableView(branches, airportStates, verifyingLegId = null) {
             const arrDate = normalizeDateISO(leg.arrDate);
             const overnightTag = depDate && arrDate && arrDate !== depDate ? '<span class="tbl-day-tag">+1d</span>' : '';
             const wxCls = (r) => (r === 'HIGH' ? 'nogo' : r === 'MOD' ? 'caution' : 'go');
+            const roleBadge = renderLegRoleBadge(leg, legIndexInBranch, trip?.tripType);
+            const isReturnRow = ev.connCheck.status === 'RETURN';
             return `
               <tr class="flight-strip flight-strip--plan-${escapeHtml(branch.planSlot)} flight-strip--${vCls}" data-leg-row="${leg.id}">
                 <td data-label="Plan / Verdict" class="flight-strip__plan-cell">
                   <div class="tbl-verdict-cell">
-                    <span class="plan-tag plan-tag--${branch.planSlot}">PLAN ${branch.planSlot}</span>
+                    <div class="tbl-plan-row">
+                      <span class="plan-tag plan-tag--${branch.planSlot}">PLAN ${branch.planSlot}</span>
+                      ${roleBadge}
+                    </div>
                     <span class="badge badge--${vCls} badge--glow-${vCls}">${formatVerdictBadgeText(ev.verdict, ev.score)}</span>
                   </div>
                 </td>
@@ -693,9 +724,10 @@ function renderTableView(branches, airportStates, verifyingLegId = null) {
                 </td>
                 <td data-label="Flags">
                   <div class="tbl-flags-cell">
+                    ${isReturnRow && ev.connCheck.stayLabel ? `<span class="stay-chip" title="Destination stay before return leg">${escapeHtml(ev.connCheck.stayLabel)}</span>` : ''}
                     ${leg.isLastFlightOut ? '<span class="badge badge--nogo">LFO</span>' : ''}
-                    ${ev.connCheck.status === 'WARN' || ev.connCheck.status === 'CRITICAL' ? '<span class="badge badge--caution">CONN</span>' : ''}
-                    ${!leg.isLastFlightOut && ev.connCheck.status !== 'WARN' && ev.connCheck.status !== 'CRITICAL' ? '<span class="muted">—</span>' : ''}
+                    ${!isReturnRow && (ev.connCheck.status === 'WARN' || ev.connCheck.status === 'CRITICAL') ? '<span class="badge badge--caution">CONN</span>' : ''}
+                    ${!isReturnRow && !leg.isLastFlightOut && ev.connCheck.status !== 'WARN' && ev.connCheck.status !== 'CRITICAL' ? '<span class="muted">—</span>' : ''}
                   </div>
                 </td>
                 <td data-label="Actions" class="flight-strip__actions-cell">
@@ -730,6 +762,7 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
   const overallCls = verdictClass(evaluation.overallVerdict);
   const bn = evaluation.bottleneck;
   const isLoose = activeTrip.status === 'loose';
+  const typeMeta = getTripTypeMeta(activeTrip.tripType);
 
   let filteredBranches = evaluation.branches;
   if (uiState.boardFilter === 'GO') {
@@ -754,6 +787,14 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
             title="Click to toggle between Firm / Listed and Loosely Planned / Watchlist"
           >
             ${isLoose ? 'LOOSE / WATCHLIST ⇄' : 'FIRM / LISTED ⇄'}
+          </button>
+          <button
+            type="button"
+            class="trip-type-pill ${typeMeta.cls}"
+            data-action="cycle-trip-type"
+            title="Click to cycle Trip Structure (Direct 1-Way / Multi-Leg / Round-Trip)"
+          >
+            ${escapeHtml(typeMeta.label)}
           </button>
           ${renderTripVerificationBadge(activeTrip)}
         </div>
@@ -820,13 +861,17 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
     ${renderRatioKeyDrawer(Boolean(uiState.ratioKeyOpen))}
 
     ${uiState.boardView === 'table'
-      ? renderTableView(filteredBranches, state.airportStates, uiState.verifyingLegId || null)
+      ? renderTableView(filteredBranches, activeTrip, state.airportStates, uiState.verifyingLegId || null)
       : renderTreeView(filteredBranches, activeTrip, state.airportStates, bn?.leg?.id || null, uiState.verifyingLegId || null)
     }
   `;
 
   container.querySelector('[data-action="toggle-trip-status"]')?.addEventListener('click', () => {
     if (handlers.onToggleTripStatus) handlers.onToggleTripStatus();
+  });
+
+  container.querySelector('[data-action="cycle-trip-type"]')?.addEventListener('click', () => {
+    if (handlers.onCycleTripType) handlers.onCycleTripType();
   });
 
   container.querySelectorAll('[data-action="verify-leg"]').forEach((btn) => {

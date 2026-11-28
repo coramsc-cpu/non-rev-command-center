@@ -3,7 +3,7 @@
  * Keeps app payload strictly separated from GitHub PAT credentials & feed proxy settings.
  */
 
-import { getInitialTrips, createBlankTrip, isLegacySampleTrip, makeId } from '../data/presets.js';
+import { getInitialTrips, createBlankTrip, isLegacySampleTrip, normalizeTripType, makeId } from '../data/presets.js';
 import { createDefaultChecklist, createDefaultZedCarriers } from '../data/zedCarriers.js';
 import { normalizeDateISO } from '../ui/datePicker.js';
 import { normalizeStandbyPosition, normalizeNullableCount } from '../engine/scoring.js';
@@ -144,13 +144,20 @@ export function normalizeTrip(trip) {
     ? trip.checklist
     : createDefaultChecklist(makeId);
 
+  const tripType = normalizeTripType(trip.tripType);
+  const returnDate = tripType === 'roundtrip'
+    ? normalizeDateISO(trip.returnDate)
+    : '';
+
   return {
     ...trip,
     id: trip.id || makeId('trip'),
     name: String(trip.name || 'Untitled Trip').trim(),
     status: normalizeTripStatus(trip.status),
+    tripType,
     startDate,
     date: startDate,
+    returnDate,
     targetWindow: String(trip.targetWindow || '').trim(),
     homeBase: trip.homeBase === 'PAE' ? 'PAE' : 'SEA',
     partySize: Math.max(1, Number(trip.partySize) || 1),
@@ -280,13 +287,18 @@ export function saveState(state) {
     };
   }
 
-  const normalizedTrips = (state.trips || []).map((t) => ({
-    ...t,
-    startDate: normalizeDateISO(t.startDate || t.date),
-    date: normalizeDateISO(t.startDate || t.date),
-    status: normalizeTripStatus(t.status),
-    branches: buildTripBranchesMap(t.legs || [])
-  }));
+  const normalizedTrips = (state.trips || []).map((t) => {
+    const tripType = normalizeTripType(t.tripType);
+    return {
+      ...t,
+      tripType,
+      startDate: normalizeDateISO(t.startDate || t.date),
+      date: normalizeDateISO(t.startDate || t.date),
+      returnDate: tripType === 'roundtrip' ? normalizeDateISO(t.returnDate) : '',
+      status: normalizeTripStatus(t.status),
+      branches: buildTripBranchesMap(t.legs || [])
+    };
+  });
 
   const payload = {
     schemaVersion: SCHEMA_VERSION,

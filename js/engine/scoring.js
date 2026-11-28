@@ -148,7 +148,46 @@ export function formatDuration(mins) {
   return `${h}h ${m}m`;
 }
 
-export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = null } = {}) {
+/**
+ * Compute human-readable stay duration at destination between an outbound leg and a return leg.
+ * Example: "3d stay in DTW" or "18h stay in PHX".
+ */
+export function computeDestinationStayLabel(outboundLeg, returnLeg) {
+  const hub = (returnLeg?.origin || outboundLeg?.dest || '').trim().toUpperCase();
+  const inPlace = hub ? ` in ${hub}` : '';
+  const arrDateStr = outboundLeg?.arrDate || outboundLeg?.depDate || '';
+  const depDateStr = returnLeg?.depDate || '';
+
+  if (arrDateStr && depDateStr && /^\d{4}-\d{2}-\d{2}$/.test(arrDateStr) && /^\d{4}-\d{2}-\d{2}$/.test(depDateStr)) {
+    const [y1, m1, d1] = arrDateStr.split('-').map(Number);
+    const [y2, m2, d2] = depDateStr.split('-').map(Number);
+    const dayDiff = Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000);
+
+    if (dayDiff >= 1) {
+      return `${dayDiff}d stay${inPlace}`;
+    }
+    if (dayDiff === 0 && outboundLeg?.arr && returnLeg?.dep) {
+      const [ah, am] = outboundLeg.arr.split(':').map(Number);
+      const [dh, dm] = returnLeg.dep.split(':').map(Number);
+      if (![ah, am, dh, dm].some(Number.isNaN)) {
+        const diffMin = (dh * 60 + dm) - (ah * 60 + am);
+        if (diffMin > 0) {
+          return `${formatDuration(diffMin)} stay${inPlace}`;
+        }
+      }
+      return `Same-day turn${inPlace}`;
+    }
+  }
+  return `Return from ${hub || 'destination'}`;
+}
+
+export function isReturnSegment(leg, prevLeg, tripType = 'direct') {
+  if (leg?.legRole === 'return') return true;
+  if (tripType === 'roundtrip' && (prevLeg || Number(leg?.seq) > 1)) return true;
+  return false;
+}
+
+export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = null, tripType = 'direct' } = {}) {
   const openY = normalizeNullableCount(leg.openY);
   const totalOpen = getLegTotalOpen(leg);
   const standby = normalizeNullableCount(leg.standby ?? leg.standbys);
@@ -157,9 +196,19 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
   const standbyPosition = normalizeStandbyPosition(leg.standbyPosition);
   const reasons = [];
 
-  const connCheck = Number(leg.seq) > 1 || prevLeg
-    ? evaluateConnectionBuffer(prevLeg, leg)
-    : { layoverMin: null, minRequired: MIN_CONN_DOMESTIC_MIN, isIntl: isLegInternational(leg), status: 'NONE', warning: null };
+  const isReturn = isReturnSegment(leg, prevLeg, tripType);
+  const connCheck = isReturn
+    ? {
+      layoverMin: null,
+      minRequired: MIN_CONN_DOMESTIC_MIN,
+      isIntl: isLegInternational(leg),
+      status: 'RETURN',
+      warning: null,
+      stayLabel: computeDestinationStayLabel(prevLeg, leg)
+    }
+    : (Number(leg.seq) > 1 || prevLeg
+      ? evaluateConnectionBuffer(prevLeg, leg)
+      : { layoverMin: null, minRequired: MIN_CONN_DOMESTIC_MIN, isIntl: isLegInternational(leg), status: 'NONE', warning: null });
 
   if (leg.status === 'CANCELED') {
     return {
@@ -415,12 +464,14 @@ export function evaluateTripBranches(trip, airportStates = {}) {
       (a, b) => (Number(a.seq) || 1) - (Number(b.seq) || 1) || (a.dep || '').localeCompare(b.dep || '')
     );
 
+    const tripType = trip?.tripType || 'direct';
     const scoredLegs = sortedLegs.map((leg, idx) => ({
       leg,
       eval: evaluateLeg(leg, {
         partySize: trip.partySize,
         airportStates,
-        prevLeg: idx > 0 ? sortedLegs[idx - 1] : null
+        prevLeg: idx > 0 ? sortedLegs[idx - 1] : null,
+        tripType
       })
     }));
 
@@ -435,7 +486,9 @@ export function evaluateTripBranches(trip, airportStates = {}) {
     if (evaluatedLegs.length > 0) {
       const minScore = bottleneckItem.eval.score;
       const avgScore = Math.round(evaluatedLegs.reduce((acc, s) => acc + s.eval.score, 0) / evaluatedLegs.length);
-      const chainPenalty = sortedLegs.length > 1 ? (sortedLegs.length - 1) * 4 : 0;
+      // Do not penalize separate-day round-trip outbound + return turnarounds as connecting domino chains
+      const nonReturnConnections = scoredLegs.filter((s, idx) => idx > 0 && s.eval.connCheck.status !== 'RETURN').length;
+      const chainPenalty = nonReturnConnections > 0 ? nonReturnConnections * 4 : 0;
       branchScore = Math.max(0, Math.min(100, Math.round(minScore * 0.82 + avgScore * 0.18 - chainPenalty)));
 
       verdict = 'GO';

@@ -146,6 +146,14 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
             <input id="trip-name-input" class="input" type="text" value="${escapeHtml(activeTrip.name)}" data-trip-field="name" />
           </div>
           <div class="field">
+            <label class="field__label" for="trip-type-input">Trip Structure</label>
+            <select id="trip-type-input" class="input-select" data-trip-field="tripType">
+              <option value="direct" ${(activeTrip.tripType || 'direct') === 'direct' ? 'selected' : ''}>Direct (1-Way)</option>
+              <option value="multileg" ${activeTrip.tripType === 'multileg' ? 'selected' : ''}>Multi-Leg / Connecting</option>
+              <option value="roundtrip" ${activeTrip.tripType === 'roundtrip' ? 'selected' : ''}>Round-Trip ⇄</option>
+            </select>
+          </div>
+          <div class="field">
             <label class="field__label" for="trip-status-input">Planning Status</label>
             <select id="trip-status-input" class="input-select" data-trip-field="status">
               <option value="firm" ${(activeTrip.status || 'firm') === 'firm' ? 'selected' : ''}>Firm / Listed</option>
@@ -160,7 +168,13 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
             <label class="field__label" for="trip-date-input">Start Date</label>
             <input id="trip-date-input" class="input input--mono input--date" type="date" value="${escapeHtml(normalizeDateISO(activeTrip.startDate || activeTrip.date))}" data-trip-field="startDate" />
           </div>
-          <div class="field">
+          ${activeTrip.tripType === 'roundtrip' ? `
+            <div class="field">
+              <label class="field__label" for="trip-return-date-input">Return Date</label>
+              <input id="trip-return-date-input" class="input input--mono input--date" type="date" value="${escapeHtml(normalizeDateISO(activeTrip.returnDate))}" data-trip-field="returnDate" />
+            </div>
+          ` : ''}
+          <div class="field ${activeTrip.tripType === 'roundtrip' ? '' : 'field--full'}">
             <label class="field__label" for="trip-window-input">Target Window</label>
             <input id="trip-window-input" class="input" type="text" value="${escapeHtml(activeTrip.targetWindow || '')}" placeholder="e.g. Spring Break" data-trip-field="targetWindow" />
           </div>
@@ -235,11 +249,11 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
   // Wire trip metadata inputs
   container.querySelectorAll('[data-trip-field]').forEach((input) => {
     const field = input.dataset.tripField;
-    const evt = ['partySize', 'date', 'startDate', 'status'].includes(field) ? 'change' : 'blur';
+    const evt = ['partySize', 'date', 'startDate', 'returnDate', 'status', 'tripType'].includes(field) ? 'change' : 'blur';
     input.addEventListener(evt, () => {
       const value = field === 'partySize'
         ? Math.max(1, parseInt(input.value, 10) || 1)
-        : (field === 'date' || field === 'startDate')
+        : (field === 'date' || field === 'startDate' || field === 'returnDate')
           ? normalizeDateISO(input.value)
           : input.value;
       handlers.onUpdateTripField(field, value);

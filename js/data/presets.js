@@ -62,16 +62,27 @@ export function isLegacySampleTrip(trip) {
 /**
  * Create a completely clean, empty trip with zero legs and branches: [].
  */
+export function normalizeTripType(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'multileg' || s === 'multi-leg' || s === 'connecting') return 'multileg';
+  if (s === 'roundtrip' || s === 'round-trip' || s === 'rt') return 'roundtrip';
+  return 'direct';
+}
+
 export function createBlankTrip(homeBase = 'SEA', overrides = {}) {
   const cleanBase = homeBase === 'PAE' ? 'PAE' : 'SEA';
   const startDate = overrides.startDate || overrides.date || todayPlus(2);
   const status = overrides.status === 'loose' ? 'loose' : 'firm';
+  const tripType = normalizeTripType(overrides.tripType);
+  const returnDate = tripType === 'roundtrip' ? (overrides.returnDate || '') : '';
   return {
     id: makeId('trip'),
     name: String(overrides.name || '').trim() || `New Non-Rev Trip (${cleanBase})`,
     status,
+    tripType,
     startDate,
     date: startDate,
+    returnDate,
     targetWindow: String(overrides.targetWindow || '').trim(),
     homeBase: cleanBase,
     partySize: Math.max(1, Number(overrides.partySize) || 1),

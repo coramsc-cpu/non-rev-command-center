@@ -445,6 +445,15 @@
         <div class="modal-section-label">1. TRIP DETAILS</div>
         <div class="form-grid form-grid--2">
           <div class="field field--full">
+            <span class="field__label">Trip Structure</span>
+            <input type="hidden" id="new-trip-type" value="direct" />
+            <div id="new-trip-type-group" class="trip-type-seg" role="radiogroup" aria-label="Trip Structure">
+              <button type="button" class="trip-type-seg__btn is-active" data-new-trip-type="direct" aria-checked="true">Direct (1-Way)</button>
+              <button type="button" class="trip-type-seg__btn" data-new-trip-type="multileg" aria-checked="false">Multi-Leg / Connecting</button>
+              <button type="button" class="trip-type-seg__btn" data-new-trip-type="roundtrip" aria-checked="false">Round-Trip ⇄</button>
+            </div>
+          </div>
+          <div class="field field--full">
             <label class="field__label" for="new-trip-name">Trip Name <span class="muted">(optional — auto-named from route if blank)</span></label>
             <input id="new-trip-name" class="input" type="text" placeholder="e.g. Detroit Visit, Japan Spring Non-Rev, PHX Weekend" />
           </div>
@@ -466,14 +475,18 @@
               <option value="PAE">PAE — Paine Field (Secondary)</option>
             </select>
           </div>
-          <div class="field">
+          <div class="field" id="new-trip-return-date-wrap" style="display:none;">
+            <label class="field__label" for="new-trip-return-date">Return Date</label>
+            <input id="new-trip-return-date" class="input input--mono input--date" type="date" />
+          </div>
+          <div class="field field--full">
             <label class="field__label" for="new-trip-window">Target Window <span class="muted">(optional)</span></label>
             <input id="new-trip-window" class="input" type="text" placeholder="e.g. Mid-April, Flexible Thu–Sun" />
           </div>
         </div>
 
         <div class="divider"></div>
-        <div class="modal-section-label">2. FIRST FLIGHT LEG (PLAN A — AERODATABOX LOOKUP)</div>
+        <div id="new-trip-leg1-heading" class="modal-section-label">2. FIRST FLIGHT LEG (PLAN A — AERODATABOX LOOKUP) [OUTBOUND]</div>
         <div class="form-grid form-grid--2">
           <div class="field">
             <label class="field__label" for="new-trip-flight">Flight #</label>
@@ -571,6 +584,11 @@
             <label class="field__label" for="new-trip-standby-pos">My Stby Pos</label>
             <input id="new-trip-standby-pos" class="input input--mono" type="number" min="1" step="1" placeholder="Optional" />
           </div>
+        </div>
+
+        <div id="new-trip-extra-legs" class="extra-legs-stack hidden"></div>
+        <div id="new-trip-add-leg-bar" class="extra-legs-add-bar hidden">
+          <button id="btn-new-trip-add-leg" type="button" class="btn btn--subtle btn--sm">+ Add Another Leg</button>
         </div>
 
         <div class="form-grid">

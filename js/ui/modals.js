@@ -7,9 +7,182 @@
 
 import { formatSyncTimestamp, isSyncConfigured } from '../services/gistSync.js';
 import { evaluateTripBranches, verdictClass } from '../engine/scoring.js';
-import { formatSegmentChoiceText } from '../services/flightSchedule.js';
+import { formatSegmentChoiceText, addDaysISO } from '../services/flightSchedule.js';
+import { normalizeTripType } from '../data/presets.js';
 import { escapeHtml } from './builder.js';
 import { normalizeDateISO } from './datePicker.js';
+
+export const TRIP_TYPE_META = {
+  direct: { code: 'direct', label: 'DIRECT 1-WAY', shortLabel: 'Direct (1-Way)', cls: 'trip-type-pill--direct' },
+  multileg: { code: 'multileg', label: 'MULTI-LEG', shortLabel: 'Multi-Leg / Connecting', cls: 'trip-type-pill--multileg' },
+  roundtrip: { code: 'roundtrip', label: 'ROUND-TRIP ⇄', shortLabel: 'Round-Trip ⇄', cls: 'trip-type-pill--roundtrip' }
+};
+
+export function getTripTypeMeta(tripType) {
+  const key = normalizeTripType(tripType);
+  return TRIP_TYPE_META[key] || TRIP_TYPE_META.direct;
+}
+
+export function nextTripType(current) {
+  const key = normalizeTripType(current);
+  if (key === 'direct') return 'multileg';
+  if (key === 'multileg') return 'roundtrip';
+  return 'direct';
+}
+
+export function createExtraLegCardHtml({
+  legNumber = 2,
+  role = 'connecting',
+  heading = '3. LEG 2 (CONNECTING FLIGHT)',
+  defaultDepDate = '',
+  defaultOrigin = '',
+  defaultDest = '',
+  removable = false
+} = {}) {
+  return `
+    <div class="extra-leg-card" data-extra-leg-card data-extra-role="${escapeHtml(role)}" data-schedule-source="manual" data-verified-at="" data-verified-snapshot="">
+      <div class="extra-leg-card__head">
+        <span class="modal-section-label" style="margin-bottom:0;">${escapeHtml(heading)}</span>
+        ${removable ? '<button type="button" class="btn btn--danger-ghost btn--xs" data-extra-action="remove-leg">Remove</button>' : ''}
+      </div>
+      <div class="form-grid form-grid--2">
+        <div class="field">
+          <label class="field__label">Flight #</label>
+          <input class="input input--mono" type="text" data-extra-field="flight" placeholder="${role === 'return' ? 'e.g. AS 313, DL 813' : 'e.g. AS 622, JL 1'}" />
+        </div>
+        <div class="field">
+          <label class="field__label">Carrier</label>
+          <input class="input input--mono" type="text" maxlength="6" data-extra-field="carrier" placeholder="Auto (AS / DL / JL)" />
+        </div>
+        <div class="field field--full">
+          <label class="field__label">Dep Date &amp; Schedule Lookup</label>
+          <div class="lookup-date-row">
+            <input class="input input--mono input--date" type="date" data-extra-field="depDate" value="${escapeHtml(defaultDepDate)}" />
+            <button class="btn btn--primary btn--sm lookup-btn" type="button" data-extra-action="lookup" title="Look up flight times, arrival date, route, and aircraft via AeroDataBox">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7"/>
+                <path d="M21 21l-4.35-4.35"/>
+              </svg>
+              <span>Lookup</span>
+            </button>
+          </div>
+          <div class="lookup-status" data-extra-status aria-live="polite"></div>
+          <div class="lookup-choices hidden" data-extra-choices aria-live="polite"></div>
+        </div>
+        <div class="field">
+          <label class="field__label">Origin (IATA)</label>
+          <input class="input input--mono" type="text" maxlength="4" data-extra-field="origin" value="${escapeHtml(defaultOrigin)}" placeholder="${role === 'return' ? 'Auto (Outbound Dest)' : 'Auto (Leg ' + (legNumber - 1) + ' Dest)'}" />
+        </div>
+        <div class="field">
+          <label class="field__label">Destination (IATA)</label>
+          <input class="input input--mono" type="text" maxlength="4" data-extra-field="dest" value="${escapeHtml(defaultDest)}" placeholder="${role === 'return' ? 'Auto (Outbound Origin)' : 'Auto (Final Dest)'}" />
+        </div>
+        <div class="field">
+          <label class="field__label">Aircraft Type</label>
+          <input class="input input--mono" type="text" data-extra-field="aircraft" placeholder="Auto (B739 / A321)" />
+        </div>
+        <div class="field">
+          <label class="field__label">Arr Date</label>
+          <input class="input input--mono input--date" type="date" data-extra-field="arrDate" value="${escapeHtml(defaultDepDate)}" />
+        </div>
+        <div class="field">
+          <label class="field__label">Dep Time (Local)</label>
+          <input class="input input--mono" type="time" data-extra-field="dep" />
+        </div>
+        <div class="field">
+          <label class="field__label">Arr Time (Local)</label>
+          <input class="input input--mono" type="time" data-extra-field="arr" />
+        </div>
+      </div>
+      <div class="quick-load-row" style="margin-top:8px;">
+        <div class="field">
+          <label class="field__label">Open Main Y</label>
+          <input class="input input--mono" type="number" min="0" max="400" data-extra-field="openY" placeholder="Y" />
+        </div>
+        <div class="field">
+          <label class="field__label">Listed Stby</label>
+          <input class="input input--mono" type="number" min="0" max="200" data-extra-field="standby" placeholder="SB" />
+        </div>
+        <div class="field">
+          <label class="field__label">My Stby Pos</label>
+          <input class="input input--mono" type="number" min="1" step="1" data-extra-field="standbyPosition" placeholder="Optional" />
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+export function setNewTripModalType(tripType = 'direct') {
+  const norm = normalizeTripType(tripType);
+  const hiddenInput = document.getElementById('new-trip-type');
+  if (hiddenInput) hiddenInput.value = norm;
+
+  document.querySelectorAll('[data-new-trip-type]').forEach((btn) => {
+    const active = btn.dataset.newTripType === norm;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-checked', String(active));
+  });
+
+  const returnDateWrap = document.getElementById('new-trip-return-date-wrap');
+  const returnDateInput = document.getElementById('new-trip-return-date');
+  const startDateVal = normalizeDateISO(document.getElementById('new-trip-start-date')?.value);
+  if (returnDateWrap) {
+    returnDateWrap.style.display = norm === 'roundtrip' ? '' : 'none';
+  }
+  if (norm === 'roundtrip' && returnDateInput && (!returnDateInput.value || (startDateVal && returnDateInput.value < startDateVal))) {
+    returnDateInput.value = startDateVal ? addDaysISO(startDateVal, 3) : '';
+  }
+
+  const leg1Heading = document.getElementById('new-trip-leg1-heading');
+  if (leg1Heading) {
+    if (norm === 'multileg') {
+      leg1Heading.textContent = '2. LEG 1 (OUTBOUND — AERODATABOX LOOKUP)';
+    } else if (norm === 'roundtrip') {
+      leg1Heading.textContent = '2. OUTBOUND FLIGHT LEG (PLAN A — AERODATABOX LOOKUP)';
+    } else {
+      leg1Heading.textContent = '2. FIRST FLIGHT LEG (PLAN A — AERODATABOX LOOKUP) [OUTBOUND]';
+    }
+  }
+
+  const extraWrap = document.getElementById('new-trip-extra-legs');
+  const addBar = document.getElementById('new-trip-add-leg-bar');
+  if (!extraWrap) return;
+
+  const leg1Origin = String(document.getElementById('new-trip-origin')?.value || '').trim().toUpperCase();
+  const leg1Dest = String(document.getElementById('new-trip-dest')?.value || '').trim().toUpperCase();
+  const leg1ArrDate = normalizeDateISO(document.getElementById('new-trip-arr-date')?.value) || startDateVal;
+
+  if (norm === 'direct') {
+    extraWrap.innerHTML = '';
+    extraWrap.classList.add('hidden');
+    if (addBar) addBar.classList.add('hidden');
+  } else if (norm === 'multileg') {
+    extraWrap.classList.remove('hidden');
+    if (addBar) addBar.classList.remove('hidden');
+    extraWrap.innerHTML = createExtraLegCardHtml({
+      legNumber: 2,
+      role: 'connecting',
+      heading: '3. LEG 2 (CONNECTING FLIGHT)',
+      defaultDepDate: leg1ArrDate,
+      defaultOrigin: leg1Dest,
+      defaultDest: '',
+      removable: false
+    });
+  } else if (norm === 'roundtrip') {
+    extraWrap.classList.remove('hidden');
+    if (addBar) addBar.classList.add('hidden');
+    const retDate = normalizeDateISO(returnDateInput?.value) || (startDateVal ? addDaysISO(startDateVal, 3) : '');
+    extraWrap.innerHTML = createExtraLegCardHtml({
+      legNumber: 2,
+      role: 'return',
+      heading: '3. RETURN FLIGHT LEG (PLAN A — AERODATABOX LOOKUP)',
+      defaultDepDate: retDate,
+      defaultOrigin: leg1Dest,
+      defaultDest: leg1Origin,
+      removable: false
+    });
+  }
+}
 
 const DEFAULT_BRANCH_PATTERNS = [
   /^Plan [A-D]$/i,
@@ -296,6 +469,7 @@ export function openNewTripModal(defaultHomeBase = 'SEA') {
   setVal('new-trip-name', '');
   setVal('new-trip-status', 'firm');
   setVal('new-trip-start-date', defaultDate);
+  setVal('new-trip-return-date', addDaysISO(defaultDate, 3));
   setVal('new-trip-arr-date', defaultDate);
   setVal('new-trip-party', '1');
   setVal('new-trip-base', defaultHomeBase === 'PAE' ? 'PAE' : 'SEA');
@@ -315,6 +489,8 @@ export function openNewTripModal(defaultHomeBase = 'SEA') {
   setVal('new-trip-standby', '');
   setVal('new-trip-standby-pos', '');
   setVal('new-trip-notes', '');
+
+  setNewTripModalType('direct');
 
   const statusEl = document.getElementById('new-trip-lookup-status');
   if (statusEl) {
@@ -467,6 +643,11 @@ function bindTripPortfolioDelegation(dialog) {
       } else if (action === 'toggle-status') {
         handlers.onToggleTripStatus(tripId);
         renderTripPortfolioContents(handlers.getState(), portfolioFilterState);
+      } else if (action === 'cycle-type') {
+        if (handlers.onCycleTripType) {
+          handlers.onCycleTripType(tripId);
+          renderTripPortfolioContents(handlers.getState(), portfolioFilterState);
+        }
       } else if (action === 'duplicate') {
         handlers.onDuplicateTrip(tripId);
         renderTripPortfolioContents(handlers.getState(), portfolioFilterState);
@@ -574,6 +755,7 @@ function renderTripPortfolioContents(state, filterStatus = 'ALL') {
     const ev = evaluateTripBranches(trip, state.airportStates);
     const vCls = verdictClass(ev.overallVerdict);
     const bestLabel = ev.bestBranch ? `Plan ${ev.bestBranch.planSlot}: ${ev.bestBranch.path}` : 'No legs';
+    const typeMeta = getTripTypeMeta(trip.tripType);
 
     return `
       <article class="portfolio-card ${isCurrent ? 'is-current' : ''}">
@@ -585,6 +767,15 @@ function renderTripPortfolioContents(state, filterStatus = 'ALL') {
               <span class="trip-status-pill ${isLoose ? 'trip-status-pill--loose' : 'trip-status-pill--firm'}">
                 ${isLoose ? 'LOOSE' : 'FIRM'}
               </span>
+              <button
+                type="button"
+                class="trip-type-pill ${typeMeta.cls}"
+                data-trip-action="cycle-type"
+                data-trip-id="${escapeHtml(trip.id)}"
+                title="Click to cycle Trip Structure (Direct 1-Way / Multi-Leg / Round-Trip)"
+              >
+                ${escapeHtml(typeMeta.label)}
+              </button>
               <span class="badge badge--${vCls}" title="Strongest branch survivability (${escapeHtml(bestLabel)})">
                 ${ev.overallVerdict === 'AWAITING' ? 'AWAITING LOADS' : `${ev.overallVerdict} ${ev.overallScore}%`}
               </span>
