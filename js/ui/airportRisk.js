@@ -10,13 +10,32 @@ import { formatSyncTimestamp } from '../services/gistSync.js';
 import { escapeHtml } from './builder.js';
 
 export function getActiveTripAirports(state, activeTrip, focusedHub = null) {
-  const set = new Set([state.homeBase || 'SEA', state.homeBase === 'PAE' ? 'SEA' : 'PAE']);
-  for (const leg of activeTrip?.legs || []) {
-    if (leg.origin) set.add(leg.origin.trim().toUpperCase());
-    if (leg.dest) set.add(leg.dest.trim().toUpperCase());
+  const ordered = [];
+  const add = (raw) => {
+    const clean = String(raw || '').trim().toUpperCase();
+    if (clean && !ordered.includes(clean)) ordered.push(clean);
+  };
+
+  // 1. User-pinned custom airports appear at the very top of the station list
+  for (const code of state?.customWxAirports || []) {
+    add(code);
   }
-  if (focusedHub) set.add(focusedHub.trim().toUpperCase());
-  return [...set];
+
+  // 2. Active trip leg airports
+  for (const leg of activeTrip?.legs || []) {
+    if (leg.origin) add(leg.origin);
+    if (leg.dest) add(leg.dest);
+  }
+
+  // 3. Home bases (primary first, alternate second)
+  const primaryBase = state?.homeBase === 'PAE' ? 'PAE' : 'SEA';
+  add(primaryBase);
+  add(primaryBase === 'PAE' ? 'SEA' : 'PAE');
+
+  // 4. Focused hub (e.g., clicked from Hub Ripple Monitor when not already shown)
+  if (focusedHub) add(focusedHub);
+
+  return ordered;
 }
 
 export function getHubQuickStatus(code, state) {
@@ -125,11 +144,24 @@ function formatMetric(val, unit = '') {
 
 export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime, handlers) {
   const codes = getActiveTripAirports(state, activeTrip, feedRuntime.focusedHub);
-  // Put focused hub at top if user clicked a ripple hub
-  if (feedRuntime.focusedHub && codes.includes(feedRuntime.focusedHub)) {
-    const idx = codes.indexOf(feedRuntime.focusedHub);
-    codes.splice(idx, 1);
-    codes.unshift(feedRuntime.focusedHub);
+  const customSet = new Set(
+    (state.customWxAirports || []).map((c) => String(c || '').trim().toUpperCase()).filter(Boolean)
+  );
+
+  // If user clicked a ripple hub that isn't already pinned/trip/base, surface it near the top
+  // while keeping pinned custom airports strictly at the top of the station list.
+  if (feedRuntime.focusedHub && !customSet.has(feedRuntime.focusedHub)) {
+    const baseAndTrip = new Set([state.homeBase || 'SEA', state.homeBase === 'PAE' ? 'SEA' : 'PAE']);
+    for (const leg of activeTrip?.legs || []) {
+      if (leg.origin) baseAndTrip.add(leg.origin.trim().toUpperCase());
+      if (leg.dest) baseAndTrip.add(leg.dest.trim().toUpperCase());
+    }
+    if (!baseAndTrip.has(feedRuntime.focusedHub) && codes.includes(feedRuntime.focusedHub)) {
+      const idx = codes.indexOf(feedRuntime.focusedHub);
+      codes.splice(idx, 1);
+      const insertAt = [...customSet].filter((c) => codes.includes(c)).length;
+      codes.splice(insertAt, 0, feedRuntime.focusedHub);
+    }
   }
 
   const homeBaseToggleBar = `
@@ -153,6 +185,41 @@ export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime
         `).join('')}
       </div>
     </div>
+  `;
+
+  const manualLookupBar = `
+    <form id="manual-wx-form" class="manual-wx-bar" autocomplete="off">
+      <div class="manual-wx-bar__header">
+        <label class="manual-wx-bar__label" for="manual-wx-airport-input">MANUAL AIRPORT CHECK</label>
+        <span class="mono muted" style="font-size:10px;">IATA / ICAO</span>
+      </div>
+      <div class="manual-wx-bar__row">
+        <input
+          id="manual-wx-airport-input"
+          type="text"
+          class="input manual-wx-bar__input"
+          maxlength="4"
+          placeholder="Airport code (e.g. SFO, DEN, HND)"
+          value="${escapeHtml(feedRuntime.manualLookupDraft || '')}"
+          autocomplete="off"
+          autocapitalize="characters"
+          spellcheck="false"
+          aria-label="Airport code (IATA or ICAO)"
+          ${feedRuntime.manualLookupLoading ? 'disabled' : ''}
+        />
+        <button
+          type="submit"
+          id="btn-manual-wx-check"
+          class="btn btn--primary btn--sm manual-wx-bar__btn"
+          ${feedRuntime.manualLookupLoading ? 'disabled' : ''}
+        >${feedRuntime.manualLookupLoading ? 'Checking…' : 'Check WX/FAA'}</button>
+      </div>
+      ${feedRuntime.manualLookupStatus ? `
+        <div id="manual-wx-status" class="lookup-status lookup-status--${escapeHtml(feedRuntime.manualLookupKind || 'idle')}">
+          ${escapeHtml(feedRuntime.manualLookupStatus)}
+        </div>
+      ` : ''}
+    </form>
   `;
 
   const statusBanner = `
@@ -183,6 +250,7 @@ export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime
     const taf = wx?.rawTaf || '';
     const userNote = saved.note || '';
     const isFocused = feedRuntime.focusedHub === code;
+    const isCustom = customSet.has(code);
 
     const plainRiskText = wx?.plainSummary || (commercialFaa[0]?.detail
       ? `${riskLabelPlain(risk)} — FAA ${commercialFaa[0].detail}`
@@ -197,27 +265,40 @@ export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime
       : '—';
 
     return `
-      <article id="airport-card-${escapeHtml(code)}" class="airport-card airport-card--${risk} ${isFocused ? 'airport-card--focused' : ''}">
+      <article id="airport-card-${escapeHtml(code)}" class="airport-card airport-card--${risk} ${isFocused ? 'airport-card--focused' : ''} ${isCustom ? 'airport-card--custom' : ''}">
         <div class="airport-card__header">
           <div>
             <div class="airport-code">
               <span>${escapeHtml(code)}</span>
-              <span class="airport-role">${escapeHtml(profile.role)}</span>
+              ${isCustom ? `<span class="badge badge--custom">CUSTOM</span>` : ''}
+              ${(!isCustom || (profile.role && profile.role !== 'CUSTOM STATION')) ? `<span class="airport-role">${escapeHtml(profile.role)}</span>` : ''}
               ${wxCat ? `<span class="badge badge--${wxCat === 'VFR' ? 'go' : wxCat === 'MVFR' ? 'caution' : 'nogo'}">${escapeHtml(wxCat)}</span>` : ''}
             </div>
             <div class="airport-name">${escapeHtml(profile.name)} • ${escapeHtml(profile.icao)}</div>
           </div>
 
-          <div class="risk-toggle" role="group" aria-label="Operational risk for ${escapeHtml(code)}">
-            ${['LOW', 'MOD', 'HIGH'].map((lvl) => `
+          <div class="airport-card__actions">
+            <div class="risk-toggle" role="group" aria-label="Operational risk for ${escapeHtml(code)}">
+              ${['LOW', 'MOD', 'HIGH'].map((lvl) => `
+                <button
+                  type="button"
+                  class="risk-toggle__btn ${risk === lvl ? 'is-active' : ''}"
+                  data-action="set-risk"
+                  data-code="${escapeHtml(code)}"
+                  data-risk="${lvl}"
+                >${lvl}</button>
+              `).join('')}
+            </div>
+            ${isCustom ? `
               <button
                 type="button"
-                class="risk-toggle__btn ${risk === lvl ? 'is-active' : ''}"
-                data-action="set-risk"
+                class="airport-remove-btn"
+                data-action="remove-custom-wx"
                 data-code="${escapeHtml(code)}"
-                data-risk="${lvl}"
-              >${lvl}</button>
-            `).join('')}
+                title="Remove ${escapeHtml(code)} from custom checked airports"
+                aria-label="Remove ${escapeHtml(code)}"
+              >&times;</button>
+            ` : ''}
           </div>
         </div>
 
@@ -297,7 +378,26 @@ export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime
     `;
   }).join('');
 
-  container.innerHTML = homeBaseToggleBar + statusBanner + cardsHtml;
+  container.innerHTML = homeBaseToggleBar + manualLookupBar + statusBanner + cardsHtml;
+
+  const manualInput = container.querySelector('#manual-wx-airport-input');
+  manualInput?.addEventListener('input', (e) => {
+    const upper = String(e.target.value || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+    if (e.target.value !== upper) e.target.value = upper;
+    feedRuntime.manualLookupDraft = upper;
+  });
+
+  container.querySelector('#manual-wx-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const raw = manualInput?.value || feedRuntime.manualLookupDraft || '';
+    if (handlers.onCheckManualAirport) handlers.onCheckManualAirport(raw);
+  });
+
+  container.querySelectorAll('[data-action="remove-custom-wx"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (handlers.onRemoveCustomAirport) handlers.onRemoveCustomAirport(btn.dataset.code);
+    });
+  });
 
   container.querySelectorAll('[data-action="select-base"]').forEach((btn) => {
     btn.addEventListener('click', () => {

@@ -200,6 +200,20 @@ function extractTripsArray(data) {
   return [];
 }
 
+function normalizeCustomWxAirports(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const result = [];
+  for (const raw of list) {
+    const code = String(raw || '').trim().toUpperCase();
+    if (/^[A-Z]{3,4}$/.test(code) && !seen.has(code)) {
+      seen.add(code);
+      result.push(code);
+    }
+  }
+  return result;
+}
+
 export function createDefaultState() {
   const trips = getInitialTrips().map(normalizeTrip);
   return {
@@ -210,6 +224,7 @@ export function createDefaultState() {
     zedCarriers: createDefaultZedCarriers(),
     learnedSchedules: {},
     rapidApiKey: '',
+    customWxAirports: [],
     airportStates: {},
     updatedAt: new Date().toISOString()
   };
@@ -242,6 +257,7 @@ export function loadState() {
         : createDefaultZedCarriers(),
       learnedSchedules: cleanSchedules,
       rapidApiKey: typeof parsed.rapidApiKey === 'string' ? parsed.rapidApiKey.trim() : '',
+      customWxAirports: normalizeCustomWxAirports(parsed.customWxAirports),
       airportStates: parsed.airportStates && typeof parsed.airportStates === 'object' ? parsed.airportStates : {},
       updatedAt: parsed.updatedAt || new Date().toISOString()
     };
@@ -309,6 +325,7 @@ export function saveState(state) {
     zedCarriers: state.zedCarriers || createDefaultZedCarriers(),
     learnedSchedules: state.learnedSchedules || {},
     rapidApiKey: typeof state.rapidApiKey === 'string' ? state.rapidApiKey.trim() : '',
+    customWxAirports: normalizeCustomWxAirports(state.customWxAirports),
     airportStates: cleanAirportStates,
     updatedAt: state.updatedAt || new Date().toISOString()
   };
@@ -408,6 +425,7 @@ export function validateImportedPayload(data) {
       : createDefaultZedCarriers(),
     learnedSchedules: cleanSchedules,
     rapidApiKey: typeof data.rapidApiKey === 'string' ? data.rapidApiKey.trim() : '',
+    customWxAirports: normalizeCustomWxAirports(data.customWxAirports),
     airportStates: data.airportStates && typeof data.airportStates === 'object' ? data.airportStates : {},
     updatedAt: data.updatedAt || new Date().toISOString()
   };

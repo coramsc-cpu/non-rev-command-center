@@ -109,6 +109,24 @@ export function getCommercialFaaEvents(faa) {
 }
 
 /**
+ * Look up FAA NAS airport status by IATA or US 4-letter ICAO (e.g., DEN or KDEN).
+ */
+export function lookupFaaForAirport(byAirport = {}, code = '', icao = '') {
+  if (!byAirport || typeof byAirport !== 'object') return null;
+  const upper = String(code || '').trim().toUpperCase();
+  if (upper && byAirport[upper]) return byAirport[upper];
+  if (upper.length === 4 && upper.startsWith('K') && byAirport[upper.slice(1)]) {
+    return byAirport[upper.slice(1)];
+  }
+  const icaoUp = String(icao || '').trim().toUpperCase();
+  if (icaoUp && byAirport[icaoUp]) return byAirport[icaoUp];
+  if (icaoUp.length === 4 && icaoUp.startsWith('K') && byAirport[icaoUp.slice(1)]) {
+    return byAirport[icaoUp.slice(1)];
+  }
+  return null;
+}
+
+/**
  * Pure parser for FAA NAS XML (`airport-status-information`).
  * Works identically in browser and Node without external DOM libraries.
  * Returns { updateTime, byAirport: { [IATA]: { severity, shortTag, events: [...] } } }

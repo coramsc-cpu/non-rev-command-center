@@ -6,11 +6,19 @@
  * Produces plain-English "Hub Disruption Risk" (Low / Moderate / High) for airports and per-leg departure/arrival windows.
  */
 
-import { getAirportProfile } from '../data/airports.js';
-import { buildFeedUrl, getCommercialFaaEvents } from './faaNas.js';
+import {
+  AIRPORTS,
+  INTL_IATA_TO_ICAO,
+  getAirportProfile,
+  registerDynamicAirport,
+  resolveIcaoCandidates,
+  resolveDisplayCodeFromIcao
+} from '../data/airports.js';
+import { buildFeedUrl, getCommercialFaaEvents, lookupFaaForAirport } from './faaNas.js';
 
 const AWC_METAR_URL = 'https://aviationweather.gov/api/data/metar';
 const AWC_TAF_URL = 'https://aviationweather.gov/api/data/taf';
+const AWC_STATIONINFO_URL = 'https://aviationweather.gov/api/data/stationinfo';
 const OPEN_METEO_URL = 'https://api.open-meteo.com/v1/forecast';
 
 const RISK_RANK = { LOW: 0, MOD: 1, HIGH: 2 };
@@ -390,6 +398,115 @@ export function evaluateWindowDisruption(airportCode, hhmm, airportState = {}, {
 }
 
 /**
+ * Resolve any 3-letter IATA or 4-letter ICAO airport code to live station metadata
+ * (name, icao, lat, lon) using local profiles + AviationWeather.gov stationinfo via proxy.
+ */
+export async function resolveAirportStation(rawCode, feedConfig = {}) {
+  const cleaned = String(rawCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!/^[A-Z]{3,4}$/.test(cleaned)) {
+    return {
+      ok: false,
+      error: 'Enter a valid 3-letter IATA or 4-letter ICAO airport code (e.g. SFO, DEN, HND, EGLL).'
+    };
+  }
+
+  // 1. Direct match in built-in airport profiles (IATA or ICAO)
+  if (AIRPORTS[cleaned]) {
+    return { ok: true, code: cleaned, stationMeta: AIRPORTS[cleaned], viaApi: false };
+  }
+  const byBuiltInIcao = Object.values(AIRPORTS).find((a) => a.icao === cleaned);
+  if (byBuiltInIcao) {
+    return { ok: true, code: byBuiltInIcao.code, stationMeta: byBuiltInIcao, viaApi: false };
+  }
+
+  const candidates = resolveIcaoCandidates(cleaned);
+  if (!candidates.length) {
+    return { ok: false, error: `Invalid airport code "${cleaned}".` };
+  }
+
+  // 2. Query AviationWeather.gov stationinfo endpoint (proxy first, direct fallback)
+  const idsParam = encodeURIComponent(candidates.join(','));
+  const targetUrl = `${AWC_STATIONINFO_URL}?ids=${idsParam}&format=json`;
+  const proxyCfg = {
+    useProxy: true,
+    proxyUrl: feedConfig?.proxyUrl || '/api/proxy?url='
+  };
+  const urls = [buildFeedUrl(targetUrl, proxyCfg)];
+  if (!feedConfig?.useProxy) urls.push(targetUrl);
+
+  let apiResponded = false;
+
+  for (const url of urls) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
+    try {
+      const res = await fetch(url, { signal: controller.signal, cache: 'no-store' });
+      clearTimeout(timer);
+      if (res.status === 204) {
+        apiResponded = true;
+        continue;
+      }
+      if (!res.ok) continue;
+      apiResponded = true;
+      const list = await res.json();
+      if (Array.isArray(list) && list.length > 0) {
+        // Prefer candidate order (e.g. Kxxx over Pxxx/Cxxx for US codes)
+        const rank = new Map(candidates.map((c, idx) => [c, idx]));
+        const sorted = [...list]
+          .filter((s) => s && (s.icaoId || s.id))
+          .sort((a, b) => {
+            const ra = rank.get(String(a.icaoId || a.id || '').toUpperCase()) ?? 99;
+            const rb = rank.get(String(b.icaoId || b.id || '').toUpperCase()) ?? 99;
+            return ra - rb;
+          });
+        const best = sorted[0];
+        if (best) {
+          const icao = String(best.icaoId || best.id || candidates[0]).trim().toUpperCase();
+          const iataRaw = String(best.iataId || '').trim().toUpperCase();
+          const code = cleaned.length === 3
+            ? cleaned
+            : (iataRaw.length === 3 ? iataRaw : resolveDisplayCodeFromIcao(icao));
+          const cityParts = [best.state, best.country].filter(Boolean).join(', ');
+          const meta = registerDynamicAirport({
+            code,
+            icao,
+            name: String(best.site || `${code} Airport`).trim(),
+            city: cityParts || 'Station',
+            lat: best.lat !== undefined && best.lat !== null ? Number(best.lat) : null,
+            lon: best.lon !== undefined && best.lon !== null ? Number(best.lon) : null,
+            role: 'CUSTOM STATION'
+          });
+          return { ok: true, code, stationMeta: meta, viaApi: true };
+        }
+      }
+    } catch {
+      clearTimeout(timer);
+    }
+  }
+
+  // If AviationWeather responded cleanly with zero stations, reject unknown code
+  if (apiResponded) {
+    return {
+      ok: false,
+      error: `Airport "${cleaned}" not found on AviationWeather.gov — check IATA/ICAO code.`
+    };
+  }
+
+  // Offline / proxy unreachable fallback: accept known international mappings or 4-letter ICAO codes
+  if (INTL_IATA_TO_ICAO[cleaned] || cleaned.length === 4) {
+    const icao = INTL_IATA_TO_ICAO[cleaned] || cleaned;
+    const code = cleaned.length === 3 ? cleaned : resolveDisplayCodeFromIcao(icao);
+    const meta = registerDynamicAirport({ code, icao, name: `${code} Airport` });
+    return { ok: true, code, stationMeta: meta, viaApi: false };
+  }
+
+  return {
+    ok: false,
+    error: `Unable to verify station "${cleaned}" while offline — check connection or enter 4-letter ICAO.`
+  };
+}
+
+/**
  * Fetch AviationWeather.gov METAR + TAF (direct or via proxy).
  */
 async function fetchAwcMetarTaf(iataCodes, feedConfig = {}) {
@@ -584,10 +701,11 @@ export async function fetchCombinedAviationWeather(iataCodes = [], { feedConfig 
   const nowIso = new Date().toISOString();
 
   for (const code of unique) {
+    const prof = getAirportProfile(code);
     const m = awc.metars[code] || null;
     const t = awc.tafs[code] || null;
     const o = om.results[code] || null;
-    const faa = faaByAirport[code] || null;
+    const faa = lookupFaaForAirport(faaByAirport, code, prof?.icao) || null;
 
     if (!m && !t && !o && !faa) continue;
 

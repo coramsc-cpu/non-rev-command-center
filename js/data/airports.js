@@ -224,12 +224,102 @@ export const AIRPORTS = {
   }
 };
 
+export const INTL_IATA_TO_ICAO = {
+  // Hawaii & Alaska
+  HNL: 'PHNL', OGG: 'PHOG', KOA: 'PHKO', LIH: 'PHLI', ITO: 'PHTO',
+  ANC: 'PANC', FAI: 'PAFA', JNU: 'PAJN', KTN: 'PAKT', SIT: 'PASI',
+  OME: 'PAOM', ADQ: 'PADQ', BET: 'PABE', BRW: 'PABR', CDV: 'PACV',
+  // Canada
+  YVR: 'CYVR', YYZ: 'CYYZ', YUL: 'CYUL', YYC: 'CYYC', YEG: 'CYEG',
+  YOW: 'CYOW', YHZ: 'CYHZ', YWG: 'CYWG', YYJ: 'CYYJ', YLW: 'CYLW',
+  // Mexico, Caribbean & Central America
+  MEX: 'MMMX', CUN: 'MMUN', SJD: 'MMSD', PVR: 'MMPR', GDL: 'MMGL',
+  SJU: 'TJSJ', STT: 'TIST', NAS: 'MYNN', AUA: 'TNCA', MBJ: 'MKJS',
+  PUJ: 'MDPC', SJO: 'MROC', LIR: 'MRLB', PTY: 'MPTO',
+  // Europe
+  LHR: 'EGLL', LGW: 'EGKK', MAN: 'EGCC', EDI: 'EGPH', DUB: 'EIDW',
+  CDG: 'LFPG', ORY: 'LFPO', AMS: 'EHAM', FRA: 'EDDF', MUC: 'EDDM',
+  ZRH: 'LSZH', GVA: 'LSGG', MAD: 'LEMD', BCN: 'LEBL', LIS: 'LPPT',
+  FCO: 'LIRF', MXP: 'LIMC', VCE: 'LIPZ', ATH: 'LGAV', IST: 'LTFM',
+  KEF: 'BIKF', CPH: 'EKCH', ARN: 'ESSA', OSL: 'ENGM', HEL: 'EFHK',
+  VIE: 'LOWW', BRU: 'EBBR', PRG: 'LKPR', WAW: 'EPWA',
+  // Asia-Pacific & Middle East
+  HND: 'RJTT', NRT: 'RJAA', KIX: 'RJBB', NGO: 'RJGG', FUK: 'RJFF', CTS: 'RJCC',
+  ICN: 'RKSI', GMP: 'RKSS', TPE: 'RCTP', HKG: 'VHHH', SIN: 'WSSS',
+  BKK: 'VTBS', MNL: 'RPLL', KUL: 'WMKK', SGN: 'VVTS', HAN: 'VVNB',
+  PVG: 'ZSPD', PEK: 'ZBAA', PKX: 'ZBAD', CAN: 'ZGGG',
+  SYD: 'YSSY', MEL: 'YMML', BNE: 'YBBN', AKL: 'NZAA', CHC: 'NZCH',
+  NAN: 'NFFN', GUM: 'PGUM', PPT: 'NTAA',
+  DEL: 'VIDP', BOM: 'VABB', DXB: 'OMDB', DOH: 'OTHH', AUH: 'OMAA',
+  // South America
+  GRU: 'SBGR', GIG: 'SBGL', EZE: 'SAEZ', SCL: 'SCEL', BOG: 'SKBO', LIM: 'SPJC'
+};
+
+const ICAO_TO_IATA = {};
+for (const [iata, icao] of Object.entries(INTL_IATA_TO_ICAO)) {
+  ICAO_TO_IATA[icao] = iata;
+}
+for (const [iata, prof] of Object.entries(AIRPORTS)) {
+  if (prof?.icao) ICAO_TO_IATA[prof.icao.toUpperCase()] = iata;
+}
+
+const DYNAMIC_AIRPORTS = {};
+
+export function registerDynamicAirport(meta) {
+  if (!meta || !meta.code) return null;
+  const code = String(meta.code).trim().toUpperCase();
+  const icao = String(meta.icao || '').trim().toUpperCase();
+  if (!code) return null;
+  const record = {
+    code,
+    icao: icao || (code.length === 3 ? `K${code}` : code),
+    name: String(meta.name || `${code} Airport`).trim(),
+    city: String(meta.city || 'Custom Station').trim(),
+    tz: meta.tz || 'UTC',
+    lat: typeof meta.lat === 'number' && !Number.isNaN(meta.lat) ? meta.lat : null,
+    lon: typeof meta.lon === 'number' && !Number.isNaN(meta.lon) ? meta.lon : null,
+    role: meta.role || 'CUSTOM STATION',
+    defaultRisk: 'LOW',
+    mctDom: 45,
+    mctIntl: 90,
+    bottlenecks: 'Live station telemetry loaded via AviationWeather.gov & Open-Meteo. Add terminal or gate notes below.',
+    nonRevTip: 'Verify carrier ZED/pass check-in cutoff and backup flight frequency.'
+  };
+  DYNAMIC_AIRPORTS[code] = record;
+  if (icao && icao !== code) {
+    ICAO_TO_IATA[icao] = code;
+  }
+  return record;
+}
+
+export function resolveDisplayCodeFromIcao(icao) {
+  const upper = String(icao || '').trim().toUpperCase();
+  if (ICAO_TO_IATA[upper]) return ICAO_TO_IATA[upper];
+  if (upper.length === 4 && (upper.startsWith('K') || upper.startsWith('C'))) {
+    return upper.slice(1);
+  }
+  return upper;
+}
+
+export function resolveIcaoCandidates(rawCode) {
+  const upper = String(rawCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!upper || upper.length < 3 || upper.length > 4) return [];
+  if (upper.length === 4) return [upper];
+  if (AIRPORTS[upper]?.icao) return [AIRPORTS[upper].icao];
+  if (DYNAMIC_AIRPORTS[upper]?.icao) return [DYNAMIC_AIRPORTS[upper].icao];
+  if (INTL_IATA_TO_ICAO[upper]) return [INTL_IATA_TO_ICAO[upper]];
+  if (upper.startsWith('Y')) return [`C${upper}`, `K${upper}`];
+  return [`K${upper}`, `P${upper}`, `C${upper}`];
+}
+
 export function getAirportProfile(code) {
   const upper = (code || '').trim().toUpperCase();
   if (AIRPORTS[upper]) return AIRPORTS[upper];
+  if (DYNAMIC_AIRPORTS[upper]) return DYNAMIC_AIRPORTS[upper];
+  const mappedIcao = INTL_IATA_TO_ICAO[upper];
   return {
     code: upper || '???',
-    icao: upper.length === 3 ? `K${upper}` : upper,
+    icao: mappedIcao || (upper.length === 3 ? (upper.startsWith('Y') ? `C${upper}` : `K${upper}`) : upper),
     name: `${upper || 'Custom'} Airport`,
     city: 'Custom Station',
     tz: 'UTC',

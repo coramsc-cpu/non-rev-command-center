@@ -3,7 +3,7 @@
  * Pure modular vanilla ES Modules for static Cloudflare Pages deployment.
  */
 
-import { RIPPLE_HUBS } from './data/airports.js';
+import { getAirportProfile, registerDynamicAirport, RIPPLE_HUBS } from './data/airports.js';
 import { createBlankTrip, normalizeTripType, makeId } from './data/presets.js';
 import { PLAN_SLOTS, getPriorityMeta } from './data/zedCarriers.js';
 import { normalizeStandbyPosition, normalizeNullableCount } from './engine/scoring.js';
@@ -28,7 +28,7 @@ import {
   pullFromGist,
   formatSyncTimestamp
 } from './services/gistSync.js';
-import { fetchFaaNasStatus } from './services/faaNas.js';
+import { fetchFaaNasStatus, lookupFaaForAirport } from './services/faaNas.js';
 import {
   lookupFlightSchedule,
   recordLearnedSchedule,
@@ -42,7 +42,7 @@ import {
   buildPlanLegsFromDiscovery,
   searchRouteFlights
 } from './services/routeFinder.js';
-import { fetchCombinedAviationWeather } from './services/weather.js';
+import { fetchCombinedAviationWeather, resolveAirportStation } from './services/weather.js';
 import { startAviationClock } from './ui/clock.js';
 import { initGlobalDatePickers, normalizeDateISO } from './ui/datePicker.js';
 import { renderBuilderPanel } from './ui/builder.js';
@@ -76,8 +76,18 @@ import {
   createExtraLegCardHtml
 } from './ui/modals.js';
 
+function hydrateDynamicAirportsFromState(appState) {
+  if (!appState?.airportStates || typeof appState.airportStates !== 'object') return;
+  for (const entry of Object.values(appState.airportStates)) {
+    if (entry?.stationMeta?.icao) {
+      registerDynamicAirport(entry.stationMeta);
+    }
+  }
+}
+
 // ===== APPLICATION STATE =====
 let state = loadState();
+hydrateDynamicAirportsFromState(state);
 let syncConfig = loadSyncConfig();
 let feedConfig = loadFeedConfig();
 let scheduleApiConfig = loadScheduleApiConfig();
@@ -111,7 +121,11 @@ const feedRuntime = {
   sources: [],
   faaOk: false,
   faaNotice: '',
-  focusedHub: null
+  focusedHub: null,
+  manualLookupLoading: false,
+  manualLookupStatus: '',
+  manualLookupKind: 'idle',
+  manualLookupDraft: ''
 };
 
 const RATIO_KEY_SESSION_KEY = 'nrfcc_ratio_key_open';
@@ -667,6 +681,12 @@ function renderAll() {
         commitState();
         showToast(`Home base switched to ${baseCode}.`, 'go');
       },
+      onCheckManualAirport(rawCode) {
+        handleCheckManualAirport(rawCode);
+      },
+      onRemoveCustomAirport(code) {
+        handleRemoveCustomAirport(code);
+      },
       onOpenFeedSettings() {
         openFeedSettingsModal(feedConfig, feedRuntime, scheduleApiConfig.rapidApiKey || state.rapidApiKey || '');
       },
@@ -1049,7 +1069,8 @@ async function handleRefreshFeeds({ silent = false } = {}) {
   // Merge FAA + WX data into state.airportStates (preserving user notes & manual overrides)
   for (const code of allCodes) {
     const prev = state.airportStates[code] || {};
-    const faaEntry = faaRes.ok ? (faaRes.byAirport[code] || null) : (prev.faa || null);
+    const profile = getAirportProfile(code);
+    const faaEntry = faaRes.ok ? (lookupFaaForAirport(faaRes.byAirport, code, profile?.icao) || null) : (prev.faa || null);
     const wxEntry = wxRes.results[code] || null;
     const computedRisk = wxEntry?.risk || faaEntry?.severity || prev.risk || 'LOW';
 
@@ -1077,6 +1098,145 @@ async function handleRefreshFeeds({ silent = false } = {}) {
       'go'
     );
   }
+}
+
+async function handleCheckManualAirport(rawInput) {
+  const cleaned = String(rawInput || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!cleaned) {
+    feedRuntime.manualLookupKind = 'miss';
+    feedRuntime.manualLookupStatus = 'Enter a 3-letter IATA or 4-letter ICAO airport code (e.g. SFO, DEN, HND).';
+    renderAll();
+    return;
+  }
+
+  feedRuntime.manualLookupDraft = cleaned;
+  feedRuntime.manualLookupLoading = true;
+  feedRuntime.manualLookupKind = 'busy';
+  feedRuntime.manualLookupStatus = `Resolving ${cleaned} station metadata...`;
+  renderAll();
+
+  const resolved = await resolveAirportStation(cleaned, feedConfig);
+  if (!resolved.ok) {
+    feedRuntime.manualLookupLoading = false;
+    feedRuntime.manualLookupKind = 'miss';
+    feedRuntime.manualLookupStatus = resolved.error || `Airport "${cleaned}" not found.`;
+    renderAll();
+    return;
+  }
+
+  const { code, stationMeta } = resolved;
+  const activeTrip = getActiveTrip();
+  const currentlyDisplayed = new Set(getActiveTripAirports(state, activeTrip, feedRuntime.focusedHub));
+  const alreadyDisplayed = currentlyDisplayed.has(code);
+
+  // Persist resolved station metadata so ICAO & coordinates survive reload/Gist sync
+  if (stationMeta?.icao) {
+    registerDynamicAirport(stationMeta);
+    state.airportStates[code] = {
+      ...(state.airportStates[code] || {}),
+      stationMeta: {
+        code: stationMeta.code || code,
+        icao: stationMeta.icao,
+        name: stationMeta.name || `${code} Airport`,
+        city: stationMeta.city || '',
+        lat: stationMeta.lat ?? null,
+        lon: stationMeta.lon ?? null,
+        role: stationMeta.role || 'CUSTOM STATION'
+      }
+    };
+  }
+
+  if (!alreadyDisplayed) {
+    const existing = Array.isArray(state.customWxAirports) ? state.customWxAirports : [];
+    state.customWxAirports = [code, ...existing.filter((c) => c !== code)];
+  }
+
+  feedRuntime.focusedHub = code;
+  feedRuntime.manualLookupStatus = `Fetching live WX & FAA NAS for ${code} (${stationMeta?.icao || code})...`;
+  renderAll();
+
+  const faaRes = await fetchFaaNasStatus(feedConfig);
+  feedRuntime.faaOk = faaRes.ok;
+  if (!faaRes.ok && faaRes.error) feedRuntime.faaNotice = faaRes.error;
+  else if (faaRes.ok) feedRuntime.faaNotice = '';
+
+  const wxRes = await fetchCombinedAviationWeather([code], {
+    feedConfig,
+    faaByAirport: faaRes.byAirport || {}
+  });
+
+  const activeSources = [];
+  if (faaRes.ok) activeSources.push(faaRes.viaProxy ? 'FAA NAS (Proxy)' : 'FAA NAS');
+  if (wxRes.sources?.length) activeSources.push(...wxRes.sources);
+  if (activeSources.length) {
+    feedRuntime.sources = [...new Set([...(feedRuntime.sources || []), ...activeSources])];
+  }
+
+  const prev = state.airportStates[code] || {};
+  const profile = getAirportProfile(code);
+  const faaEntry = faaRes.ok
+    ? (lookupFaaForAirport(faaRes.byAirport, code, profile?.icao) || null)
+    : (prev.faa || null);
+  const wxEntry = wxRes.results[code] || null;
+  const computedRisk = wxEntry?.risk || faaEntry?.severity || prev.risk || 'LOW';
+
+  state.airportStates[code] = {
+    ...prev,
+    faa: faaEntry,
+    wx: wxEntry || prev.wx || null,
+    metar: wxEntry?.rawOb || prev.metar || '',
+    wxCat: wxEntry?.fltCat || prev.wxCat || '',
+    risk: prev.manualRiskOverride || computedRisk
+  };
+
+  const nowIso = new Date().toISOString();
+  feedRuntime.lastFetchedAt = nowIso;
+  feedConfig.lastFetchedAt = nowIso;
+  saveFeedConfig(feedConfig);
+
+  feedRuntime.manualLookupLoading = false;
+  feedRuntime.manualLookupDraft = '';
+  const wxLabel = wxEntry?.fltCat ? ` • ${wxEntry.fltCat}` : '';
+  if (!faaRes.ok && !wxRes.ok) {
+    feedRuntime.manualLookupKind = 'miss';
+    feedRuntime.manualLookupStatus = `${alreadyDisplayed ? 'Located' : 'Pinned'} ${code} (${profile.icao}) — live WX/FAA feeds offline`;
+  } else {
+    feedRuntime.manualLookupKind = 'ok';
+    feedRuntime.manualLookupStatus = alreadyDisplayed
+      ? `✓ Refreshed live WX/FAA for ${code} (${profile.name}${wxLabel})`
+      : `✓ Pinned ${code} (${profile.icao} — ${profile.name}${wxLabel})`;
+  }
+
+  commitState({ markDirty: !alreadyDisplayed });
+
+  const scrollToCard = () => {
+    const card = document.getElementById(`airport-card-${code}`);
+    if (card) card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(scrollToCard);
+  else scrollToCard();
+
+  showToast(
+    alreadyDisplayed
+      ? `Refreshed live WX & FAA NAS for ${code}.`
+      : `Pinned ${code} (${profile.icao}) to Airport & WX Risk.`,
+    'go'
+  );
+}
+
+function handleRemoveCustomAirport(code) {
+  const clean = String(code || '').trim().toUpperCase();
+  if (!clean) return;
+  const list = Array.isArray(state.customWxAirports) ? state.customWxAirports : [];
+  if (!list.includes(clean)) return;
+  state.customWxAirports = list.filter((c) => c !== clean);
+  if (feedRuntime.focusedHub === clean) feedRuntime.focusedHub = null;
+  if (feedRuntime.manualLookupStatus.includes(clean)) {
+    feedRuntime.manualLookupStatus = '';
+    feedRuntime.manualLookupKind = 'idle';
+  }
+  commitState();
+  showToast(`Removed ${clean} from custom airport checks.`, 'caution');
 }
 
 // ===== GITHUB GIST TWO-WAY SYNC HANDLERS =====
@@ -1124,6 +1284,7 @@ async function handlePullSync({ silent = false } = {}) {
   try {
     const result = await pullFromGist(syncConfig);
     state = result.payload;
+    hydrateDynamicAirportsFromState(state);
     if (state.rapidApiKey) {
       scheduleApiConfig.rapidApiKey = state.rapidApiKey;
       saveScheduleApiConfig(scheduleApiConfig);
@@ -2451,6 +2612,7 @@ function wireEvents() {
       const text = await file.text();
       const validated = validateImportedPayload(JSON.parse(text));
       state = validated;
+      hydrateDynamicAirportsFromState(state);
       commitState();
       openTripManagerModal(state, tripManagerHandlers);
       showToast(`Imported ${state.trips.length} trip(s).`, 'go');
