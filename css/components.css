@@ -557,13 +557,33 @@
   letter-spacing: 0.07em;
 }
 
-/* Filter bar inside Board */
+/* Unified Flights Action Bar (below primary GO Hero Card, directly above Load Table / Route Tree) */
 .board-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px 10px;
   flex-wrap: wrap;
+}
+
+.board-toolbar--unified {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(11, 19, 36, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.board-toolbar__primary,
+.board-toolbar__secondary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.board-toolbar__secondary {
+  justify-content: space-between;
+  flex: 1 1 auto;
 }
 
 .chip-row {
@@ -1208,30 +1228,104 @@
   color: var(--text-secondary);
 }
 
-/* Mobile Touch Target Guarantees */
+/* Mobile Touch Target Guarantees & Mobile Standby-First Layout */
 @media (max-width: 859px) {
   .btn,
   .input,
   .input-select,
-  .sync-pill,
   .filter-chip,
   .stepper__btn,
   .risk-toggle__btn {
-    min-height: var(--touch-min);
+    min-height: 38px;
+  }
+
+  .status-bar .btn,
+  .status-bar .sync-pill {
+    min-height: 32px;
   }
 
   .stepper__btn {
     min-width: 38px;
   }
 
+  /* Compact 2-column Hero Card top so GO + Trip Title sit side-by-side above the fold */
   .decision-banner {
-    grid-template-columns: 1fr;
-    gap: 10px;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: 10px 12px;
+    padding: 13px 12px 12px;
+  }
+
+  .decision-lamp {
+    min-width: 84px;
+    padding: 9px 10px;
+  }
+
+  .decision-lamp__verdict {
+    font-size: 14px;
+  }
+
+  .decision-lamp__score {
+    font-size: 11px;
+  }
+
+  .decision-summary__title {
+    font-size: 1.08rem;
+    line-height: 1.25;
+  }
+
+  .decision-summary__meta {
+    font-size: 11.5px;
+    margin-top: 4px;
   }
 
   .decision-kpis {
+    grid-column: 1 / -1;
     display: grid;
     grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+
+  .kpi-box {
+    padding: 5px 8px;
+    display: flex;
+    align-items: baseline;
+    justify-content: center;
+    gap: 6px;
+  }
+
+  .kpi-box__val {
+    font-size: 16px;
+  }
+
+  .kpi-box__lbl {
+    margin-top: 0;
+  }
+
+  /* Compact Flights Action Bar below Hero Card on mobile */
+  .board-toolbar--unified {
+    padding: 8px;
+    gap: 7px;
+  }
+
+  .board-toolbar__primary {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .board-toolbar__secondary {
+    width: 100%;
+    gap: 6px;
+  }
+
+  .board-toolbar__primary .btn--autobuild {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .plan-slot-bar {
+    padding: 7px 9px;
+    gap: 6px;
   }
 
   .leg-card {
@@ -3391,16 +3485,23 @@ input[type="date"]:hover::-webkit-calendar-picker-indicator {
 
   .flight-strip {
     margin-bottom: 10px;
-    border-radius: var(--radius-sm);
+    border-radius: 10px;
     border: 1px solid rgba(148, 163, 184, 0.18);
     border-left: 4px solid #38bdf8;
-    background: rgba(15, 23, 42, 0.9);
+    background: rgba(18, 29, 51, 0.92);
+    overflow: hidden;
   }
 
   .flight-strip--plan-A { border-left-color: #38bdf8; }
   .flight-strip--plan-B { border-left-color: #818cf8; }
-  .flight-strip--plan-C { border-left-color: #a78bfa; }
+  .flight-strip--plan-C { border-left-color: #c084fc; }
   .flight-strip--plan-D { border-left-color: #fbbf24; }
+
+  .flight-strip--best-path {
+    border-color: rgba(52, 211, 153, 0.48);
+    background: rgba(17, 35, 52, 0.95);
+    box-shadow: inset 0 1px 0 rgba(52, 211, 153, 0.3);
+  }
 
   .flight-strip td,
   .flight-strip td:first-child,

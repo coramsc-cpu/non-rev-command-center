@@ -1168,33 +1168,56 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
 
     ${renderPlanSlotBar(evaluation.branches)}
 
-    <div class="board-toolbar">
-      <div class="chip-row" role="group" aria-label="Filter route branches">
-        <button type="button" class="filter-chip ${uiState.boardFilter === 'ALL' ? 'is-active' : ''}" data-filter="ALL">
-          All Plans (${evaluation.branches.length})
+    <div class="board-toolbar board-toolbar--unified">
+      <div class="board-toolbar__primary">
+        <div class="segmented" role="group" aria-label="Board view mode">
+          <button id="view-mode-table" class="segmented__btn ${uiState.boardView === 'table' ? 'is-active' : ''}" type="button" data-view="table">Load Table</button>
+          <button id="view-mode-tree" class="segmented__btn ${uiState.boardView === 'tree' ? 'is-active' : ''}" type="button" data-view="tree">Route Tree</button>
+        </div>
+        <button id="btn-add-leg-top" class="btn btn--sm btn--primary" type="button" data-action="add-leg-top">+ Add Leg</button>
+        <button id="btn-open-auto-build" class="btn btn--sm btn--autobuild" type="button" data-action="open-auto-build" title="Scan AeroDataBox for nonstop & 1-stop connecting routes (Origin → Dest)">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7"/>
+            <path d="M21 21l-4.35-4.35"/>
+          </svg>
+          <span>Auto-Build Routes</span>
+          <span id="autobuild-key-pill" class="autobuild-pill-tag ${uiState.hasRapidApiKey ? '' : 'autobuild-pill-tag--missing'}">${uiState.hasRapidApiKey ? 'ADB' : 'KEY'}</span>
         </button>
-        <button type="button" class="filter-chip ${uiState.boardFilter === 'GO' ? 'is-active' : ''}" data-filter="GO">
-          GO Only (${evaluation.goCount})
-        </button>
-        <button type="button" class="filter-chip ${uiState.boardFilter === 'PRIMARY' ? 'is-active' : ''}" data-filter="PRIMARY">
-          Plan A Only
+        <button id="btn-schedule-api" class="btn btn--ghost btn--xs btn--icon-compact" type="button" data-action="open-schedule-api" title="Configure AeroDataBox RapidAPI or fallback Schedule API key" aria-label="Schedule API settings">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
         </button>
       </div>
-      <div class="board-toolbar__right">
-        <button
-          type="button"
-          class="btn btn--subtle btn--sm ratio-key-trigger ${uiState.ratioKeyOpen ? 'is-active' : ''}"
-          data-action="toggle-ratio-key"
-          aria-expanded="${Boolean(uiState.ratioKeyOpen)}"
-          aria-controls="ratio-key-drawer"
-          title="Toggle Ratio & Load Scoring Key"
-        >
-          <span class="ratio-key-trigger__q" aria-hidden="true">?</span>
-          <span>Ratio Key</span>
-        </button>
-        <button type="button" class="btn btn--subtle btn--sm" data-action="open-zed-drawer">
-          ZED Partners &amp; Checklist
-        </button>
+      <div class="board-toolbar__secondary">
+        <div class="chip-row" role="group" aria-label="Filter route branches">
+          <button type="button" class="filter-chip ${uiState.boardFilter === 'ALL' ? 'is-active' : ''}" data-filter="ALL">
+            All Plans (${evaluation.branches.length})
+          </button>
+          <button type="button" class="filter-chip ${uiState.boardFilter === 'GO' ? 'is-active' : ''}" data-filter="GO">
+            GO Only (${evaluation.goCount})
+          </button>
+          <button type="button" class="filter-chip ${uiState.boardFilter === 'PRIMARY' ? 'is-active' : ''}" data-filter="PRIMARY">
+            Plan A Only
+          </button>
+        </div>
+        <div class="board-toolbar__right">
+          <button
+            type="button"
+            class="btn btn--subtle btn--sm ratio-key-trigger ${uiState.ratioKeyOpen ? 'is-active' : ''}"
+            data-action="toggle-ratio-key"
+            aria-expanded="${Boolean(uiState.ratioKeyOpen)}"
+            aria-controls="ratio-key-drawer"
+            title="Toggle Ratio & Load Scoring Key"
+          >
+            <span class="ratio-key-trigger__q" aria-hidden="true">?</span>
+            <span>Ratio Key</span>
+          </button>
+          <button type="button" class="btn btn--subtle btn--sm" data-action="open-zed-drawer">
+            ZED &amp; List
+          </button>
+        </div>
       </div>
     </div>
 
@@ -1260,6 +1283,24 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
     btn.addEventListener('click', () => {
       if (handlers.onToggleRatioKey) handlers.onToggleRatioKey();
     });
+  });
+
+  container.querySelectorAll('[data-view]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (handlers.onSwitchBoardView) handlers.onSwitchBoardView(btn.dataset.view);
+    });
+  });
+
+  container.querySelector('[data-action="add-leg-top"]')?.addEventListener('click', () => {
+    if (handlers.onOpenAddLegTop) handlers.onOpenAddLegTop();
+  });
+
+  container.querySelector('[data-action="open-auto-build"]')?.addEventListener('click', () => {
+    if (handlers.onOpenAutoBuild) handlers.onOpenAutoBuild();
+  });
+
+  container.querySelector('[data-action="open-schedule-api"]')?.addEventListener('click', () => {
+    if (handlers.onOpenScheduleApi) handlers.onOpenScheduleApi();
   });
 
   container.querySelectorAll('[data-filter]').forEach((btn) => {

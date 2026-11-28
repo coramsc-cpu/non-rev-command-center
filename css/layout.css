@@ -172,6 +172,24 @@
   color: var(--cyan);
 }
 
+.mobile-nav__nas-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--go);
+  flex-shrink: 0;
+}
+
+.mobile-nav__nas-dot--MOD {
+  background: var(--caution);
+  box-shadow: 0 0 6px rgba(245, 158, 11, 0.75);
+}
+
+.mobile-nav__nas-dot--HIGH {
+  background: var(--nogo);
+  box-shadow: 0 0 8px rgba(244, 63, 94, 0.85);
+}
+
 /* ===== 2-PANEL COCKPIT GRID (MAIN ROUTE BOARD + RIGHT AIRPORT/WX PANEL) ===== */
 .cockpit-grid {
   display: grid;
@@ -323,10 +341,65 @@
 
 /* Narrow / Mobile Viewports (< 860px) */
 @media (max-width: 859px) {
+  /* Put Standby Engine immediately at the top on mobile; tuck Hub Ripple Monitor below it
+     on the Standby Engine tab and surface it at the top when viewing Airports & WX. */
   .status-bar {
-    padding: 8px 10px;
-    gap: 8px;
+    order: 1;
+    padding: 7px 10px;
+    gap: 6px 8px;
+    min-height: 0;
     position: relative;
+  }
+
+  .mobile-nav {
+    order: 2;
+    display: flex;
+    top: 0;
+    padding: 5px 10px;
+    gap: 6px;
+  }
+
+  .mobile-nav__btn {
+    min-height: 38px;
+    font-size: 12px;
+  }
+
+  .cockpit-grid {
+    order: 3;
+    display: block;
+    padding: 8px 8px 14px;
+  }
+
+  .hub-ripple-bar {
+    order: 4;
+    border-top: 1px solid var(--border-subtle);
+    border-bottom: none;
+  }
+
+  .app-shell[data-mobile-panel="risk"] .hub-ripple-bar {
+    order: 3;
+    border-top: none;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .app-shell[data-mobile-panel="risk"] .cockpit-grid {
+    order: 4;
+  }
+
+  .status-bar__brand {
+    order: 1;
+    flex: 1 1 auto;
+    gap: 7px;
+  }
+
+  .brand-emblem {
+    width: 28px;
+    height: 28px;
+  }
+
+  .brand-emblem svg {
+    width: 17px;
+    height: 17px;
   }
 
   .brand-sub {
@@ -334,39 +407,80 @@
   }
 
   .brand-title {
-    font-size: 12px;
+    font-size: 11px;
+    letter-spacing: 0.05em;
   }
 
   .clock-cluster {
+    display: none;
+  }
+
+  .sync-cluster {
     order: 2;
-    padding: 4px 8px;
-    gap: 7px;
+    width: auto;
+    gap: 5px;
+    flex-shrink: 0;
   }
 
-  .clock-value {
-    font-size: 11.5px;
+  /* Compact header utility pills on Row 1 — zero extra row between All Trips and Standby Engine */
+  .sync-cluster #btn-open-zed-drawer > span:first-child,
+  .sync-cluster .sync-time,
+  .sync-cluster .sync-actions .btn-label {
+    display: none;
   }
 
+  .sync-cluster #btn-open-zed-drawer {
+    padding: 0 7px;
+    min-height: 32px;
+    gap: 3px;
+  }
+
+  .sync-cluster .sync-pill {
+    min-height: 32px;
+    padding: 3px 8px;
+    gap: 5px;
+  }
+
+  .sync-cluster .sync-state {
+    font-size: 9.5px;
+  }
+
+  .sync-cluster .sync-actions .btn {
+    min-height: 32px;
+    min-width: 32px;
+    padding: 0 7px;
+  }
+
+  /* Row 2: Clean single-line Trip Switcher (Dropdown + All Trips + New Trip) */
   .trip-bar {
     order: 3;
     flex: 1 1 100%;
     max-width: none;
+    flex-wrap: nowrap;
+    gap: 5px;
   }
 
-  .sync-cluster {
-    order: 4;
-    width: 100%;
-    justify-content: space-between;
+  .trip-bar #active-trip-status-pill,
+  .trip-bar #active-trip-date-pill,
+  .trip-bar #btn-delete-active-trip {
+    display: none;
   }
 
-  .mobile-nav {
-    display: flex;
-    top: 0;
+  .trip-bar .trip-select {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 38px;
+    font-size: 12.5px;
+    padding: 6px 8px;
   }
 
-  .cockpit-grid {
-    display: block;
-    padding: 10px 10px 24px;
+  .trip-bar #btn-new-trip,
+  .trip-bar #btn-trip-manager {
+    min-height: 38px;
+    padding: 0 9px;
+    font-size: 11.5px;
+    flex-shrink: 0;
+    white-space: nowrap;
   }
 
   .cockpit-panel {
@@ -379,7 +493,12 @@
     display: flex;
   }
 
+  .panel-header--board {
+    padding: 9px 12px;
+  }
+
   .panel-body {
-    padding: 12px;
+    padding: 10px;
+    gap: 10px;
   }
 }

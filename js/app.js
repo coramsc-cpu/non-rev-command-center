@@ -129,6 +129,7 @@ const feedRuntime = {
   faaOk: false,
   faaNotice: '',
   focusedHub: null,
+  rippleMobileCollapsed: typeof window !== 'undefined' && window.innerWidth < 860,
   manualLookupLoading: false,
   manualLookupStatus: '',
   manualLookupKind: 'idle',
@@ -508,7 +509,32 @@ function renderAll() {
       }
       : null;
 
-    renderRouteBoard(boardEl, state, activeTrip, uiState, {
+    const boardUiState = {
+      ...uiState,
+      hasRapidApiKey: Boolean((scheduleApiConfig.rapidApiKey || state.rapidApiKey || '').trim())
+    };
+
+    renderRouteBoard(boardEl, state, activeTrip, boardUiState, {
+      onSwitchBoardView(view) {
+        if (!view || uiState.boardView === view) return;
+        uiState.boardView = view;
+        renderAll();
+      },
+      onOpenAddLegTop() {
+        openAddLeg();
+      },
+      onOpenAutoBuild() {
+        const active = getActiveTrip();
+        if (!discoveryState.origin) discoveryState.origin = state.homeBase || 'SEA';
+        if (!discoveryState.depDate && active) {
+          discoveryState.depDate = normalizeDateISO(active.startDate || active.date);
+        }
+        renderAll();
+        openAutoBuildModal();
+      },
+      onOpenScheduleApi() {
+        openScheduleApiModal(scheduleApiConfig, Object.keys(state.learnedSchedules || {}).length);
+      },
       onToggleTripStatus() {
         const trip = getActiveTrip();
         if (trip) toggleTripStatus(trip.id);
@@ -1376,6 +1402,8 @@ async function handleCreateGist() {
 // ===== MOBILE PANEL SWITCHING =====
 function switchMobilePanel(panel) {
   uiState.mobilePanel = panel;
+  const shell = document.getElementById('app-shell');
+  if (shell) shell.dataset.mobilePanel = panel;
   const grid = document.querySelector('.cockpit-grid');
   if (grid) grid.dataset.activeMobilePanel = panel;
   document.querySelectorAll('.mobile-nav__btn').forEach((btn) => {

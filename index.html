@@ -17,7 +17,7 @@
   <link rel="stylesheet" href="./css/components.css" />
 </head>
 <body>
-  <div id="app-shell" class="app-shell">
+  <div id="app-shell" class="app-shell" data-mobile-panel="board">
     <!-- TOP AVIATION STATUS BAR -->
     <header class="status-bar" role="banner">
       <div class="status-bar__brand">
@@ -111,11 +111,12 @@
     <nav class="mobile-nav" aria-label="Dashboard panels">
       <button class="mobile-nav__btn is-active" data-panel="board" type="button">
         <span class="mobile-nav__icon" aria-hidden="true">◎</span>
-        <span>Flights &amp; Loads</span>
+        <span>Standby Engine</span>
       </button>
       <button class="mobile-nav__btn" data-panel="risk" type="button">
         <span class="mobile-nav__icon" aria-hidden="true">⚡</span>
         <span>Airports &amp; WX</span>
+        <span id="mobile-nav-nas-dot" class="mobile-nav__nas-dot mobile-nav__nas-dot--LOW" aria-hidden="true"></span>
       </button>
     </nav>
 
@@ -133,27 +134,6 @@
               </span>
             </div>
             <p id="board-trip-subtitle" class="panel-subtitle">Plan A–D fallback routing, load calculator &amp; bottleneck score</p>
-          </div>
-          <div class="board-header-controls">
-            <button id="btn-open-auto-build" class="btn btn--sm btn--autobuild" type="button" title="Scan AeroDataBox for nonstop & 1-stop connecting routes (Origin → Dest)">
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="11" cy="11" r="7"/>
-                <path d="M21 21l-4.35-4.35"/>
-              </svg>
-              <span>Auto-Build Routes</span>
-              <span id="autobuild-key-pill" class="autobuild-pill-tag">ADB</span>
-            </button>
-            <button id="btn-schedule-api" class="btn btn--ghost btn--xs btn--icon-compact" type="button" title="Configure AeroDataBox RapidAPI or fallback Schedule API key" aria-label="Schedule API settings">
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="3"/>
-                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-              </svg>
-            </button>
-            <div class="segmented" role="group" aria-label="Board view mode">
-              <button id="view-mode-table" class="segmented__btn is-active" type="button" data-view="table">Load Table</button>
-              <button id="view-mode-tree" class="segmented__btn" type="button" data-view="tree">Route Tree</button>
-            </div>
-            <button id="btn-add-leg-top" class="btn btn--sm btn--primary" type="button">+ Add Leg</button>
           </div>
         </div>
         <div id="board-content" class="panel-body"></div>

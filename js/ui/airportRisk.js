@@ -86,6 +86,12 @@ export function renderHubRippleStrip(container, state, feedRuntime, handlers) {
     rippleBadge = `<span class="badge badge--caution ripple-status-badge">WATCH: ${elevated.map((m) => m.code).join(', ')}</span>`;
   }
 
+  const nasDot = typeof document !== 'undefined' ? document.getElementById('mobile-nav-nas-dot') : null;
+  if (nasDot) {
+    const worst = meltdowns.length > 0 ? 'HIGH' : elevated.length > 0 ? 'MOD' : 'LOW';
+    nasDot.className = `mobile-nav__nas-dot mobile-nav__nas-dot--${worst}`;
+  }
+
   container.classList.toggle('is-mobile-collapsed', isMobileCollapsed);
 
   container.innerHTML = `
