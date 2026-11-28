@@ -11,6 +11,8 @@ import {
   createDefaultState,
   loadState,
   saveState,
+  normalizeTrip,
+  buildTripBranchesMap,
   loadSyncConfig,
   saveSyncConfig,
   loadFeedConfig,
@@ -49,6 +51,8 @@ import {
   openSyncModal,
   openFeedSettingsModal,
   openScheduleApiModal,
+  openNewTripModal,
+  sortTripsByDate,
   updateSyncModalDiagnostic,
   openLegModal,
   openTripManagerModal
@@ -92,7 +96,13 @@ function getActiveTrip() {
 
 // ===== STATE MUTATION & PERSISTENCE =====
 function commitState({ markDirty = true, rerender = true } = {}) {
-  state.updatedAt = new Date().toISOString();
+  const nowIso = new Date().toISOString();
+  state.updatedAt = nowIso;
+  const active = getActiveTrip();
+  if (active && markDirty) {
+    active.updatedAt = nowIso;
+    active.branches = buildTripBranchesMap(active.legs || []);
+  }
   saveState(state);
 
   if (markDirty && isSyncConfigured(syncConfig)) {
@@ -118,15 +128,48 @@ function scheduleAutoSync() {
   }, 3000);
 }
 
+function toggleTripStatus(tripId) {
+  const target = state.trips.find((t) => t.id === tripId);
+  if (!target) return;
+  target.status = target.status === 'loose' ? 'firm' : 'loose';
+  target.updatedAt = new Date().toISOString();
+  commitState();
+  showToast(
+    `"${target.name}" marked ${target.status === 'loose' ? 'Loose / Watchlist' : 'Firm / Listed'}.`,
+    target.status === 'loose' ? 'caution' : 'go'
+  );
+}
+
 // ===== RENDER PIPELINE =====
 function renderTripSelector() {
   const select = document.getElementById('active-trip-select');
+  const statusPill = document.getElementById('active-trip-status-pill');
+  const datePill = document.getElementById('active-trip-date-pill');
+  const countBadge = document.getElementById('trip-count-badge');
+  const activeTrip = getActiveTrip();
+
+  if (countBadge) {
+    countBadge.textContent = String(state.trips.length);
+  }
+
+  if (statusPill && activeTrip) {
+    const isLoose = activeTrip.status === 'loose';
+    statusPill.textContent = isLoose ? 'LOOSE' : 'FIRM';
+    statusPill.className = `trip-status-pill ${isLoose ? 'trip-status-pill--loose' : 'trip-status-pill--firm'}`;
+  }
+
+  if (datePill && activeTrip) {
+    datePill.textContent = normalizeDateISO(activeTrip.startDate || activeTrip.date) || 'Flex Date';
+  }
+
   if (!select) return;
   select.innerHTML = '';
-  for (const trip of state.trips) {
+  for (const trip of sortTripsByDate(state.trips)) {
     const opt = document.createElement('option');
     opt.value = trip.id;
-    opt.textContent = trip.name;
+    const tag = trip.status === 'loose' ? 'LOOSE' : 'FIRM';
+    const dt = normalizeDateISO(trip.startDate || trip.date);
+    opt.textContent = `[${tag}] ${trip.name}${dt ? ` • ${dt}` : ''}`;
     if (trip.id === state.activeTripId) opt.selected = true;
     select.appendChild(opt);
   }
@@ -318,7 +361,7 @@ function renderAll() {
       onLoadPreset(presetId) {
         const preset = ROUTE_PRESETS.find((p) => p.id === presetId);
         if (!preset) return;
-        const newTrip = preset.build(state.homeBase);
+        const newTrip = normalizeTrip(preset.build(state.homeBase));
         state.trips.unshift(newTrip);
         state.activeTripId = newTrip.id;
         commitState();
@@ -328,6 +371,14 @@ function renderAll() {
       onUpdateTripField(field, value) {
         const trip = getActiveTrip();
         if (!trip) return;
+        if (field === 'startDate' || field === 'date') {
+          const norm = normalizeDateISO(value);
+          if (trip.startDate === norm && trip.date === norm) return;
+          trip.startDate = norm;
+          trip.date = norm;
+          commitState();
+          return;
+        }
         if (trip[field] === value) return;
         trip[field] = value;
         commitState();
@@ -358,6 +409,10 @@ function renderAll() {
 
   if (boardEl) {
     renderRouteBoard(boardEl, state, activeTrip, uiState, {
+      onToggleTripStatus() {
+        const trip = getActiveTrip();
+        if (trip) toggleTripStatus(trip.id);
+      },
       onChangeFilter(filter) {
         uiState.boardFilter = filter;
         renderAll();
@@ -833,34 +888,84 @@ function wireEvents() {
     handleRefreshFeeds({ silent: false });
   });
 
-  // Active Trip Selector
+  // Active Trip Selector & Top-Bar Status Toggle
   document.getElementById('active-trip-select')?.addEventListener('change', (e) => {
     state.activeTripId = e.target.value;
     commitState({ markDirty: false });
   });
 
-  // New Blank Trip
-  document.getElementById('btn-new-trip')?.addEventListener('click', () => {
-    const trip = createBlankTrip(state.homeBase);
-    state.trips.unshift(trip);
-    state.activeTripId = trip.id;
-    commitState();
-    showToast(`Created "${trip.name}"`, 'go');
+  document.getElementById('active-trip-status-pill')?.addEventListener('click', () => {
+    const trip = getActiveTrip();
+    if (trip) toggleTripStatus(trip.id);
   });
 
-  // Trip Manager Modal
+  // + New Trip Modal Triggers & Form Submission
+  document.getElementById('btn-new-trip')?.addEventListener('click', () => {
+    openNewTripModal(state.homeBase);
+  });
+
+  document.getElementById('btn-portfolio-new-trip')?.addEventListener('click', () => {
+    document.getElementById('modal-trips')?.close();
+    openNewTripModal(state.homeBase);
+  });
+
+  document.getElementById('new-trip-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = document.getElementById('new-trip-name').value.trim();
+    const status = document.getElementById('new-trip-status').value === 'loose' ? 'loose' : 'firm';
+    const startDate = normalizeDateISO(document.getElementById('new-trip-start-date').value);
+    const partySize = Math.max(1, Number(document.getElementById('new-trip-party').value) || 1);
+    const homeBase = document.getElementById('new-trip-base').value === 'PAE' ? 'PAE' : 'SEA';
+    const targetWindow = document.getElementById('new-trip-window').value.trim();
+    const notes = document.getElementById('new-trip-notes').value.trim();
+    const templateId = document.getElementById('new-trip-template').value;
+
+    const overrides = {
+      name: name || `Non-Rev Trip (${homeBase})`,
+      status,
+      startDate,
+      targetWindow,
+      partySize,
+      notes
+    };
+
+    const preset = templateId && templateId !== 'blank'
+      ? ROUTE_PRESETS.find((p) => p.id === templateId)
+      : null;
+
+    const rawTrip = preset
+      ? preset.build(homeBase, overrides)
+      : createBlankTrip(homeBase, overrides);
+
+    const trip = normalizeTrip(rawTrip);
+    state.trips.unshift(trip);
+    state.activeTripId = trip.id;
+    state.homeBase = homeBase;
+    commitState();
+    document.getElementById('modal-new-trip')?.close();
+    switchMobilePanel('board');
+    showToast(`Created ${status === 'loose' ? 'Watchlist' : 'Firm'} trip "${trip.name}"`, 'go');
+  });
+
+  // Trip Portfolio Modal
   const tripManagerHandlers = {
     getState: () => state,
     onSelectTrip(id) {
       state.activeTripId = id;
       commitState({ markDirty: false });
     },
+    onToggleTripStatus(id) {
+      toggleTripStatus(id);
+    },
     onUpdateTripDate(id, newDate) {
       const target = state.trips.find((t) => t.id === id);
       if (!target) return;
-      target.date = normalizeDateISO(newDate);
+      const norm = normalizeDateISO(newDate);
+      target.startDate = norm;
+      target.date = norm;
+      target.updatedAt = new Date().toISOString();
       commitState();
-      showToast(`Updated date for "${target.name}" to ${target.date || 'flexible'}.`, 'go');
+      showToast(`Updated start date for "${target.name}" to ${norm || 'flexible'}.`, 'go');
     },
     onDuplicateTrip(id) {
       const orig = state.trips.find((t) => t.id === id);
@@ -868,10 +973,12 @@ function wireEvents() {
       const clone = JSON.parse(JSON.stringify(orig));
       clone.id = makeId('trip');
       clone.name = `${orig.name} (Copy)`;
+      clone.updatedAt = new Date().toISOString();
       clone.legs = clone.legs.map((l) => ({ ...l, id: makeId('leg') }));
       clone.checklist = (clone.checklist || []).map((c) => ({ ...c, id: makeId('chk') }));
-      state.trips.unshift(clone);
-      state.activeTripId = clone.id;
+      const normalizedClone = normalizeTrip(clone);
+      state.trips.unshift(normalizedClone);
+      state.activeTripId = normalizedClone.id;
       commitState();
       showToast(`Duplicated "${orig.name}"`, 'go');
     },

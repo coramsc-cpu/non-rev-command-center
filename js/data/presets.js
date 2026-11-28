@@ -885,16 +885,22 @@ export const ROUTE_PRESETS = [
   }
 ];
 
-export function createBlankTrip(homeBase = 'SEA') {
+export function createBlankTrip(homeBase = 'SEA', overrides = {}) {
+  const startDate = overrides.startDate || overrides.date || todayPlus(2);
+  const status = overrides.status === 'loose' ? 'loose' : 'firm';
   return {
     id: makeId('trip'),
-    name: `Custom Trip (${homeBase})`,
-    date: todayPlus(2),
+    name: overrides.name || `Custom Trip (${homeBase})`,
+    status,
+    startDate,
+    date: startDate,
+    targetWindow: overrides.targetWindow || '',
     homeBase,
-    partySize: 1,
+    partySize: Math.max(1, Number(overrides.partySize) || 1),
     priority: 'Employee/Spouse Metal',
     primaryBranch: 'Plan A: Primary Metal',
-    notes: '',
+    notes: overrides.notes || '',
+    updatedAt: new Date().toISOString(),
     checklist: createDefaultChecklist(makeId),
     legs: [
       {
@@ -906,6 +912,8 @@ export function createBlankTrip(homeBase = 'SEA') {
         flight: 'AS 100',
         origin: homeBase,
         dest: 'PHX',
+        depDate: startDate,
+        arrDate: startDate,
         dep: '08:00',
         arr: '11:55',
         aircraft: 'B737-900',
@@ -927,11 +935,23 @@ export function createBlankTrip(homeBase = 'SEA') {
   };
 }
 
-// Ensure every preset leg explicitly includes standbyPosition: null by default
+// Ensure every preset trip has standardized multi-trip fields and every leg has standbyPosition: null
 for (const preset of ROUTE_PRESETS) {
   const origBuild = preset.build;
-  preset.build = (homeBase = 'SEA') => {
+  preset.build = (homeBase = 'SEA', overrides = {}) => {
     const trip = origBuild(homeBase);
+    const startDate = overrides.startDate || overrides.date || trip.date || todayPlus(2);
+    const defaultStatus = preset.id === 'dom-phx' || preset.id === 'dom-tpa-srq' ? 'loose' : 'firm';
+    trip.status = overrides.status === 'loose' || overrides.status === 'firm'
+      ? overrides.status
+      : (trip.status || defaultStatus);
+    trip.startDate = startDate;
+    trip.date = startDate;
+    trip.targetWindow = overrides.targetWindow ?? trip.targetWindow ?? '';
+    if (overrides.name) trip.name = overrides.name;
+    if (overrides.partySize) trip.partySize = Math.max(1, Number(overrides.partySize) || 1);
+    if (overrides.notes !== undefined) trip.notes = overrides.notes;
+    trip.updatedAt = new Date().toISOString();
     trip.legs = (trip.legs || []).map((leg) => ({
       standbyPosition: null,
       ...leg

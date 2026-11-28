@@ -93,12 +93,23 @@ export function renderBuilderPanel(container, state, activeTrip, handlers) {
             <input id="trip-name-input" class="input" type="text" value="${escapeHtml(activeTrip.name)}" data-trip-field="name" />
           </div>
           <div class="field">
-            <label class="field__label" for="trip-date-input">Travel Date</label>
-            <input id="trip-date-input" class="input input--mono input--date" type="date" value="${escapeHtml(normalizeDateISO(activeTrip.date))}" data-trip-field="date" />
+            <label class="field__label" for="trip-status-input">Planning Status</label>
+            <select id="trip-status-input" class="input-select" data-trip-field="status">
+              <option value="firm" ${(activeTrip.status || 'firm') === 'firm' ? 'selected' : ''}>Firm / Listed</option>
+              <option value="loose" ${activeTrip.status === 'loose' ? 'selected' : ''}>Loose / Watchlist</option>
+            </select>
           </div>
           <div class="field">
             <label class="field__label" for="trip-party-input">Party Size</label>
             <input id="trip-party-input" class="input input--mono" type="number" min="1" max="8" value="${Number(activeTrip.partySize) || 1}" data-trip-field="partySize" />
+          </div>
+          <div class="field">
+            <label class="field__label" for="trip-date-input">Start Date</label>
+            <input id="trip-date-input" class="input input--mono input--date" type="date" value="${escapeHtml(normalizeDateISO(activeTrip.startDate || activeTrip.date))}" data-trip-field="startDate" />
+          </div>
+          <div class="field">
+            <label class="field__label" for="trip-window-input">Target Window</label>
+            <input id="trip-window-input" class="input" type="text" value="${escapeHtml(activeTrip.targetWindow || '')}" placeholder="e.g. Spring Break" data-trip-field="targetWindow" />
           </div>
           <div class="field field--full">
             <label class="field__label" for="trip-notes-input">Trip Strategy &amp; Backup Notes</label>
@@ -215,11 +226,11 @@ export function renderBuilderPanel(container, state, activeTrip, handlers) {
   // Wire trip metadata inputs
   container.querySelectorAll('[data-trip-field]').forEach((input) => {
     const field = input.dataset.tripField;
-    const evt = field === 'partySize' || field === 'date' ? 'change' : 'blur';
+    const evt = ['partySize', 'date', 'startDate', 'status'].includes(field) ? 'change' : 'blur';
     input.addEventListener(evt, () => {
       const value = field === 'partySize'
         ? Math.max(1, parseInt(input.value, 10) || 1)
-        : field === 'date'
+        : (field === 'date' || field === 'startDate')
           ? normalizeDateISO(input.value)
           : input.value;
       handlers.onUpdateTripField(field, value);

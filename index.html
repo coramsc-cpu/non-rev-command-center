@@ -46,15 +46,19 @@
         </div>
       </div>
 
-      <!-- ACTIVE TRIP SELECTOR -->
+      <!-- PROMINENT MULTI-TRIP SWITCHER -->
       <div class="trip-bar">
-        <label class="sr-only" for="active-trip-select">Active Trip</label>
-        <select id="active-trip-select" class="input-select trip-select" title="Select active trip plan"></select>
-        <button id="btn-new-trip" class="btn btn--ghost btn--icon" type="button" title="Create blank custom trip" aria-label="New custom trip">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>
+        <button id="active-trip-status-pill" class="trip-status-pill trip-status-pill--firm" type="button" title="Toggle active trip between Firm / Listed and Loosely Planned / Watchlist">
+          FIRM
         </button>
-        <button id="btn-trip-manager" class="btn btn--ghost btn--icon" type="button" title="Manage trips & JSON backup" aria-label="Manage trips">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+        <label class="sr-only" for="active-trip-select">Active Trip</label>
+        <select id="active-trip-select" class="input-select trip-select" title="Switch active trip plan"></select>
+        <span id="active-trip-date-pill" class="trip-date-pill mono" title="Active trip start date">----</span>
+        <button id="btn-new-trip" class="btn btn--sm btn--accent" type="button" title="Create a new non-rev trip">
+          + New Trip
+        </button>
+        <button id="btn-trip-manager" class="btn btn--sm btn--subtle" type="button" title="Open Trip Portfolio & JSON backup">
+          All Trips (<span id="trip-count-badge">0</span>)
         </button>
       </div>
 
@@ -409,17 +413,80 @@
     </form>
   </dialog>
 
-  <!-- MODAL: TRIP MANAGER & BACKUP -->
-  <dialog id="modal-trips" class="modal" aria-labelledby="modal-trips-title">
+  <!-- MODAL: CREATE NEW TRIP -->
+  <dialog id="modal-new-trip" class="modal" aria-labelledby="modal-new-trip-title">
+    <form class="modal__card" id="new-trip-form">
+      <div class="modal__header">
+        <div>
+          <h3 id="modal-new-trip-title" class="modal__title">Create New Non-Rev Trip</h3>
+          <p class="modal__subtitle">Start blank or seed from a quick-load domestic/Tokyo gateway template.</p>
+        </div>
+        <button type="button" class="btn btn--ghost btn--icon modal-close" data-close-modal="modal-new-trip" aria-label="Close">✕</button>
+      </div>
+      <div class="modal__body">
+        <div class="form-grid form-grid--2">
+          <div class="field field--full">
+            <label class="field__label" for="new-trip-name">Trip Name</label>
+            <input id="new-trip-name" class="input" type="text" required placeholder="e.g. Japan Spring Non-Rev, Ann Arbor Visit" />
+          </div>
+          <div class="field">
+            <label class="field__label" for="new-trip-status">Planning Status</label>
+            <select id="new-trip-status" class="input-select">
+              <option value="firm">Firm / Listed</option>
+              <option value="loose">Loosely Planned / Watchlist</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="field__label" for="new-trip-start-date">Start Date</label>
+            <input id="new-trip-start-date" class="input input--mono input--date" type="date" />
+          </div>
+          <div class="field">
+            <label class="field__label" for="new-trip-party">Party Size</label>
+            <input id="new-trip-party" class="input input--mono" type="number" min="1" max="8" value="1" />
+          </div>
+          <div class="field">
+            <label class="field__label" for="new-trip-base">Home Base</label>
+            <select id="new-trip-base" class="input-select">
+              <option value="SEA">SEA — Seattle-Tacoma (Primary)</option>
+              <option value="PAE">PAE — Paine Field (Secondary)</option>
+            </select>
+          </div>
+          <div class="field field--full">
+            <label class="field__label" for="new-trip-window">Target Window <span class="muted">(optional)</span></label>
+            <input id="new-trip-window" class="input" type="text" placeholder="e.g. Mid-April, Memorial Day Weekend, Flexible Thu–Sun" />
+          </div>
+          <div class="field field--full">
+            <label class="field__label" for="new-trip-template">Starting Route Template</label>
+            <select id="new-trip-template" class="input-select"></select>
+          </div>
+          <div class="field field--full">
+            <label class="field__label" for="new-trip-notes">Notes</label>
+            <textarea id="new-trip-notes" class="input textarea" rows="2" placeholder="Hotel refund cutoff, alternate weekends, companion notes..."></textarea>
+          </div>
+        </div>
+      </div>
+      <div class="modal__footer">
+        <button type="button" class="btn btn--subtle" data-close-modal="modal-new-trip">Cancel</button>
+        <button type="submit" class="btn btn--primary">Create Trip</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: TRIP PORTFOLIO & BACKUP -->
+  <dialog id="modal-trips" class="modal modal--wide" aria-labelledby="modal-trips-title">
     <div class="modal__card">
       <div class="modal__header">
         <div>
-          <h3 id="modal-trips-title" class="modal__title">Trip Plans &amp; Local Backup</h3>
-          <p class="modal__subtitle">Manage saved non-rev trips or export/import JSON snapshots.</p>
+          <h3 id="modal-trips-title" class="modal__title">Trip Portfolio &amp; Local Backup</h3>
+          <p class="modal__subtitle">Manage all upcoming Firm &amp; Watchlist non-rev trips sorted by date (synced via Gist).</p>
         </div>
-        <button type="button" class="btn btn--ghost btn--icon modal-close" data-close-modal="modal-trips" aria-label="Close">✕</button>
+        <div class="btn-row">
+          <button id="btn-portfolio-new-trip" class="btn btn--sm btn--accent" type="button">+ New Trip</button>
+          <button type="button" class="btn btn--ghost btn--icon modal-close" data-close-modal="modal-trips" aria-label="Close">✕</button>
+        </div>
       </div>
       <div class="modal__body">
+        <div id="trip-portfolio-summary" class="portfolio-summary"></div>
         <div id="trip-manager-list" class="trip-list"></div>
         <div class="divider"></div>
         <div class="backup-bar">

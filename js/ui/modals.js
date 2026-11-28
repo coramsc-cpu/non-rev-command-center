@@ -6,6 +6,8 @@
  */
 
 import { formatSyncTimestamp, isSyncConfigured } from '../services/gistSync.js';
+import { ROUTE_PRESETS } from '../data/presets.js';
+import { evaluateTripBranches, verdictClass } from '../engine/scoring.js';
 import { escapeHtml } from './builder.js';
 import { normalizeDateISO } from './datePicker.js';
 
@@ -162,46 +164,140 @@ export function openLegModal({
   dialog.showModal();
 }
 
-export function openTripManagerModal(state, handlers) {
+export function openNewTripModal(defaultHomeBase = 'SEA') {
+  const dialog = document.getElementById('modal-new-trip');
+  if (!dialog) return;
+
+  const d = new Date();
+  d.setDate(d.getDate() + 3);
+  const defaultDate = d.toISOString().slice(0, 10);
+
+  document.getElementById('new-trip-name').value = '';
+  document.getElementById('new-trip-status').value = 'firm';
+  document.getElementById('new-trip-start-date').value = defaultDate;
+  document.getElementById('new-trip-party').value = '1';
+  document.getElementById('new-trip-base').value = defaultHomeBase === 'PAE' ? 'PAE' : 'SEA';
+  document.getElementById('new-trip-window').value = '';
+  document.getElementById('new-trip-notes').value = '';
+
+  const tmplSelect = document.getElementById('new-trip-template');
+  if (tmplSelect) {
+    tmplSelect.innerHTML = [
+      '<option value="blank">Blank Custom Trip (1 Starter Leg)</option>',
+      ...ROUTE_PRESETS.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.label)} — ${escapeHtml(p.shortMeta)}</option>`)
+    ].join('');
+    tmplSelect.value = 'blank';
+  }
+
+  dialog.showModal();
+}
+
+export function sortTripsByDate(trips = []) {
+  return [...trips].sort((a, b) => {
+    const da = normalizeDateISO(a.startDate || a.date) || '9999-12-31';
+    const db = normalizeDateISO(b.startDate || b.date) || '9999-12-31';
+    if (da !== db) return da.localeCompare(db);
+    return (a.name || '').localeCompare(b.name || '');
+  });
+}
+
+export function openTripManagerModal(state, handlers, filterStatus = 'ALL') {
   const dialog = document.getElementById('modal-trips');
   const listEl = document.getElementById('trip-manager-list');
+  const summaryEl = document.getElementById('trip-portfolio-summary');
   if (!dialog || !listEl) return;
 
-  listEl.innerHTML = state.trips.map((trip) => {
+  const sorted = sortTripsByDate(state.trips);
+  const firmCount = sorted.filter((t) => (t.status || 'firm') === 'firm').length;
+  const looseCount = sorted.filter((t) => t.status === 'loose').length;
+
+  const visibleTrips = filterStatus === 'firm'
+    ? sorted.filter((t) => (t.status || 'firm') === 'firm')
+    : filterStatus === 'loose'
+      ? sorted.filter((t) => t.status === 'loose')
+      : sorted;
+
+  if (summaryEl) {
+    summaryEl.innerHTML = `
+      <div class="chip-row" role="group" aria-label="Filter portfolio by status">
+        <button type="button" class="filter-chip ${filterStatus === 'ALL' ? 'is-active' : ''}" data-portfolio-filter="ALL">
+          All Trips (${sorted.length})
+        </button>
+        <button type="button" class="filter-chip ${filterStatus === 'firm' ? 'is-active' : ''}" data-portfolio-filter="firm">
+          Firm / Listed (${firmCount})
+        </button>
+        <button type="button" class="filter-chip ${filterStatus === 'loose' ? 'is-active' : ''}" data-portfolio-filter="loose">
+          Loose / Watchlist (${looseCount})
+        </button>
+      </div>
+      <span class="muted mono" style="font-size:11px;">Sorted chronologically by Start Date</span>
+    `;
+    summaryEl.querySelectorAll('[data-portfolio-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        openTripManagerModal(handlers.getState(), handlers, btn.dataset.portfolioFilter);
+      });
+    });
+  }
+
+  listEl.innerHTML = visibleTrips.map((trip) => {
     const isCurrent = trip.id === state.activeTripId;
-    const normalizedDate = normalizeDateISO(trip.date);
+    const isLoose = trip.status === 'loose';
+    const normalizedDate = normalizeDateISO(trip.startDate || trip.date);
+    const ev = evaluateTripBranches(trip, state.airportStates);
+    const vCls = verdictClass(ev.overallVerdict);
+    const bestLabel = ev.bestBranch ? `Plan ${ev.bestBranch.planSlot}: ${ev.bestBranch.path}` : 'No legs';
+
     return `
-      <div class="trip-row ${isCurrent ? 'is-current' : ''}">
-        <div class="trip-row__info">
-          <strong>${escapeHtml(trip.name)}</strong>
-          <div class="trip-row__date-wrap">
-            <label class="sr-only" for="tm-date-${escapeHtml(trip.id)}">Travel date for ${escapeHtml(trip.name)}</label>
+      <article class="portfolio-card ${isCurrent ? 'is-current' : ''}">
+        <div class="portfolio-card__top">
+          <div class="portfolio-card__title-group">
+            <strong class="portfolio-card__name">${escapeHtml(trip.name)}</strong>
+            <div class="trip-card__badges">
+              ${isCurrent ? '<span class="badge badge--cyan">ACTIVE</span>' : ''}
+              <span class="trip-status-pill ${isLoose ? 'trip-status-pill--loose' : 'trip-status-pill--firm'}">
+                ${isLoose ? 'LOOSE' : 'FIRM'}
+              </span>
+              <span class="badge badge--${vCls}" title="Strongest branch survivability (${escapeHtml(bestLabel)})">
+                ${ev.overallVerdict} ${ev.overallScore}%
+              </span>
+            </div>
+          </div>
+
+          <div class="portfolio-card__meta">
+            <label class="sr-only" for="tm-date-${escapeHtml(trip.id)}">Start date for ${escapeHtml(trip.name)}</label>
             <input
               id="tm-date-${escapeHtml(trip.id)}"
               type="date"
               class="input input--mono input--date trip-row__date-input"
               value="${escapeHtml(normalizedDate)}"
               data-trip-date-id="${escapeHtml(trip.id)}"
-              title="Click to pick trip date"
+              title="Click to pick trip start date"
             />
             <span class="muted mono" style="font-size:11px;">
-              Base ${escapeHtml(trip.homeBase || 'SEA')} • ${trip.legs.length} leg(s)
+              Party ${Number(trip.partySize) || 1} • Base ${escapeHtml(trip.homeBase || 'SEA')} • ${trip.legs.length} leg(s)
+              ${trip.targetWindow ? `• ${escapeHtml(trip.targetWindow)}` : ''}
             </span>
           </div>
+          <div class="muted" style="font-size:11.5px;">Best path: ${escapeHtml(bestLabel)}</div>
         </div>
-        <div class="btn-row">
-          ${!isCurrent ? `<button type="button" class="btn btn--primary btn--sm" data-trip-action="select" data-trip-id="${trip.id}">Open</button>` : '<span class="badge badge--cyan">ACTIVE</span>'}
-          <button type="button" class="btn btn--subtle btn--sm" data-trip-action="duplicate" data-trip-id="${trip.id}">Clone</button>
+
+        <div class="portfolio-card__actions">
+          ${!isCurrent ? `<button type="button" class="btn btn--primary btn--sm" data-trip-action="select" data-trip-id="${trip.id}">Switch</button>` : ''}
+          <button type="button" class="btn btn--subtle btn--sm" data-trip-action="toggle-status" data-trip-id="${trip.id}">
+            ${isLoose ? 'Mark Firm' : 'Mark Loose'}
+          </button>
+          <button type="button" class="btn btn--subtle btn--sm" data-trip-action="duplicate" data-trip-id="${trip.id}">Duplicate</button>
           ${state.trips.length > 1 ? `<button type="button" class="btn btn--danger-ghost btn--sm" data-trip-action="delete" data-trip-id="${trip.id}">Delete</button>` : ''}
         </div>
-      </div>
+      </article>
     `;
-  }).join('');
+  }).join('') || '<div class="empty-state">No trips match this status filter.</div>';
 
   listEl.querySelectorAll('[data-trip-date-id]').forEach((input) => {
     input.addEventListener('change', () => {
       if (handlers.onUpdateTripDate) {
         handlers.onUpdateTripDate(input.dataset.tripDateId, normalizeDateISO(input.value));
+        openTripManagerModal(handlers.getState(), handlers, filterStatus);
       }
     });
   });
@@ -213,12 +309,15 @@ export function openTripManagerModal(state, handlers) {
       if (action === 'select') {
         handlers.onSelectTrip(tripId);
         dialog.close();
+      } else if (action === 'toggle-status') {
+        handlers.onToggleTripStatus(tripId);
+        openTripManagerModal(handlers.getState(), handlers, filterStatus);
       } else if (action === 'duplicate') {
         handlers.onDuplicateTrip(tripId);
-        openTripManagerModal(handlers.getState(), handlers);
+        openTripManagerModal(handlers.getState(), handlers, filterStatus);
       } else if (action === 'delete') {
         handlers.onDeleteTrip(tripId);
-        openTripManagerModal(handlers.getState(), handlers);
+        openTripManagerModal(handlers.getState(), handlers, filterStatus);
       }
     });
   });

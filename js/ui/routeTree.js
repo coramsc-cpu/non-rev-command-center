@@ -509,12 +509,16 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
   }
 
   if (subtitleEl) {
-    subtitleEl.textContent = `${activeTrip.name} • ${activeTrip.date || 'Flexible Date'} • Party of ${activeTrip.partySize || 1}`;
+    const stLabel = activeTrip.status === 'loose' ? 'LOOSE / WATCHLIST' : 'FIRM / LISTED';
+    const dLabel = normalizeDateISO(activeTrip.startDate || activeTrip.date) || 'Flexible Date';
+    const winPart = activeTrip.targetWindow ? ` (${activeTrip.targetWindow})` : '';
+    subtitleEl.textContent = `${stLabel} • ${dLabel}${winPart} • Party of ${activeTrip.partySize || 1}`;
   }
 
   const evaluation = evaluateTripBranches(activeTrip, state.airportStates);
   const overallCls = verdictClass(evaluation.overallVerdict);
   const bn = evaluation.bottleneck;
+  const isLoose = activeTrip.status === 'loose';
 
   let filteredBranches = evaluation.branches;
   if (uiState.boardFilter === 'GO') {
@@ -530,7 +534,17 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
         <span class="decision-lamp__score">${evaluation.overallScore}% CONF</span>
       </div>
       <div>
-        <h3 class="decision-summary__title">${escapeHtml(activeTrip.name)}</h3>
+        <div class="decision-title-row">
+          <h3 class="decision-summary__title">${escapeHtml(activeTrip.name)}</h3>
+          <button
+            type="button"
+            class="trip-status-pill ${isLoose ? 'trip-status-pill--loose' : 'trip-status-pill--firm'}"
+            data-action="toggle-trip-status"
+            title="Click to toggle between Firm / Listed and Loosely Planned / Watchlist"
+          >
+            ${isLoose ? 'LOOSE / WATCHLIST ⇄' : 'FIRM / LISTED ⇄'}
+          </button>
+        </div>
         <p class="decision-summary__meta">${escapeHtml(evaluation.summary)}</p>
         ${bn ? `
           <div class="bottleneck-strip">
@@ -583,6 +597,10 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
       : renderTreeView(filteredBranches, activeTrip, state.airportStates, bn?.leg?.id || null)
     }
   `;
+
+  container.querySelector('[data-action="toggle-trip-status"]')?.addEventListener('click', () => {
+    if (handlers.onToggleTripStatus) handlers.onToggleTripStatus();
+  });
 
   container.querySelectorAll('[data-filter]').forEach((btn) => {
     btn.addEventListener('click', () => handlers.onChangeFilter(btn.dataset.filter));

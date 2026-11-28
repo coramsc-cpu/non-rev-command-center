@@ -14,7 +14,33 @@ const SYNC_CFG_KEY = 'nrfcc_sync_config_v1';
 const FEED_CFG_KEY = 'nrfcc_feed_config_v1';
 const SCHEDULE_API_KEY = 'nrfcc_schedule_api_v1';
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
+
+export function buildTripBranchesMap(legs = []) {
+  const branches = {
+    A: null,
+    B: null,
+    C: null,
+    D: null
+  };
+  for (const leg of legs || []) {
+    const slot = ['A', 'B', 'C', 'D'].includes(leg.planSlot) ? leg.planSlot : 'A';
+    if (!branches[slot]) {
+      branches[slot] = {
+        slot,
+        name: leg.branch || `Plan ${slot}`,
+        legIds: []
+      };
+    }
+    branches[slot].legIds.push(leg.id);
+  }
+  return branches;
+}
+
+function normalizeTripStatus(status) {
+  const s = String(status || '').trim().toLowerCase();
+  return s === 'loose' || s === 'watchlist' ? 'loose' : 'firm';
+}
 
 function inferPriorityCode(passType) {
   const p = String(passType || '').toLowerCase();
@@ -26,12 +52,17 @@ function inferPriorityCode(passType) {
   return 'EMP_METAL_HIGH';
 }
 
-function normalizeTrip(trip) {
+export function normalizeTrip(trip) {
   const seenBranches = new Map();
   const slots = ['A', 'B', 'C', 'D'];
-  const tripDate = normalizeDateISO(trip.date);
+  const startDate = normalizeDateISO(trip.startDate || trip.date);
+  const rawLegs = Array.isArray(trip.legs)
+    ? trip.legs
+    : (trip.branches && typeof trip.branches === 'object'
+      ? Object.values(trip.branches).flatMap((b) => (Array.isArray(b?.legs) ? b.legs : []))
+      : []);
 
-  const legs = (trip.legs || []).map((leg) => {
+  const legs = rawLegs.map((leg) => {
     const branchName = (leg.branch || 'Plan A: Primary Metal').trim();
     let planSlot = leg.planSlot;
     if (!['A', 'B', 'C', 'D'].includes(planSlot)) {
@@ -44,11 +75,12 @@ function normalizeTrip(trip) {
       seenBranches.set(branchName, planSlot);
     }
 
-    const depDate = normalizeDateISO(leg.depDate) || tripDate;
+    const depDate = normalizeDateISO(leg.depDate) || startDate;
     const arrDate = normalizeDateISO(leg.arrDate) || (depDate ? addDaysISO(depDate, inferDayOffset(leg)) : '');
 
     return {
       ...leg,
+      id: leg.id || makeId('leg'),
       planSlot,
       branch: branchName,
       depDate,
@@ -70,10 +102,51 @@ function normalizeTrip(trip) {
 
   return {
     ...trip,
-    date: tripDate,
+    id: trip.id || makeId('trip'),
+    name: String(trip.name || 'Untitled Trip').trim(),
+    status: normalizeTripStatus(trip.status),
+    startDate,
+    date: startDate,
+    targetWindow: String(trip.targetWindow || '').trim(),
+    homeBase: trip.homeBase === 'PAE' ? 'PAE' : 'SEA',
+    partySize: Math.max(1, Number(trip.partySize) || 1),
+    notes: String(trip.notes || ''),
+    updatedAt: trip.updatedAt || new Date().toISOString(),
+    branches: buildTripBranchesMap(legs),
     checklist,
     legs
   };
+}
+
+/**
+ * Migrate legacy single-trip or multi-trip payloads cleanly into the normalized v3 root state.
+ */
+function extractTripsArray(data) {
+  if (!data || typeof data !== 'object') return [];
+  if (Array.isArray(data.trips) && data.trips.length > 0) {
+    return data.trips;
+  }
+  // Legacy single-trip wrapper: { trip: { ... } }
+  if (data.trip && typeof data.trip === 'object') {
+    return [data.trip];
+  }
+  // Legacy bare single-trip root: { name, legs: [...] } or { branches: {...} }
+  if (Array.isArray(data.legs) || (data.branches && typeof data.branches === 'object')) {
+    return [{
+      id: data.id || makeId('trip'),
+      name: data.name || 'Migrated Trip',
+      status: data.status || 'firm',
+      startDate: data.startDate || data.date || '',
+      targetWindow: data.targetWindow || '',
+      homeBase: data.homeBase || 'SEA',
+      partySize: data.partySize || 1,
+      notes: data.notes || '',
+      legs: data.legs || [],
+      branches: data.branches,
+      checklist: data.checklist
+    }];
+  }
+  return [];
 }
 
 export function createDefaultState() {
@@ -102,10 +175,11 @@ export function loadState() {
     const raw = localStorage.getItem(STATE_KEY);
     if (!raw) return createDefaultState();
     const parsed = JSON.parse(raw);
-    if (!parsed || !Array.isArray(parsed.trips) || parsed.trips.length === 0) {
+    const rawTrips = extractTripsArray(parsed);
+    if (!rawTrips.length) {
       return createDefaultState();
     }
-    const trips = parsed.trips.map(normalizeTrip);
+    const trips = rawTrips.map(normalizeTrip);
     const activeExists = trips.some((t) => t.id === parsed.activeTripId);
     const mergedSchedules = {
       ...seedLearnedSchedulesFromPresets(),
@@ -165,11 +239,19 @@ export function saveState(state) {
     };
   }
 
+  const normalizedTrips = (state.trips || []).map((t) => ({
+    ...t,
+    startDate: normalizeDateISO(t.startDate || t.date),
+    date: normalizeDateISO(t.startDate || t.date),
+    status: normalizeTripStatus(t.status),
+    branches: buildTripBranchesMap(t.legs || [])
+  }));
+
   const payload = {
     schemaVersion: SCHEMA_VERSION,
     homeBase: state.homeBase,
     activeTripId: state.activeTripId,
-    trips: state.trips,
+    trips: normalizedTrips,
     zedCarriers: state.zedCarriers || createDefaultZedCarriers(),
     learnedSchedules: state.learnedSchedules || seedLearnedSchedulesFromPresets(),
     airportStates: cleanAirportStates,
@@ -247,15 +329,11 @@ export function validateImportedPayload(data) {
   if (!data || typeof data !== 'object') {
     throw new Error('Invalid JSON structure.');
   }
-  if (!Array.isArray(data.trips) || data.trips.length === 0) {
-    throw new Error('Payload must contain at least one trip in "trips".');
+  const rawTrips = extractTripsArray(data);
+  if (!rawTrips.length) {
+    throw new Error('Payload must contain at least one trip in "trips" (or a legacy single-trip object).');
   }
-  for (const trip of data.trips) {
-    if (!trip.id || !trip.name || !Array.isArray(trip.legs)) {
-      throw new Error('One or more trips are missing id, name, or legs array.');
-    }
-  }
-  const trips = data.trips.map(normalizeTrip);
+  const trips = rawTrips.map(normalizeTrip);
   const mergedSchedules = {
     ...seedLearnedSchedulesFromPresets(),
     ...(data.learnedSchedules && typeof data.learnedSchedules === 'object' ? data.learnedSchedules : {})
