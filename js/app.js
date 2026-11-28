@@ -130,7 +130,9 @@ const uiState = {
   drawerShowForm: false,
   drawerEditingCarrierId: null,
   verifyingLegId: null,
-  ratioKeyOpen: loadRatioKeyOpen()
+  ratioKeyOpen: loadRatioKeyOpen(),
+  expandedScoreLegId: null,
+  heroBreakdownOpen: false
 };
 
 let autoSyncTimer = null;
@@ -532,6 +534,14 @@ function renderAll() {
         } catch {
           // ignore storage unavailability
         }
+        renderAll();
+      },
+      onToggleHeroBreakdown() {
+        uiState.heroBreakdownOpen = !uiState.heroBreakdownOpen;
+        renderAll();
+      },
+      onToggleScoreBreakdown(legId) {
+        uiState.expandedScoreLegId = uiState.expandedScoreLegId === legId ? null : legId;
         renderAll();
       },
       onChangeFilter(filter) {

@@ -157,6 +157,107 @@ function formatVerdictBadgeText(verdict, score) {
   return `${verdict} ${score}%`;
 }
 
+function formatScoreTooltip(ev) {
+  if (!ev || ev.awaitingLoads || !Array.isArray(ev.breakdown) || ev.breakdown.length === 0) {
+    return 'Enter Main Y and Standbys to calculate confidence score';
+  }
+  const lines = ev.breakdown.map((f) => {
+    const num = f.isBase ? `Base ${f.delta}` : (f.delta >= 0 ? `+${f.delta}` : `${f.delta}`);
+    return `${num}: ${f.label}`;
+  });
+  if (ev.overrideNote) lines.push(`Note: ${ev.overrideNote}`);
+  lines.push('Click for full score breakdown');
+  return lines.join('\n');
+}
+
+export function renderLegScoreBreakdownCard(leg, ev, { branchFormula = null, closeAction = 'toggle-score-breakdown' } = {}) {
+  if (!ev || ev.awaitingLoads || ev.score === null || ev.score === undefined) return '';
+  const vCls = verdictClass(ev.verdict);
+  const factors = Array.isArray(ev.breakdown) ? ev.breakdown : [];
+  const hasWxOrFaaPenalty = factors.some((f) => (f.category === 'weather' || f.category === 'faa') && f.delta < 0);
+
+  return `
+    <div class="score-breakdown-card score-breakdown-card--${vCls}" role="region" aria-label="Confidence score breakdown for ${escapeHtml(leg.flight)}">
+      <div class="score-breakdown__head">
+        <div class="score-breakdown__title-wrap">
+          <span class="score-breakdown__eyebrow">CONFIDENCE SCORE BREAKDOWN • ${escapeHtml(leg.flight)} (${escapeHtml(leg.origin)} → ${escapeHtml(leg.dest)})</span>
+          <span class="badge badge--${vCls}">${escapeHtml(ev.verdict)} ${ev.score}%</span>
+        </div>
+        <button type="button" class="btn btn--ghost btn--xs" data-action="${escapeHtml(closeAction)}" data-leg-id="${escapeHtml(leg.id)}" aria-label="Close breakdown">
+          ✕ Hide
+        </button>
+      </div>
+
+      <div class="score-meter" aria-label="Confidence gauge ${ev.score} percent">
+        <div class="score-meter__track">
+          <div class="score-meter__fill score-meter__fill--${vCls}" style="width:${Math.max(2, Math.min(100, ev.score))}%;"></div>
+          <span class="score-meter__tick" style="left:45%;" title="45% NO-GO cutoff"><span>45%</span></span>
+          <span class="score-meter__tick" style="left:72%;" title="72% GO threshold"><span>72%</span></span>
+        </div>
+        <div class="score-meter__zones mono">
+          <span style="color:var(--nogo-bright);">0–44% NO-GO</span>
+          <span style="color:var(--caution-bright);">45–71% MARGINAL</span>
+          <span style="color:var(--go-bright);">72–100% GO</span>
+        </div>
+      </div>
+
+      <div class="score-ledger">
+        ${factors.map((f) => {
+          const deltaTxt = f.isBase ? `BASE ${f.delta}` : (f.delta >= 0 ? `+${f.delta}` : `${f.delta}`);
+          const deltaCls = f.isBase
+            ? `score-delta--base score-delta--${f.tone}`
+            : (f.delta >= 0 ? 'score-delta--go' : f.delta <= -12 ? 'score-delta--nogo' : 'score-delta--caution');
+          return `
+            <div class="score-ledger__row">
+              <span class="score-delta mono ${deltaCls}">${escapeHtml(deltaTxt)}</span>
+              <div class="score-ledger__body">
+                <div class="score-ledger__label">${escapeHtml(f.label)}</div>
+                ${f.detail ? `<div class="score-ledger__detail">${escapeHtml(f.detail)}</div>` : ''}
+              </div>
+            </div>
+          `;
+        }).join('')}
+        <div class="score-ledger__row score-ledger__row--total">
+          <span class="score-delta mono score-delta--total score-delta--${vCls}">= ${ev.score}%</span>
+          <div class="score-ledger__body">
+            <div class="score-ledger__label">Final Leg Confidence (${escapeHtml(ev.verdict)})</div>
+            <div class="score-ledger__detail">Clamped 0–100% • GO ≥ 72% • MARGINAL 45–71% • NO-GO &lt; 45%</div>
+          </div>
+        </div>
+      </div>
+
+      ${branchFormula && branchFormula.legCount > 1 ? `
+        <div class="score-branch-note mono">
+          Branch Formula: 82% × bottleneck (${branchFormula.minScore}%) + 18% × leg avg (${branchFormula.avgScore}%)${branchFormula.chainPenalty ? ` − ${branchFormula.chainPenalty} multi-leg chain penalty` : ''}
+        </div>
+      ` : ''}
+
+      ${ev.overrideNote ? `
+        <div class="score-override-note">
+          <strong>Guardrail Active:</strong> ${escapeHtml(ev.overrideNote)}
+        </div>
+      ` : ''}
+
+      ${hasWxOrFaaPenalty ? `
+        <div class="score-tip-note">
+          <strong>Tip:</strong> Airport weather or FAA risk deducted points above — open <strong>Airport &amp; WX Risk</strong> to inspect live METAR/FAA conditions or adjust manual station risk overrides.
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
+export function renderHeroScoreBreakdown(evaluation) {
+  const targetBranch = evaluation?.bestBranch || evaluation?.primaryBranch || null;
+  const bn = targetBranch?.bottleneck || evaluation?.bottleneck || null;
+  if (!bn || !bn.eval || bn.eval.awaitingLoads) return '';
+  return `
+    <div id="hero-score-breakdown" class="hero-score-breakdown">
+      ${renderLegScoreBreakdownCard(bn.leg, bn.eval, { branchFormula: targetBranch?.branchFormula || null, closeAction: 'toggle-hero-breakdown' })}
+    </div>
+  `;
+}
+
 function formatStatusLabel(status) {
   const map = {
     SCHEDULED: 'ON TIME',
@@ -330,7 +431,7 @@ function renderWindowRiskStrip(leg, airportStates) {
   `;
 }
 
-function renderTreeView(branches, trip, airportStates, activeBottleneckId, verifyingLegId = null) {
+function renderTreeView(branches, trip, airportStates, activeBottleneckId, verifyingLegId = null, expandedScoreLegId = null) {
   if (!branches.length) {
     return `
       <div class="empty-state">
@@ -386,7 +487,10 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId, verif
                   <div class="leg-card leg-card--calc leg-card--${lCls} ${isBottleneck ? 'leg-card--bottleneck' : ''}">
                     <div class="leg-calc__header">
                       <div class="leg-card__top">
-                        <span class="badge badge--${lCls}">${formatVerdictBadgeText(ev.verdict, ev.score)}</span>
+                        ${ev.score !== null && ev.score !== undefined
+                          ? `<button type="button" class="badge badge--${lCls} score-pill-btn ${expandedScoreLegId === leg.id ? 'is-open' : ''}" data-action="toggle-score-breakdown" data-leg-id="${escapeHtml(leg.id)}" title="${escapeHtml(formatScoreTooltip(ev))}" aria-expanded="${expandedScoreLegId === leg.id}">${formatVerdictBadgeText(ev.verdict, ev.score)} <span class="score-pill-btn__i" aria-hidden="true">ⓘ</span></button>`
+                          : `<span class="badge badge--${lCls}">${formatVerdictBadgeText(ev.verdict, ev.score)}</span>`
+                        }
                         ${renderLegRoleBadge(leg, idx, trip.tripType)}
                         <span class="leg-route-pair">${escapeHtml(leg.origin)} → ${escapeHtml(leg.dest)}</span>
                         ${formatLegDateChip(leg, trip.date)}
@@ -414,6 +518,9 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId, verif
                         </button>
                       </div>
                     </div>
+
+                    <!-- EXPANDABLE CONFIDENCE SCORE BREAKDOWN -->
+                    ${expandedScoreLegId === leg.id ? renderLegScoreBreakdownCard(leg, ev) : ''}
 
                     <!-- DEP / ARR WINDOW HUB DISRUPTION RISK -->
                     ${renderWindowRiskStrip(leg, airportStates)}
@@ -557,7 +664,7 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId, verif
   `;
 }
 
-function renderTableView(branches, trip, airportStates, verifyingLegId = null) {
+function renderTableView(branches, trip, airportStates, verifyingLegId = null, expandedScoreLegId = null) {
   const rows = [];
   for (const branch of branches) {
     branch.legs.forEach((item, idx) => {
@@ -614,6 +721,7 @@ function renderTableView(branches, trip, airportStates, verifyingLegId = null) {
             const wxCls = (r) => (r === 'HIGH' ? 'nogo' : r === 'MOD' ? 'caution' : 'go');
             const roleBadge = renderLegRoleBadge(leg, legIndexInBranch, trip?.tripType);
             const isReturnRow = ev.connCheck.status === 'RETURN';
+            const isScoreExpanded = expandedScoreLegId === leg.id && ev.score !== null && ev.score !== undefined;
             return `
               <tr class="flight-strip flight-strip--plan-${escapeHtml(branch.planSlot)} flight-strip--${vCls}" data-leg-row="${leg.id}">
                 <td data-label="Plan / Verdict" class="flight-strip__plan-cell">
@@ -622,7 +730,10 @@ function renderTableView(branches, trip, airportStates, verifyingLegId = null) {
                       <span class="plan-tag plan-tag--${branch.planSlot}">PLAN ${branch.planSlot}</span>
                       ${roleBadge}
                     </div>
-                    <span class="badge badge--${vCls} badge--glow-${vCls}">${formatVerdictBadgeText(ev.verdict, ev.score)}</span>
+                    ${ev.score !== null && ev.score !== undefined
+                      ? `<button type="button" class="badge badge--${vCls} badge--glow-${vCls} score-pill-btn ${isScoreExpanded ? 'is-open' : ''}" data-action="toggle-score-breakdown" data-leg-id="${escapeHtml(leg.id)}" title="${escapeHtml(formatScoreTooltip(ev))}" aria-expanded="${isScoreExpanded}">${formatVerdictBadgeText(ev.verdict, ev.score)} <span class="score-pill-btn__i" aria-hidden="true">ⓘ</span></button>`
+                      : `<span class="badge badge--${vCls} badge--glow-${vCls}">${formatVerdictBadgeText(ev.verdict, ev.score)}</span>`
+                    }
                   </div>
                 </td>
                 <td data-label="Flight & Type" class="mono">
@@ -736,6 +847,11 @@ function renderTableView(branches, trip, airportStates, verifyingLegId = null) {
                   </div>
                 </td>
               </tr>
+              ${isScoreExpanded ? `
+                <tr class="score-breakdown-row">
+                  <td colspan="8">${renderLegScoreBreakdownCard(leg, ev, { branchFormula: branch.branchFormula })}</td>
+                </tr>
+              ` : ''}
             `;
           }).join('')}
         </tbody>
@@ -771,12 +887,29 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
     filteredBranches = evaluation.branches.filter((b) => b.planSlot === 'A');
   }
 
+  const hasHeroScore = evaluation.overallScore !== null && evaluation.overallScore !== undefined;
+  const heroBreakdownHtml = uiState.heroBreakdownOpen && hasHeroScore ? renderHeroScoreBreakdown(evaluation) : '';
+
   container.innerHTML = `
     <div class="decision-banner decision-banner--${overallCls}" role="status" aria-live="polite">
-      <div class="decision-lamp decision-lamp--${overallCls}">
-        <span class="decision-lamp__verdict">${evaluation.overallVerdict === 'AWAITING' ? 'AWAITING' : evaluation.overallVerdict}</span>
-        <span class="decision-lamp__score">${evaluation.overallScore !== null ? `${evaluation.overallScore}% CONF` : '— LOADS'}</span>
-      </div>
+      ${hasHeroScore ? `
+        <button
+          type="button"
+          class="decision-lamp decision-lamp--${overallCls} decision-lamp--interactive ${uiState.heroBreakdownOpen ? 'is-open' : ''}"
+          data-action="toggle-hero-breakdown"
+          aria-expanded="${Boolean(uiState.heroBreakdownOpen)}"
+          title="Click to see exactly how this confidence percentage was calculated"
+        >
+          <span class="decision-lamp__verdict">${evaluation.overallVerdict}</span>
+          <span class="decision-lamp__score">${evaluation.overallScore}% CONF</span>
+          <span class="decision-lamp__why">${uiState.heroBreakdownOpen ? 'Hide ▲' : 'Why? ⓘ'}</span>
+        </button>
+      ` : `
+        <div class="decision-lamp decision-lamp--${overallCls}">
+          <span class="decision-lamp__verdict">${evaluation.overallVerdict === 'AWAITING' ? 'AWAITING' : evaluation.overallVerdict}</span>
+          <span class="decision-lamp__score">— LOADS</span>
+        </div>
+      `}
       <div>
         <div class="decision-title-row">
           <h3 class="decision-summary__title">${escapeHtml(activeTrip.name)}</h3>
@@ -826,6 +959,8 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
       </div>
     </div>
 
+    ${heroBreakdownHtml}
+
     ${renderPlanSlotBar(evaluation.branches)}
 
     <div class="board-toolbar">
@@ -861,10 +996,22 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
     ${renderRatioKeyDrawer(Boolean(uiState.ratioKeyOpen))}
 
     ${uiState.boardView === 'table'
-      ? renderTableView(filteredBranches, activeTrip, state.airportStates, uiState.verifyingLegId || null)
-      : renderTreeView(filteredBranches, activeTrip, state.airportStates, bn?.leg?.id || null, uiState.verifyingLegId || null)
+      ? renderTableView(filteredBranches, activeTrip, state.airportStates, uiState.verifyingLegId || null, uiState.expandedScoreLegId || null)
+      : renderTreeView(filteredBranches, activeTrip, state.airportStates, bn?.leg?.id || null, uiState.verifyingLegId || null, uiState.expandedScoreLegId || null)
     }
   `;
+
+  container.querySelectorAll('[data-action="toggle-hero-breakdown"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (handlers.onToggleHeroBreakdown) handlers.onToggleHeroBreakdown();
+    });
+  });
+
+  container.querySelectorAll('[data-action="toggle-score-breakdown"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (handlers.onToggleScoreBreakdown) handlers.onToggleScoreBreakdown(btn.dataset.legId);
+    });
+  });
 
   container.querySelector('[data-action="toggle-trip-status"]')?.addEventListener('click', () => {
     if (handlers.onToggleTripStatus) handlers.onToggleTripStatus();

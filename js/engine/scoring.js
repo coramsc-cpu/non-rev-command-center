@@ -195,6 +195,10 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
   const priorityMeta = getPriorityMeta(leg.priorityCode);
   const standbyPosition = normalizeStandbyPosition(leg.standbyPosition);
   const reasons = [];
+  const breakdown = [];
+  const pushFactor = (label, delta, { category = 'ops', isBase = false, tone = 'neutral', detail = '' } = {}) => {
+    breakdown.push({ label, delta, category, isBase, tone, detail });
+  };
 
   const isReturn = isReturnSegment(leg, prevLeg, tripType);
   const connCheck = isReturn
@@ -211,6 +215,7 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
       : { layoverMin: null, minRequired: MIN_CONN_DOMESTIC_MIN, isIntl: isLegInternational(leg), status: 'NONE', warning: null });
 
   if (leg.status === 'CANCELED') {
+    pushFactor('Flight canceled / scrubbed', 0, { category: 'ops', isBase: true, tone: 'nogo', detail: 'Hard override to 0% NO-GO' });
     return {
       verdict: 'NO-GO',
       verdictLabel: 'NO-GO',
@@ -225,11 +230,14 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
       cushion: null,
       priorityMeta,
       connCheck,
-      reasons: ['Flight canceled / scrubbed']
+      reasons: ['Flight canceled / scrubbed'],
+      breakdown,
+      overrideNote: 'Flight status is CANCELED (forces NO-GO).'
     };
   }
 
   if (leg.status === 'CLEARED') {
+    pushFactor('Seat already cleared', 99, { category: 'ops', isBase: true, tone: 'go', detail: 'Boarding pass issued / cleared' });
     return {
       verdict: 'GO',
       verdictLabel: 'CLEARED',
@@ -244,7 +252,9 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
       cushion: openY !== null && standbyPosition !== null ? totalOpen - (standbyPosition + party - 1) : null,
       priorityMeta,
       connCheck,
-      reasons: ['Seat already cleared']
+      reasons: ['Seat already cleared'],
+      breakdown,
+      overrideNote: null
     };
   }
 
@@ -271,7 +281,9 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
       cushion: null,
       priorityMeta,
       connCheck,
-      reasons
+      reasons,
+      breakdown: [],
+      overrideNote: null
     };
   }
 
@@ -286,50 +298,64 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
 
   if (standbyPosition !== null) {
     // Checked-in actual standby list position calculation
+    const posDetail = `${totalOpen} open (J+W+Y) vs ${seatsNeeded} seat${seatsNeeded === 1 ? '' : 's'} needed for Pos #${standbyPosition} (party of ${party})`;
     if (cushion < 0) {
       const short = Math.abs(cushion);
       score = Math.max(8, 34 - short * 6);
       reasons.push(`Pos #${standbyPosition} — ${short} seat${short === 1 ? '' : 's'} short (${totalOpen} open vs ${seatsNeeded} needed)`);
+      pushFactor(`Gate Position #${standbyPosition} (${short} short)`, score, { category: 'seats', isBase: true, tone: 'nogo', detail: posDetail });
     } else if (cushion === 0) {
       score = 56;
       reasons.push(`Pos #${standbyPosition} — exact cutoff (0 seat buffer)`);
+      pushFactor(`Gate Position #${standbyPosition} (exact cutoff)`, score, { category: 'seats', isBase: true, tone: 'caution', detail: posDetail });
     } else if (cushion === 1) {
       score = 64;
       reasons.push(`Pos #${standbyPosition} — tight (+1 seat buffer)`);
+      pushFactor(`Gate Position #${standbyPosition} (+1 seat buffer)`, score, { category: 'seats', isBase: true, tone: 'caution', detail: posDetail });
     } else if (cushion <= 4) {
       score = 78;
       reasons.push(`Pos #${standbyPosition} — solid clearance (+${cushion} seat buffer)`);
+      pushFactor(`Gate Position #${standbyPosition} (+${cushion} seat buffer)`, score, { category: 'seats', isBase: true, tone: 'go', detail: posDetail });
     } else if (cushion <= 10) {
       score = 88;
       reasons.push(`Pos #${standbyPosition} — comfortable (+${cushion} seat buffer)`);
+      pushFactor(`Gate Position #${standbyPosition} (+${cushion} seat buffer)`, score, { category: 'seats', isBase: true, tone: 'go', detail: posDetail });
     } else {
       score = 95;
       reasons.push(`Pos #${standbyPosition} — wide cushion (+${cushion} seat buffer)`);
+      pushFactor(`Gate Position #${standbyPosition} (+${cushion} seat buffer)`, score, { category: 'seats', isBase: true, tone: 'go', detail: posDetail });
     }
   } else {
     // Pre-check-in Open Seats vs Total Standbys & Priority/Boarding Code calculation
     const effectiveRatio = ratio * priorityMeta.weight;
+    const ratioDetail = `${totalOpen} open ÷ (${effectiveStandby} stby + ${party} party) = ${ratio}x • ${priorityMeta.label} (${priorityMeta.weight.toFixed(2)}x weight → ${effectiveRatio.toFixed(2)}x eff)`;
 
     if (totalOpen < party) {
       score = 12;
       reasons.push(`Only ${totalOpen} open seat(s) for party of ${party}`);
+      pushFactor(`Insufficient seats (${totalOpen} open for party of ${party})`, score, { category: 'seats', isBase: true, tone: 'nogo', detail: ratioDetail });
     } else if (effectiveRatio >= 2.5 && netMargin >= 6) {
       score = 92;
       reasons.push(`Strong cushion ${ratio}x (+${netMargin} net)`);
+      pushFactor(`Seat ratio ${ratio}x — Strong Cushion`, score, { category: 'seats', isBase: true, tone: 'go', detail: ratioDetail });
     } else if (effectiveRatio >= 1.5 && netMargin >= 2) {
       score = 81;
       reasons.push(`Solid buffer ${ratio}x (+${netMargin} net)`);
+      pushFactor(`Seat ratio ${ratio}x — Solid Buffer`, score, { category: 'seats', isBase: true, tone: 'go', detail: ratioDetail });
     } else if (effectiveRatio >= 1.0) {
       score = netMargin >= 2 ? 66 : 58;
       reasons.push(`Tight cutoff ${ratio}x (${totalOpen} open / ${effectiveStandby} stby)`);
+      pushFactor(`Seat ratio ${ratio}x — Tight Cutoff`, score, { category: 'seats', isBase: true, tone: 'caution', detail: ratioDetail });
     } else {
       score = 30;
       reasons.push(`Oversubscribed ${ratio}x (${totalOpen} open / ${effectiveStandby} stby)`);
+      pushFactor(`Seat ratio ${ratio}x — Oversubscribed`, score, { category: 'seats', isBase: true, tone: 'nogo', detail: ratioDetail });
     }
 
     if (priorityMeta.tier === 'ZED' && ratio < 1.8) {
       score -= 6;
       reasons.push(`${priorityMeta.label} boards behind primary metal`);
+      pushFactor(`${priorityMeta.label} boarding priority`, -6, { category: 'priority', tone: 'caution', detail: 'ZED pass boards after own-metal employees when ratio < 1.8x' });
     }
   }
 
@@ -338,41 +364,52 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
       if (cushion <= 1) {
         score -= 14;
         reasons.push('LAST FLIGHT OUT — high overnight stranding risk');
+        pushFactor('Last Flight Out (tight buffer)', -14, { category: 'ops', tone: 'nogo', detail: 'High overnight stranding risk with ≤1 seat buffer' });
       } else if (cushion < 6) {
         score -= 7;
         reasons.push('Last Flight Out — no same-day backup on this route');
+        pushFactor('Last Flight Out', -7, { category: 'ops', tone: 'caution', detail: 'No same-day backup flight if bumped' });
       } else {
         score -= 3;
         reasons.push('Last Flight Out flagged');
+        pushFactor('Last Flight Out flagged', -3, { category: 'ops', tone: 'caution', detail: 'Minor stranding risk modifier even with wide cushion' });
       }
     } else if (netMargin < 4 || ratio < 1.3) {
       score -= 14;
       reasons.push('LAST FLIGHT OUT — high overnight stranding risk');
+      pushFactor('Last Flight Out (tight loads)', -14, { category: 'ops', tone: 'nogo', detail: 'High overnight stranding risk with ratio < 1.3x or net margin < 4' });
     } else if (netMargin < 12) {
       score -= 7;
       reasons.push('Last Flight Out — no same-day backup on this route');
+      pushFactor('Last Flight Out', -7, { category: 'ops', tone: 'caution', detail: 'No same-day backup flight on this route' });
     } else {
       score -= 3;
       reasons.push('Last Flight Out flagged');
+      pushFactor('Last Flight Out flagged', -3, { category: 'ops', tone: 'caution', detail: 'Minor stranding risk modifier' });
     }
   }
 
   if (connCheck.status === 'CRITICAL') {
     score -= 26;
     reasons.push(connCheck.warning);
+    pushFactor('Critical layover buffer', -26, { category: 'connection', tone: 'nogo', detail: connCheck.warning });
   } else if (connCheck.status === 'WARN') {
     score -= 13;
     reasons.push(connCheck.warning);
+    pushFactor('Tight layover buffer', -13, { category: 'connection', tone: 'caution', detail: connCheck.warning });
   }
 
   if (leg.status === 'WEIGHT_RESTR') {
     score -= 20;
     reasons.push('Payload / weight restriction flagged');
+    pushFactor('Payload / weight restriction', -20, { category: 'ops', tone: 'nogo', detail: 'Aircraft weight/balance restriction can block open seats' });
   } else if (leg.status === 'DELAYED') {
     score -= 10;
     reasons.push('Flight delayed');
+    pushFactor('Flight delayed', -10, { category: 'ops', tone: 'caution', detail: 'Operational delay can trigger revenue rebookings & misconnects' });
   } else if (leg.status === 'LISTED') {
     score += 3;
+    pushFactor('Checked in / Listed', 3, { category: 'ops', tone: 'go', detail: 'Active standby listing confirmed' });
   }
 
   // Airport, Weather & Active FAA NAS Impact
@@ -386,24 +423,33 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
   let activeGroundStop = false;
 
   for (const [code, st, isOrig] of [[origCode, origState, true], [destCode, destState, false]]) {
+    if (!code) continue;
+    const roleTxt = isOrig ? 'Origin' : 'Dest';
     if (st.faa?.events?.length) {
       const gs = st.faa.events.find((e) => e.type === 'GS' || e.type === 'CLSD');
       if (gs) {
         activeGroundStop = true;
         score -= 22;
         reasons.push(`${code} FAA ${gs.detail}`);
+        pushFactor(`${code} (${roleTxt}) FAA Ground Stop / Closure`, -22, { category: 'faa', tone: 'nogo', detail: gs.detail });
       } else {
         score -= 9;
         reasons.push(`${code} FAA ${st.faa.shortTag}`);
+        pushFactor(`${code} (${roleTxt}) FAA ${st.faa.shortTag}`, -9, { category: 'faa', tone: 'caution', detail: st.faa.events[0]?.detail || 'Active FAA NAS delay program' });
       }
     } else {
       const risk = isOrig ? origRisk : destRisk;
+      const wxSummary = st.wx?.plainSummary || (st.manualRiskOverride ? 'Manual risk override active' : 'Elevated station disruption risk');
       if (risk === 'HIGH') {
-        score -= isOrig ? 16 : 14;
+        const pen = isOrig ? -16 : -14;
+        score += pen;
         reasons.push(`${code} HIGH disruption risk`);
+        pushFactor(`${code} (${roleTxt}) HIGH WX / Ops Risk`, pen, { category: 'weather', tone: 'nogo', detail: wxSummary });
       } else if (risk === 'MOD') {
-        score -= isOrig ? 6 : 5;
+        const pen = isOrig ? -6 : -5;
+        score += pen;
         reasons.push(`${code} MOD WX/ops watch`);
+        pushFactor(`${code} (${roleTxt}) MOD WX / Ops Watch`, pen, { category: 'weather', tone: 'caution', detail: wxSummary });
       }
     }
   }
@@ -411,6 +457,7 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
   score = Math.max(0, Math.min(100, Math.round(score)));
 
   let verdict = 'GO';
+  let overrideNote = null;
   if (
     score < 45 ||
     totalOpen < party ||
@@ -419,12 +466,22 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
     (standbyPosition !== null && cushion < 0)
   ) {
     verdict = 'NO-GO';
+    if (score >= 45) {
+      if (activeGroundStop) overrideNote = 'Active FAA Ground Stop / airport closure overrides score to NO-GO.';
+      else if (connCheck.status === 'CRITICAL') overrideNote = 'Critical connection buffer overrides score to NO-GO.';
+      else if (standbyPosition !== null && cushion < 0) overrideNote = `Gate Pos #${standbyPosition} exceeds total open seats (${totalOpen}) — overrides to NO-GO.`;
+      else if (totalOpen < party) overrideNote = `Fewer open seats (${totalOpen}) than party size (${party}) — overrides to NO-GO.`;
+    }
   } else if (
     score < 72 ||
     connCheck.status === 'WARN' ||
     (standbyPosition !== null && (cushion === 0 || cushion === 1))
   ) {
     verdict = 'MARGINAL';
+    if (score >= 72) {
+      if (connCheck.status === 'WARN') overrideNote = 'Tight connection buffer caps verdict at MARGINAL.';
+      else if (standbyPosition !== null && cushion <= 1) overrideNote = `Thin gate position buffer (+${cushion} seat${cushion === 1 ? '' : 's'}) caps verdict at MARGINAL.`;
+    }
   }
 
   return {
@@ -441,7 +498,9 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
     cushion,
     priorityMeta,
     connCheck,
-    reasons
+    reasons,
+    breakdown,
+    overrideNote
   };
 }
 
@@ -482,6 +541,7 @@ export function evaluateTripBranches(trip, airportStates = {}) {
 
     let branchScore = null;
     let verdict = 'AWAITING';
+    let branchFormula = null;
 
     if (evaluatedLegs.length > 0) {
       const minScore = bottleneckItem.eval.score;
@@ -490,6 +550,13 @@ export function evaluateTripBranches(trip, airportStates = {}) {
       const nonReturnConnections = scoredLegs.filter((s, idx) => idx > 0 && s.eval.connCheck.status !== 'RETURN').length;
       const chainPenalty = nonReturnConnections > 0 ? nonReturnConnections * 4 : 0;
       branchScore = Math.max(0, Math.min(100, Math.round(minScore * 0.82 + avgScore * 0.18 - chainPenalty)));
+      branchFormula = {
+        legCount: evaluatedLegs.length,
+        minScore,
+        avgScore,
+        chainPenalty,
+        bottleneckFlight: bottleneckItem.leg.flight
+      };
 
       verdict = 'GO';
       if (evaluatedLegs.some((s) => s.eval.verdict === 'NO-GO') || branchScore < 45) {
@@ -521,6 +588,7 @@ export function evaluateTripBranches(trip, airportStates = {}) {
       legs: scoredLegs,
       bottleneck: bottleneckItem,
       score: branchScore,
+      branchFormula,
       verdict,
       path: pathNodes.join(' → '),
       minMargin: scoredMargins.length ? Math.min(...scoredMargins) : null,
