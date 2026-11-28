@@ -8,6 +8,7 @@
 import { getAirportProfile } from '../data/airports.js';
 import { getPriorityMeta } from '../data/zedCarriers.js';
 import { getCommercialFaaEvents } from '../services/faaNas.js';
+import { computeWeatherHorizon, evaluateExtendedDateForecast } from '../services/weather.js';
 
 export const MIN_CONN_DOMESTIC_MIN = 90;
 export const MIN_CONN_INTL_MIN = 150; // 2.5 hours
@@ -188,7 +189,7 @@ export function isReturnSegment(leg, prevLeg, tripType = 'direct') {
   return false;
 }
 
-export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = null, tripType = 'direct' } = {}) {
+export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = null, tripType = 'direct', nowMs = Date.now() } = {}) {
   const openY = normalizeNullableCount(leg.openY);
   const totalOpen = getLegTotalOpen(leg);
   const standby = normalizeNullableCount(leg.standby ?? leg.standbys);
@@ -413,49 +414,86 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
     pushFactor('Checked in / Listed', 3, { category: 'ops', tone: 'go', detail: 'Active standby listing confirmed' });
   }
 
-  // Airport, Weather & Active FAA NAS Impact
+  // Date-Aware Airport, Weather & Active FAA NAS Impact
   const origCode = (leg.origin || '').toUpperCase();
   const destCode = (leg.dest || '').toUpperCase();
   const origState = airportStates[origCode] || {};
   const destState = airportStates[destCode] || {};
   const origRisk = origState.risk || getAirportProfile(origCode).defaultRisk;
   const destRisk = destState.risk || getAirportProfile(destCode).defaultRisk;
+  const horizon = computeWeatherHorizon(leg.depDate, leg.dep || leg.depTime, nowMs);
 
   let activeGroundStop = false;
 
-  for (const [code, st, isOrig] of [[origCode, origState, true], [destCode, destState, false]]) {
-    if (!code) continue;
-    const roleTxt = isOrig ? 'Origin' : 'Dest';
-    const commercialFaa = getCommercialFaaEvents(st.faa);
-    if (commercialFaa.length > 0) {
-      const gs = commercialFaa.find((e) => e.type === 'GS' || (e.type === 'CLSD' && !e.gaOnly));
-      if (gs) {
-        activeGroundStop = true;
-        score -= 22;
-        reasons.push(`${code} FAA ${gs.detail}`);
-        pushFactor(`${code} (${roleTxt}) FAA Ground Stop / Closure`, -22, { category: 'faa', tone: 'nogo', detail: gs.detail });
-      } else {
-        score -= 9;
-        reasons.push(`${code} FAA ${st.faa.shortTag}`);
-        pushFactor(`${code} (${roleTxt}) FAA ${st.faa.shortTag}`, -9, { category: 'faa', tone: 'caution', detail: commercialFaa[0]?.detail || 'Active FAA NAS delay program' });
+  if (horizon.window === 'strategic') {
+    // > 14 days out: defer live WX & FAA ops completely (0 pts)
+    pushFactor('Future Date (>14d) — Live WX & FAA ops deferred until T-36h', 0, {
+      category: 'horizon',
+      tone: 'neutral',
+      detail: `Scheduled ${horizon.depDate} (T-${horizon.daysOut}d) — today's METAR & FAA delays do not affect this trip`
+    });
+  } else if (horizon.window === 'extended') {
+    // > 36h and <= 14 days out: ignore current METAR & live FAA delays; check Open-Meteo daily forecast for depDate only
+    let anySevereForecast = false;
+    for (const [code, st, isOrig] of [[origCode, origState, true], [destCode, destState, false]]) {
+      if (!code) continue;
+      const roleTxt = isOrig ? 'Origin' : 'Dest';
+      const fcst = evaluateExtendedDateForecast(code, horizon.depDate, st);
+      if (fcst.severe) {
+        anySevereForecast = true;
+        const pen = fcst.risk === 'HIGH' ? (isOrig ? -12 : -10) : (isOrig ? -5 : -4);
+        score += pen;
+        reasons.push(fcst.summary);
+        pushFactor(`${code} (${roleTxt}) Severe Forecast (${fcst.shortTag})`, pen, {
+          category: 'weather',
+          tone: fcst.risk === 'HIGH' ? 'nogo' : 'caution',
+          detail: fcst.summary
+        });
       }
-    } else {
-      // If cached st.faa only had GA/PPR closures and no manual override, rely on weather risk rather than stale GA-elevated risk
-      const hadOnlyGaFaa = Array.isArray(st.faa?.events) && st.faa.events.length > 0 && commercialFaa.length === 0;
-      const risk = (hadOnlyGaFaa && !st.manualRiskOverride)
-        ? (st.wx?.risk || getAirportProfile(code).defaultRisk)
-        : (isOrig ? origRisk : destRisk);
-      const wxSummary = st.wx?.plainSummary || (st.manualRiskOverride ? 'Manual risk override active' : 'Elevated station disruption risk');
-      if (risk === 'HIGH') {
-        const pen = isOrig ? -16 : -14;
-        score += pen;
-        reasons.push(`${code} HIGH disruption risk`);
-        pushFactor(`${code} (${roleTxt}) HIGH WX / Ops Risk`, pen, { category: 'weather', tone: 'nogo', detail: wxSummary });
-      } else if (risk === 'MOD') {
-        const pen = isOrig ? -6 : -5;
-        score += pen;
-        reasons.push(`${code} MOD WX/ops watch`);
-        pushFactor(`${code} (${roleTxt}) MOD WX / Ops Watch`, pen, { category: 'weather', tone: 'caution', detail: wxSummary });
+    }
+    if (!anySevereForecast) {
+      pushFactor(`Forecast Window (T-${horizon.daysOut}d) — No severe weather forecast for ${horizon.depDate}`, 0, {
+        category: 'horizon',
+        tone: 'neutral',
+        detail: 'Current METAR & live FAA Ground Stops/GDPs ignored until T-36h'
+      });
+    }
+  } else {
+    // Tactical Window (<= 36h out): apply full live METAR/TAF weather & active commercial FAA NAS rules
+    for (const [code, st, isOrig] of [[origCode, origState, true], [destCode, destState, false]]) {
+      if (!code) continue;
+      const roleTxt = isOrig ? 'Origin' : 'Dest';
+      const commercialFaa = getCommercialFaaEvents(st.faa);
+      if (commercialFaa.length > 0) {
+        const gs = commercialFaa.find((e) => e.type === 'GS' || (e.type === 'CLSD' && !e.gaOnly));
+        if (gs) {
+          activeGroundStop = true;
+          score -= 22;
+          reasons.push(`${code} FAA ${gs.detail}`);
+          pushFactor(`${code} (${roleTxt}) FAA Ground Stop / Closure`, -22, { category: 'faa', tone: 'nogo', detail: gs.detail });
+        } else {
+          score -= 9;
+          reasons.push(`${code} FAA ${st.faa.shortTag}`);
+          pushFactor(`${code} (${roleTxt}) FAA ${st.faa.shortTag}`, -9, { category: 'faa', tone: 'caution', detail: commercialFaa[0]?.detail || 'Active FAA NAS delay program' });
+        }
+      } else {
+        // If cached st.faa only had GA/PPR closures and no manual override, rely on weather risk rather than stale GA-elevated risk
+        const hadOnlyGaFaa = Array.isArray(st.faa?.events) && st.faa.events.length > 0 && commercialFaa.length === 0;
+        const risk = (hadOnlyGaFaa && !st.manualRiskOverride)
+          ? (st.wx?.risk || getAirportProfile(code).defaultRisk)
+          : (isOrig ? origRisk : destRisk);
+        const wxSummary = st.wx?.plainSummary || (st.manualRiskOverride ? 'Manual risk override active' : 'Elevated station disruption risk');
+        if (risk === 'HIGH') {
+          const pen = isOrig ? -16 : -14;
+          score += pen;
+          reasons.push(`${code} HIGH disruption risk`);
+          pushFactor(`${code} (${roleTxt}) HIGH WX / Ops Risk`, pen, { category: 'weather', tone: 'nogo', detail: wxSummary });
+        } else if (risk === 'MOD') {
+          const pen = isOrig ? -6 : -5;
+          score += pen;
+          reasons.push(`${code} MOD WX/ops watch`);
+          pushFactor(`${code} (${roleTxt}) MOD WX / Ops Watch`, pen, { category: 'weather', tone: 'caution', detail: wxSummary });
+        }
       }
     }
   }
@@ -506,7 +544,8 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
     connCheck,
     reasons,
     breakdown,
-    overrideNote
+    overrideNote,
+    horizon
   };
 }
 

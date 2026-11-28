@@ -184,16 +184,158 @@ export function assessDisruptionRisk({
 }
 
 /**
- * Evaluate a specific flight leg's Departure or Arrival window using airport live weather + Open-Meteo hourly forecast.
+ * Compute departure horizon in hours/days relative to now.
+ * - tactical:  <= 36 hours out (or missing date) -> live METAR/TAF + live FAA NAS
+ * - extended:  > 36 hours and <= 14 days out     -> Open-Meteo daily forecast for leg.depDate only
+ * - strategic: > 14 days out                     -> deferred (0 pts)
  */
-export function evaluateWindowDisruption(airportCode, hhmm, airportState = {}) {
+export function computeWeatherHorizon(depDate, depTime = '', nowMs = Date.now()) {
+  const cleanDate = typeof depDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(depDate.trim())
+    ? depDate.trim()
+    : '';
+  if (!cleanDate) {
+    return { window: 'tactical', hoursOut: 0, daysOut: 0, depDate: '' };
+  }
+
+  const timeStr = typeof depTime === 'string' && /^\d{2}:\d{2}/.test(depTime.trim())
+    ? depTime.trim().slice(0, 5)
+    : '12:00';
+  const [y, m, d] = cleanDate.split('-').map(Number);
+  const [hh, mm] = timeStr.split(':').map(Number);
+  const depLocalMs = new Date(y, m - 1, d, Number.isNaN(hh) ? 12 : hh, Number.isNaN(mm) ? 0 : mm, 0, 0).getTime();
+  if (Number.isNaN(depLocalMs)) {
+    return { window: 'tactical', hoursOut: 0, daysOut: 0, depDate: cleanDate };
+  }
+
+  const hoursOut = (depLocalMs - nowMs) / 3600000;
+  const daysOut = Math.max(0, Math.round(hoursOut / 24));
+
+  if (hoursOut > 14 * 24) {
+    return { window: 'strategic', hoursOut, daysOut, depDate: cleanDate };
+  }
+  if (hoursOut > 36) {
+    return { window: 'extended', hoursOut, daysOut: Math.max(2, daysOut), depDate: cleanDate };
+  }
+  return { window: 'tactical', hoursOut, daysOut, depDate: cleanDate };
+}
+
+/**
+ * Evaluate Open-Meteo's daily forecast for a specific future date (> 36h and <= 14d out).
+ * Only flags severe forecast weather (wind gusts >= 35 kt, heavy snow, freezing rain, or thunderstorms).
+ */
+export function evaluateExtendedDateForecast(airportCode, depDate, airportState = {}) {
   const code = (airportCode || '').toUpperCase();
+  const day = depDate ? airportState?.wx?.daily?.[depDate] : null;
+  if (!day) {
+    return {
+      risk: 'LOW',
+      severe: false,
+      shortTag: 'Forecast OK',
+      summary: `No severe weather forecast for ${depDate || 'date'}`
+    };
+  }
+
+  const wmo = day.wmoCode ?? null;
+  const gustKt = day.gustMaxKt !== null && day.gustMaxKt !== undefined ? Number(day.gustMaxKt) : null;
+  const snowCm = day.snowCm !== null && day.snowCm !== undefined ? Number(day.snowCm) : 0;
+
+  if ([95, 96, 99].includes(wmo)) {
+    return {
+      risk: 'HIGH',
+      severe: true,
+      shortTag: 'FCST TSRA',
+      summary: `${code} thunderstorm forecast for ${depDate} (${describeWmoCode(wmo)})`
+    };
+  }
+  if ([66, 67].includes(wmo)) {
+    return {
+      risk: 'HIGH',
+      severe: true,
+      shortTag: 'FCST FZRA',
+      summary: `${code} freezing rain forecast for ${depDate}`
+    };
+  }
+  if (snowCm >= 5 || [75, 86].includes(wmo)) {
+    return {
+      risk: 'HIGH',
+      severe: true,
+      shortTag: 'FCST HVY SN',
+      summary: `${code} heavy snow forecast for ${depDate}${snowCm > 0 ? ` (${snowCm.toFixed(1)}cm)` : ''}`
+    };
+  }
+  if (gustKt !== null && gustKt >= 42) {
+    return {
+      risk: 'HIGH',
+      severe: true,
+      shortTag: `FCST G${Math.round(gustKt)}KT`,
+      summary: `${code} severe wind gusts forecast (${Math.round(gustKt)} kt) on ${depDate}`
+    };
+  }
+  if (gustKt !== null && gustKt >= 35) {
+    return {
+      risk: 'MOD',
+      severe: true,
+      shortTag: `FCST G${Math.round(gustKt)}KT`,
+      summary: `${code} strong wind gusts forecast (${Math.round(gustKt)} kt) on ${depDate}`
+    };
+  }
+  if (snowCm >= 2 || [73, 85].includes(wmo)) {
+    return {
+      risk: 'MOD',
+      severe: true,
+      shortTag: 'FCST SNOW',
+      summary: `${code} snow forecast for ${depDate}${snowCm > 0 ? ` (${snowCm.toFixed(1)}cm)` : ''}`
+    };
+  }
+
+  return {
+    risk: 'LOW',
+    severe: false,
+    shortTag: 'Forecast OK',
+    summary: `No severe weather forecast for ${depDate}`
+  };
+}
+
+/**
+ * Evaluate a specific flight leg's Departure or Arrival window using date-aware horizon rules:
+ * - > 14d: Deferred (>14d)
+ * - > 36h & <= 14d: Open-Meteo daily forecast for depDate only
+ * - <= 36h: Live METAR/TAF + Open-Meteo hourly + commercial FAA NAS
+ */
+export function evaluateWindowDisruption(airportCode, hhmm, airportState = {}, { depDate = '', nowMs = Date.now() } = {}) {
+  const code = (airportCode || '').toUpperCase();
+  const horizon = computeWeatherHorizon(depDate, hhmm, nowMs);
+
+  if (horizon.window === 'strategic') {
+    return {
+      risk: 'LOW',
+      horizon: 'strategic',
+      label: 'Deferred',
+      shortTag: 'Deferred (>14d)',
+      summary: 'Future Date (>14d) — Live WX & FAA ops deferred until T-36h'
+    };
+  }
+
+  if (horizon.window === 'extended') {
+    const fcst = evaluateExtendedDateForecast(code, horizon.depDate, airportState);
+    return {
+      risk: fcst.risk,
+      horizon: 'extended',
+      label: fcst.severe ? riskLabelPlain(fcst.risk) : 'Forecast OK',
+      shortTag: fcst.shortTag,
+      summary: fcst.severe
+        ? fcst.summary
+        : `Forecast Window (T-${horizon.daysOut}d) — No severe weather forecast for ${horizon.depDate}`
+    };
+  }
+
   const wx = airportState?.wx || null;
   const faa = airportState?.faa || null;
 
   if (!wx && !faa && !airportState?.risk) {
     return {
       risk: 'LOW',
+      horizon: 'tactical',
       label: 'Low',
       shortTag: 'OK',
       summary: `${code}: No active alerts`
@@ -226,6 +368,7 @@ export function evaluateWindowDisruption(airportCode, hhmm, airportState = {}) {
     });
     return {
       risk: airportState.manualRiskOverride || assessment.risk,
+      horizon: 'tactical',
       label: riskLabelPlain(airportState.manualRiskOverride || assessment.risk),
       shortTag: assessment.shortTag,
       summary: assessment.flags[0] || 'Favorable ops'
@@ -239,6 +382,7 @@ export function evaluateWindowDisruption(airportCode, hhmm, airportState = {}) {
   const tag = (commercialFaa.length > 0 ? faa?.shortTag : '') || wx?.shortTag || wx?.fltCat || (effectiveRisk === 'LOW' ? 'OK' : effectiveRisk);
   return {
     risk: effectiveRisk,
+    horizon: 'tactical',
     label: riskLabelPlain(effectiveRisk),
     shortTag: tag,
     summary: wx?.plainSummary || (commercialFaa[0]?.detail) || `${riskLabelPlain(effectiveRisk)} disruption risk`
@@ -337,7 +481,7 @@ async function fetchOpenMeteoBatch(iataCodes) {
 
   const lats = withCoords.map((x) => x.prof.lat).join(',');
   const lons = withCoords.map((x) => x.prof.lon).join(',');
-  const url = `${OPEN_METEO_URL}?latitude=${lats}&longitude=${lons}&current=temperature_2m,dew_point_2m,precipitation,snowfall,weather_code,cloud_cover,wind_speed_10m,wind_gusts_10m,wind_direction_10m,visibility&hourly=temperature_2m,dew_point_2m,precipitation,snowfall,weather_code,wind_speed_10m,wind_gusts_10m,visibility&wind_speed_unit=kn&forecast_days=1&timezone=auto`;
+  const url = `${OPEN_METEO_URL}?latitude=${lats}&longitude=${lons}&current=temperature_2m,dew_point_2m,precipitation,snowfall,weather_code,cloud_cover,wind_speed_10m,wind_gusts_10m,wind_direction_10m,visibility&hourly=temperature_2m,dew_point_2m,precipitation,snowfall,weather_code,wind_speed_10m,wind_gusts_10m,visibility&daily=weather_code,wind_gusts_10m_max,snowfall_sum,precipitation_sum&wind_speed_unit=kn&forecast_days=16&timezone=auto`;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
@@ -358,9 +502,12 @@ async function fetchOpenMeteoBatch(iataCodes) {
         ? Number((cur.visibility / 1609.34).toFixed(1))
         : null;
 
+      // Keep only the first 24 hours for tactical departure/arrival window evaluation
       const hourly = [];
       if (entry.hourly?.time?.length) {
-        entry.hourly.time.forEach((t, i) => {
+        const limit = Math.min(24, entry.hourly.time.length);
+        for (let i = 0; i < limit; i += 1) {
+          const t = entry.hourly.time[i];
           const hour = parseInt(String(t).slice(11, 13), 10);
           const hVis = entry.hourly.visibility?.[i];
           hourly.push({
@@ -374,6 +521,21 @@ async function fetchOpenMeteoBatch(iataCodes) {
             gustKt: entry.hourly.wind_gusts_10m?.[i] ?? null,
             visSm: hVis !== undefined && hVis !== null ? Number((hVis / 1609.34).toFixed(1)) : null
           });
+        }
+      }
+
+      // Compact 16-day daily forecast map keyed by YYYY-MM-DD for extended (>36h to 14d) trips
+      const daily = {};
+      if (entry.daily?.time?.length) {
+        entry.daily.time.forEach((dateStr, i) => {
+          const cleanD = String(dateStr || '').slice(0, 10);
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanD)) return;
+          daily[cleanD] = {
+            wmoCode: entry.daily.weather_code?.[i] ?? null,
+            gustMaxKt: entry.daily.wind_gusts_10m_max?.[i] ?? null,
+            snowCm: entry.daily.snowfall_sum?.[i] ?? 0,
+            precipMm: entry.daily.precipitation_sum?.[i] ?? 0
+          };
         });
       }
 
@@ -389,7 +551,8 @@ async function fetchOpenMeteoBatch(iataCodes) {
         gustKt: cur.wind_gusts_10m ?? null,
         windDir: cur.wind_direction_10m ?? null,
         visSm,
-        hourly
+        hourly,
+        daily
       };
     });
 
@@ -445,6 +608,7 @@ export async function fetchCombinedAviationWeather(iataCodes = [], { feedConfig 
       wmoCode: o?.wmoCode ?? null,
       wmoDesc: o?.wmoDesc || '',
       hourly: o?.hourly || [],
+      daily: o?.daily || {},
       fetchedAt: nowIso,
       sources: [
         ...(m ? ['METAR'] : []),

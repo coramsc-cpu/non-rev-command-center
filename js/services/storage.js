@@ -279,6 +279,7 @@ export function saveState(state) {
           shortTag: wx.shortTag || 'OK',
           flags: wx.flags || [],
           plainSummary: wx.plainSummary || '',
+          daily: wx.daily && typeof wx.daily === 'object' ? wx.daily : {},
           sources: wx.sources || [],
           fetchedAt: wx.fetchedAt || null
         }

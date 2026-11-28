@@ -204,10 +204,12 @@ export function renderLegScoreBreakdownCard(leg, ev, { branchFormula = null, clo
 
       <div class="score-ledger">
         ${factors.map((f) => {
-          const deltaTxt = f.isBase ? `BASE ${f.delta}` : (f.delta >= 0 ? `+${f.delta}` : `${f.delta}`);
+          const deltaTxt = f.isBase
+            ? `BASE ${f.delta}`
+            : (f.delta === 0 ? '0 pts' : f.delta > 0 ? `+${f.delta}` : `${f.delta}`);
           const deltaCls = f.isBase
             ? `score-delta--base score-delta--${f.tone}`
-            : (f.delta >= 0 ? 'score-delta--go' : f.delta <= -12 ? 'score-delta--nogo' : 'score-delta--caution');
+            : (f.delta === 0 ? 'score-delta--neutral' : f.delta > 0 ? 'score-delta--go' : f.delta <= -12 ? 'score-delta--nogo' : 'score-delta--caution');
           return `
             <div class="score-ledger__row">
               <span class="score-delta mono ${deltaCls}">${escapeHtml(deltaTxt)}</span>
@@ -417,8 +419,19 @@ function renderPlanSlotBar(branches) {
 function renderWindowRiskStrip(leg, airportStates) {
   const orig = (leg.origin || '').toUpperCase();
   const dest = (leg.dest || '').toUpperCase();
-  const depWin = evaluateWindowDisruption(orig, leg.dep, airportStates?.[orig]);
-  const arrWin = evaluateWindowDisruption(dest, leg.arr, airportStates?.[dest]);
+  const depWin = evaluateWindowDisruption(orig, leg.dep, airportStates?.[orig], { depDate: leg.depDate });
+  const arrWin = evaluateWindowDisruption(dest, leg.arr, airportStates?.[dest], { depDate: leg.arrDate || leg.depDate });
+
+  if (depWin.horizon === 'strategic') {
+    return `
+      <div class="window-risk-row" aria-label="Future date weather and FAA status deferred">
+        <div class="window-risk-pill window-risk-pill--LOW" title="${escapeHtml(depWin.summary)}">
+          <span class="mono">WX / FAA:</span>
+          <span class="badge badge--neutral">Deferred (&gt;14d)</span>
+        </div>
+      </div>
+    `;
+  }
 
   const badgeCls = (r) => (r === 'HIGH' ? 'nogo' : r === 'MOD' ? 'caution' : 'go');
 
@@ -426,11 +439,11 @@ function renderWindowRiskStrip(leg, airportStates) {
     <div class="window-risk-row" aria-label="Departure and arrival window hub disruption risk">
       <div class="window-risk-pill window-risk-pill--${depWin.risk}" title="${escapeHtml(depWin.summary)}">
         <span class="mono">DEP ${escapeHtml(orig)} ${escapeHtml(leg.dep || '')}:</span>
-        <span class="badge badge--${badgeCls(depWin.risk)}">${depWin.label} • ${escapeHtml(depWin.shortTag)}</span>
+        <span class="badge badge--${badgeCls(depWin.risk)}">${depWin.horizon === 'extended' ? escapeHtml(depWin.shortTag) : `${depWin.label} • ${escapeHtml(depWin.shortTag)}`}</span>
       </div>
       <div class="window-risk-pill window-risk-pill--${arrWin.risk}" title="${escapeHtml(arrWin.summary)}">
         <span class="mono">ARR ${escapeHtml(dest)} ${escapeHtml(leg.arr || '')}:</span>
-        <span class="badge badge--${badgeCls(arrWin.risk)}">${arrWin.label} • ${escapeHtml(arrWin.shortTag)}</span>
+        <span class="badge badge--${badgeCls(arrWin.risk)}">${arrWin.horizon === 'extended' ? escapeHtml(arrWin.shortTag) : `${arrWin.label} • ${escapeHtml(arrWin.shortTag)}`}</span>
       </div>
     </div>
   `;
@@ -717,8 +730,8 @@ function renderTableView(branches, trip, airportStates, verifyingLegId = null, e
             const vCls = verdictClass(ev.verdict);
             const orig = (leg.origin || '').toUpperCase();
             const dest = (leg.dest || '').toUpperCase();
-            const depWin = evaluateWindowDisruption(orig, leg.dep, airportStates?.[orig]);
-            const arrWin = evaluateWindowDisruption(dest, leg.arr, airportStates?.[dest]);
+            const depWin = evaluateWindowDisruption(orig, leg.dep, airportStates?.[orig], { depDate: leg.depDate });
+            const arrWin = evaluateWindowDisruption(dest, leg.arr, airportStates?.[dest], { depDate: leg.arrDate || leg.depDate });
             const ratioText = ev.ratio !== null ? `${ev.ratio.toFixed(2)}x` : '—';
             const depDate = normalizeDateISO(leg.depDate);
             const arrDate = normalizeDateISO(leg.arrDate);
@@ -754,8 +767,14 @@ function renderTableView(branches, trip, airportStates, verifyingLegId = null, e
                 </td>
                 <td data-label="WX / FAA" class="mono">
                   <div class="tbl-wx-chips">
-                    <span class="tbl-wx-chip tbl-wx-chip--${wxCls(depWin.risk)}" title="${escapeHtml(depWin.summary)}">${escapeHtml(orig)} ${escapeHtml(depWin.shortTag)}</span>
-                    <span class="tbl-wx-chip tbl-wx-chip--${wxCls(arrWin.risk)}" title="${escapeHtml(arrWin.summary)}">${escapeHtml(dest)} ${escapeHtml(arrWin.shortTag)}</span>
+                    ${depWin.horizon === 'strategic' ? `
+                      <span class="tbl-wx-chip tbl-wx-chip--neutral" title="${escapeHtml(depWin.summary)}">Deferred (&gt;14d)</span>
+                    ` : depWin.horizon === 'extended' && depWin.risk === 'LOW' && arrWin.risk === 'LOW' ? `
+                      <span class="tbl-wx-chip tbl-wx-chip--go" title="${escapeHtml(depWin.summary)}">Forecast OK</span>
+                    ` : `
+                      <span class="tbl-wx-chip tbl-wx-chip--${wxCls(depWin.risk)}" title="${escapeHtml(depWin.summary)}">${escapeHtml(orig)} ${escapeHtml(depWin.shortTag)}</span>
+                      <span class="tbl-wx-chip tbl-wx-chip--${wxCls(arrWin.risk)}" title="${escapeHtml(arrWin.summary)}">${escapeHtml(dest)} ${escapeHtml(arrWin.shortTag)}</span>
+                    `}
                   </div>
                 </td>
                 <td data-label="Open (J / W / Y)">

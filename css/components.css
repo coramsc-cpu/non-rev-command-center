@@ -3137,6 +3137,12 @@ input[type="date"]:hover::-webkit-calendar-picker-indicator {
   border: 1px solid rgba(244, 63, 94, 0.35);
 }
 
+.tbl-wx-chip--neutral {
+  background: rgba(148, 163, 184, 0.14);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.32);
+}
+
 .tbl-cabin-group,
 .tbl-stby-group {
   display: inline-flex;

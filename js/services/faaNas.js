@@ -79,15 +79,18 @@ function extractAllBlocks(xml, tag) {
  * Genuine commercial/all-aircraft/runway closures remain active.
  */
 export function isNonCommercialClosureReason(reasonText) {
-  const txt = String(reasonText || '').trim();
-  if (!txt) return false;
+  const normalized = String(reasonText || '')
+    .replace(/[\u2010-\u2015\u2212]/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalized) return false;
 
-  const hasGaOrPprPattern = /\b(?:NON[\s-]*SK(?:ED)?|NON[\s-]*SCHED(?:ULED)?|TRANSIENT\s+GA|GA\s+ACFT|GEN(?:ERAL)?\s+AV(?:IATION)?|PRIVATE\s+RAMP|UNSCHEDULED\s+GA|PPR)\b/i.test(txt);
+  const hasGaOrPprPattern = /\b(?:NON[\s-]*SKED|NON[\s-]*SK|NON[\s-]*SCHED(?:ULED)?|TRANSIENT\s+GA|GA\s+ACFT|GENERAL\s+AVIATION|GEN\s+AV|PRIVATE\s+RAMP|UNSCHEDULED\s+GA|PPR)\b/i.test(normalized);
   if (!hasGaOrPprPattern) return false;
 
-  // Keep if it explicitly indicates a runway closure or all-aircraft/commercial airline shutdown
-  const isCommercialOrRunwayShutdown = /\b(?:RWY|RUNWAY)\b|CLSD\s+TO\s+ALL|CLOSED\s+TO\s+ALL|\bALL\s+(?:ACFT|OPS|TRAFFIC|AIRCRAFT)\b|\b(?:COMMERCIAL|AIR\s*CARRIER|PART\s*121)\s+(?:CLSD|CLOSED|SUSPENDED|SHUTDOWN)\b/i.test(txt);
-  return !isCommercialOrRunwayShutdown;
+  // Keep ONLY if it explicitly states all commercial / air-carrier operations are closed
+  const isCommercialShutdown = /\b(?:ALL\s+COMMERCIAL|COMMERCIAL\s+(?:OPS|OPERATIONS|AIRLINES|FLIGHTS|TRAFFIC)?\s*(?:CLSD|CLOSED|SUSPENDED|SHUTDOWN)|AIR\s*CARRIER\s*(?:OPS|OPERATIONS)?\s*(?:CLSD|CLOSED|SUSPENDED|SHUTDOWN)|PART\s*121\s*(?:CLSD|CLOSED|SUSPENDED)|(?:CLSD|CLOSED)\s+TO\s+ALL\s+(?:ACFT|AIRCRAFT|OPS|TRAFFIC|COMMERCIAL))\b/i.test(normalized);
+  return !isCommercialShutdown;
 }
 
 /**
