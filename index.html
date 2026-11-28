@@ -54,11 +54,18 @@
         <label class="sr-only" for="active-trip-select">Active Trip</label>
         <select id="active-trip-select" class="input-select trip-select" title="Switch active trip plan"></select>
         <span id="active-trip-date-pill" class="trip-date-pill mono" title="Active trip start date">----</span>
-        <button id="btn-new-trip" class="btn btn--sm btn--accent" type="button" title="Create a new non-rev trip">
+        <button id="btn-new-trip" class="btn btn--sm btn--accent" type="button" title="Create a new non-rev trip with your first flight leg">
           + New Trip
         </button>
-        <button id="btn-trip-manager" class="btn btn--sm btn--subtle" type="button" title="Open Trip Portfolio & JSON backup">
+        <button id="btn-trip-manager" class="btn btn--sm btn--subtle" type="button" title="Open Trip Portfolio & delete/manage trips">
           All Trips (<span id="trip-count-badge">0</span>)
+        </button>
+        <button id="btn-delete-active-trip" class="btn btn--sm btn--danger-ghost btn--icon-compact" type="button" title="Delete current trip (click twice to confirm)" aria-label="Delete active trip">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="3 6 5 6 21 6"/>
+            <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
+            <path d="M10 11v6M14 11v6M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>
+          </svg>
         </button>
       </div>
 
@@ -112,12 +119,12 @@
 
     <!-- MAIN 3-PANEL COCKPIT GRID -->
     <main class="cockpit-grid" data-active-mobile-panel="board">
-      <!-- LEFT / TOP PANEL: TRIP & LEG BUILDER -->
-      <aside id="panel-builder" class="cockpit-panel cockpit-panel--builder" aria-label="Trip and Leg Builder">
+      <!-- LEFT / TOP PANEL: TRIP & ROUTE BUILDER -->
+      <aside id="panel-builder" class="cockpit-panel cockpit-panel--builder" aria-label="Trip and Route Builder">
         <div class="panel-header">
           <div>
-            <h2 class="panel-title">TRIP &amp; LEG BUILDER</h2>
-            <p class="panel-subtitle">Auto-build routes, trip profile &amp; leg entry</p>
+            <h2 class="panel-title">ROUTE DISCOVERY &amp; TRIP</h2>
+            <p class="panel-subtitle">Auto-build routes &amp; active trip profile</p>
           </div>
           <div class="panel-header__right">
             <button id="btn-schedule-api" class="btn btn--ghost btn--xs" type="button" title="Configure AeroDataBox RapidAPI or fallback Schedule API key">
@@ -424,21 +431,22 @@
     </form>
   </dialog>
 
-  <!-- MODAL: CREATE NEW TRIP -->
-  <dialog id="modal-new-trip" class="modal" aria-labelledby="modal-new-trip-title">
+  <!-- MODAL: CREATE NEW TRIP (WITH FLIGHT LEG LOOKUP) -->
+  <dialog id="modal-new-trip" class="modal modal--wide" aria-labelledby="modal-new-trip-title">
     <form class="modal__card" id="new-trip-form">
       <div class="modal__header">
         <div>
           <h3 id="modal-new-trip-title" class="modal__title">Create New Non-Rev Trip</h3>
-          <p class="modal__subtitle">Start blank or seed from a quick-load domestic/Tokyo gateway template.</p>
+          <p class="modal__subtitle">Look up your first flight leg (Plan A) or leave flight blank to start an empty watchlist trip.</p>
         </div>
         <button type="button" class="btn btn--ghost btn--icon modal-close" data-close-modal="modal-new-trip" aria-label="Close">✕</button>
       </div>
       <div class="modal__body">
+        <div class="modal-section-label">1. TRIP DETAILS</div>
         <div class="form-grid form-grid--2">
           <div class="field field--full">
-            <label class="field__label" for="new-trip-name">Trip Name</label>
-            <input id="new-trip-name" class="input" type="text" required placeholder="e.g. Japan Spring Non-Rev, Ann Arbor Visit" />
+            <label class="field__label" for="new-trip-name">Trip Name <span class="muted">(optional — auto-named from route if blank)</span></label>
+            <input id="new-trip-name" class="input" type="text" placeholder="e.g. Detroit Visit, Japan Spring Non-Rev, PHX Weekend" />
           </div>
           <div class="field">
             <label class="field__label" for="new-trip-status">Planning Status</label>
@@ -446,10 +454,6 @@
               <option value="firm">Firm / Listed</option>
               <option value="loose">Loosely Planned / Watchlist</option>
             </select>
-          </div>
-          <div class="field">
-            <label class="field__label" for="new-trip-start-date">Start Date</label>
-            <input id="new-trip-start-date" class="input input--mono input--date" type="date" />
           </div>
           <div class="field">
             <label class="field__label" for="new-trip-party">Party Size</label>
@@ -462,13 +466,117 @@
               <option value="PAE">PAE — Paine Field (Secondary)</option>
             </select>
           </div>
-          <div class="field field--full">
+          <div class="field">
             <label class="field__label" for="new-trip-window">Target Window <span class="muted">(optional)</span></label>
-            <input id="new-trip-window" class="input" type="text" placeholder="e.g. Mid-April, Memorial Day Weekend, Flexible Thu–Sun" />
+            <input id="new-trip-window" class="input" type="text" placeholder="e.g. Mid-April, Flexible Thu–Sun" />
           </div>
+        </div>
+
+        <div class="divider"></div>
+        <div class="modal-section-label">2. FIRST FLIGHT LEG (PLAN A — AERODATABOX LOOKUP)</div>
+        <div class="form-grid form-grid--2">
+          <div class="field">
+            <label class="field__label" for="new-trip-flight">Flight #</label>
+            <input id="new-trip-flight" class="input input--mono" type="text" placeholder="e.g. AS 313, AS 622, DL 167" />
+          </div>
+          <div class="field">
+            <label class="field__label" for="new-trip-carrier">Carrier</label>
+            <input id="new-trip-carrier" class="input input--mono" type="text" maxlength="6" placeholder="Auto (AS / DL / JL)" />
+          </div>
+
           <div class="field field--full">
-            <label class="field__label" for="new-trip-notes">Notes</label>
-            <textarea id="new-trip-notes" class="input textarea" rows="2" placeholder="Hotel refund cutoff, alternate weekends, companion notes..."></textarea>
+            <label class="field__label" for="new-trip-start-date">Dep Date &amp; Schedule Lookup</label>
+            <div class="lookup-date-row">
+              <input id="new-trip-start-date" class="input input--mono input--date" type="date" />
+              <button id="btn-new-trip-lookup" class="btn btn--primary btn--sm lookup-btn" type="button" title="Look up departure/arrival times, date rollover, route, and aircraft via AeroDataBox">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7"/>
+                  <path d="M21 21l-4.35-4.35"/>
+                </svg>
+                <span>Lookup</span>
+              </button>
+            </div>
+            <div id="new-trip-lookup-status" class="lookup-status" aria-live="polite"></div>
+            <div id="new-trip-lookup-choices" class="lookup-choices hidden" aria-live="polite"></div>
+          </div>
+
+          <div class="field">
+            <label class="field__label" for="new-trip-origin">Origin (IATA)</label>
+            <input id="new-trip-origin" class="input input--mono" type="text" maxlength="4" placeholder="Auto (SEA)" />
+          </div>
+          <div class="field">
+            <label class="field__label" for="new-trip-dest">Destination (IATA)</label>
+            <input id="new-trip-dest" class="input input--mono" type="text" maxlength="4" placeholder="Auto (DTW / HND)" />
+          </div>
+
+          <div class="field">
+            <label class="field__label" for="new-trip-aircraft">Aircraft Type</label>
+            <input id="new-trip-aircraft" class="input input--mono" type="text" placeholder="Auto (B739 / A321)" />
+          </div>
+          <div class="field">
+            <label class="field__label" for="new-trip-arr-date">Arr Date</label>
+            <input id="new-trip-arr-date" class="input input--mono input--date" type="date" />
+          </div>
+
+          <div class="field">
+            <label class="field__label" for="new-trip-dep">Dep Time (Local)</label>
+            <input id="new-trip-dep" class="input input--mono" type="time" />
+          </div>
+          <div class="field">
+            <label class="field__label" for="new-trip-arr">Arr Time (Local)</label>
+            <input id="new-trip-arr" class="input input--mono" type="time" />
+          </div>
+
+          <div class="field">
+            <label class="field__label" for="new-trip-slot">Plan Slot</label>
+            <select id="new-trip-slot" class="input-select">
+              <option value="A">Plan A: Primary Metal</option>
+              <option value="B">Plan B: Alternate Gateway</option>
+              <option value="C">Plan C: ZED Partner</option>
+              <option value="D">Plan D: Next-Day / Co-Terminal</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="field__label" for="new-trip-priority">Priority / Boarding Code</label>
+            <select id="new-trip-priority" class="input-select">
+              <option value="EMP_METAL_HIGH">Employee/Spouse Metal (S2/SA1)</option>
+              <option value="EMP_METAL_STD">Active Metal (S3/SA3)</option>
+              <option value="COMPANION">Companion / Buddy Pass</option>
+              <option value="ZED_HIGH">ZED High</option>
+              <option value="ZED_MED">ZED Medium</option>
+              <option value="ZED_LOW">ZED Low</option>
+              <option value="JUMPSEAT">Jumpseat / Cabin Auth</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="cabin-inputs cabin-inputs--5">
+          <div class="field">
+            <label class="field__label" for="new-trip-open-j">Open F/J</label>
+            <input id="new-trip-open-j" class="input input--mono" type="number" min="0" max="100" placeholder="J" />
+          </div>
+          <div class="field">
+            <label class="field__label" for="new-trip-open-w">Open Prem W</label>
+            <input id="new-trip-open-w" class="input input--mono" type="number" min="0" max="100" placeholder="W" />
+          </div>
+          <div class="field">
+            <label class="field__label" for="new-trip-open-y">Open Main Y</label>
+            <input id="new-trip-open-y" class="input input--mono" type="number" min="0" max="400" placeholder="Y" />
+          </div>
+          <div class="field">
+            <label class="field__label" for="new-trip-standby">Listed Stby</label>
+            <input id="new-trip-standby" class="input input--mono" type="number" min="0" max="200" placeholder="SB" />
+          </div>
+          <div class="field">
+            <label class="field__label" for="new-trip-standby-pos">My Stby Pos</label>
+            <input id="new-trip-standby-pos" class="input input--mono" type="number" min="1" step="1" placeholder="Optional" />
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="field field--full">
+            <label class="field__label" for="new-trip-notes">Trip Notes <span class="muted">(optional)</span></label>
+            <textarea id="new-trip-notes" class="input textarea" rows="2" placeholder="Hotel refund cutoff, alternate dates, companion notes..."></textarea>
           </div>
         </div>
       </div>

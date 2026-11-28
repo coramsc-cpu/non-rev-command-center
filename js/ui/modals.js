@@ -288,15 +288,57 @@ export function openNewTripModal(defaultHomeBase = 'SEA') {
   d.setDate(d.getDate() + 3);
   const defaultDate = d.toISOString().slice(0, 10);
 
-  document.getElementById('new-trip-name').value = '';
-  document.getElementById('new-trip-status').value = 'firm';
-  document.getElementById('new-trip-start-date').value = defaultDate;
-  document.getElementById('new-trip-party').value = '1';
-  document.getElementById('new-trip-base').value = defaultHomeBase === 'PAE' ? 'PAE' : 'SEA';
-  document.getElementById('new-trip-window').value = '';
-  document.getElementById('new-trip-notes').value = '';
+  const setVal = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.value = val;
+  };
+
+  setVal('new-trip-name', '');
+  setVal('new-trip-status', 'firm');
+  setVal('new-trip-start-date', defaultDate);
+  setVal('new-trip-arr-date', defaultDate);
+  setVal('new-trip-party', '1');
+  setVal('new-trip-base', defaultHomeBase === 'PAE' ? 'PAE' : 'SEA');
+  setVal('new-trip-window', '');
+  setVal('new-trip-flight', '');
+  setVal('new-trip-carrier', '');
+  setVal('new-trip-origin', '');
+  setVal('new-trip-dest', '');
+  setVal('new-trip-aircraft', '');
+  setVal('new-trip-dep', '');
+  setVal('new-trip-arr', '');
+  setVal('new-trip-slot', 'A');
+  setVal('new-trip-priority', 'EMP_METAL_HIGH');
+  setVal('new-trip-open-j', '');
+  setVal('new-trip-open-w', '');
+  setVal('new-trip-open-y', '');
+  setVal('new-trip-standby', '');
+  setVal('new-trip-standby-pos', '');
+  setVal('new-trip-notes', '');
+
+  const statusEl = document.getElementById('new-trip-lookup-status');
+  if (statusEl) {
+    statusEl.className = 'lookup-status';
+    statusEl.textContent = '';
+  }
+  const choicesEl = document.getElementById('new-trip-lookup-choices');
+  if (choicesEl) {
+    choicesEl.innerHTML = '';
+    choicesEl.classList.add('hidden');
+  }
+
+  const form = document.getElementById('new-trip-form');
+  if (form) {
+    form.dataset.scheduleSource = 'manual';
+    form.dataset.verifiedAt = '';
+    form.dataset.verifiedSnapshot = '';
+  }
 
   dialog.showModal();
+  const flightEl = document.getElementById('new-trip-flight');
+  if (flightEl && typeof flightEl.focus === 'function') {
+    flightEl.focus();
+  }
 }
 
 export function sortTripsByDate(trips = []) {
@@ -392,8 +434,14 @@ function bindTripPortfolioDelegation(dialog) {
     if (actionBtn) {
       const pAction = actionBtn.dataset.portfolioAction;
       if (pAction === 'toggle-new-trip') {
-        portfolioShowNewForm = !portfolioShowNewForm;
-        renderPortfolioNewTripForm(handlers.getState().homeBase);
+        if (handlers.onOpenNewTripModal) {
+          portfolioShowNewForm = false;
+          dialog.close();
+          handlers.onOpenNewTripModal();
+        } else {
+          portfolioShowNewForm = !portfolioShowNewForm;
+          renderPortfolioNewTripForm(handlers.getState().homeBase);
+        }
       } else if (pAction === 'cancel-new-trip') {
         portfolioShowNewForm = false;
         renderPortfolioNewTripForm(handlers.getState().homeBase);
@@ -423,8 +471,27 @@ function bindTripPortfolioDelegation(dialog) {
         handlers.onDuplicateTrip(tripId);
         renderTripPortfolioContents(handlers.getState(), portfolioFilterState);
       } else if (action === 'delete') {
-        handlers.onDeleteTrip(tripId);
-        renderTripPortfolioContents(handlers.getState(), portfolioFilterState);
+        if (tripBtn.dataset.confirmArmed === '1') {
+          handlers.onDeleteTrip(tripId);
+          renderTripPortfolioContents(handlers.getState(), portfolioFilterState);
+        } else {
+          // Disarm any other delete buttons in the list
+          dialog.querySelectorAll('[data-trip-action="delete"]').forEach((b) => {
+            b.dataset.confirmArmed = '0';
+            b.textContent = 'Delete';
+            b.classList.remove('is-armed');
+          });
+          tripBtn.dataset.confirmArmed = '1';
+          tripBtn.textContent = 'Confirm Delete?';
+          tripBtn.classList.add('is-armed');
+          setTimeout(() => {
+            if (tripBtn.dataset.confirmArmed === '1') {
+              tripBtn.dataset.confirmArmed = '0';
+              tripBtn.textContent = 'Delete';
+              tripBtn.classList.remove('is-armed');
+            }
+          }, 4000);
+        }
       }
     }
   });
@@ -548,7 +615,7 @@ function renderTripPortfolioContents(state, filterStatus = 'ALL') {
             ${isLoose ? 'Mark Firm' : 'Mark Loose'}
           </button>
           <button type="button" class="btn btn--subtle btn--sm" data-trip-action="duplicate" data-trip-id="${trip.id}">Duplicate</button>
-          ${state.trips.length > 1 ? `<button type="button" class="btn btn--danger-ghost btn--sm" data-trip-action="delete" data-trip-id="${trip.id}">Delete</button>` : ''}
+          <button type="button" class="btn btn--danger-ghost btn--sm" data-trip-action="delete" data-trip-id="${trip.id}" title="Delete this trip (click twice to confirm)">Delete</button>
         </div>
       </article>
     `;

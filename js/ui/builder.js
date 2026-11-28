@@ -1,19 +1,9 @@
 /**
- * Left / Top Panel: Trip & Leg Builder
- * Auto-Build Routes discovery, active trip profile, and quick leg entry.
+ * Left / Top Panel: Trip Builder
+ * Auto-Build Routes discovery and Active Trip Profile management.
  */
 
-import { PLAN_SLOTS, PRIORITY_OPTIONS } from '../data/zedCarriers.js';
 import { normalizeDateISO } from './datePicker.js';
-import { normalizeStandbyPosition, normalizeNullableCount } from '../engine/scoring.js';
-import {
-  findPreferredSegmentIndex,
-  formatScheduleSuccessSummary
-} from '../services/flightSchedule.js';
-import {
-  isDefaultBranchPlaceholder,
-  renderLookupSegmentPicker
-} from './modals.js';
 
 export function escapeHtml(str) {
   return String(str ?? '')
@@ -25,8 +15,6 @@ export function escapeHtml(str) {
 }
 
 export function renderBuilderPanel(container, state, activeTrip, handlers, discoveryState = null) {
-  const existingBranches = [...new Set((activeTrip?.legs || []).map((l) => l.branch).filter(Boolean))];
-  const defaultBranch = existingBranches[0] || 'Plan A: Primary Metal';
   const defaultDiscOrigin = discoveryState?.origin || state.homeBase || 'SEA';
   const defaultDiscDest = discoveryState?.dest || '';
   const defaultDiscDate = discoveryState?.depDate || normalizeDateISO(activeTrip?.startDate || activeTrip?.date);
@@ -181,101 +169,14 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
             <textarea id="trip-notes-input" class="input textarea" rows="2" data-trip-field="notes" placeholder="Hotel cancel cutoff, alternate dates, parking at PAE vs SEA...">${escapeHtml(activeTrip.notes || '')}</textarea>
           </div>
         </div>
-      </section>
-
-      <!-- QUICK ADD LEG FORM -->
-      <section class="section-card" aria-label="Quick add flight leg">
-        <h3 class="section-card__title">
-          <span>Quick Add Flight Leg</span>
-          <button type="button" class="btn btn--ghost btn--sm" data-action="open-full-leg-modal">Full Form</button>
-        </h3>
-        <form id="quick-leg-form" class="form-grid form-grid--2">
-          <div class="field">
-            <label class="field__label" for="ql-slot">Plan Slot</label>
-            <select id="ql-slot" name="planSlot" class="input-select">
-              ${PLAN_SLOTS.map((s) => `<option value="${s.code}">Plan ${s.code}: ${s.roleLabel}</option>`).join('')}
-            </select>
-          </div>
-          <div class="field">
-            <label class="field__label" for="ql-seq">Leg Order</label>
-            <select id="ql-seq" name="seq" class="input-select">
-              <option value="1">Leg 1</option>
-              <option value="2">Leg 2 (Conn)</option>
-              <option value="3">Leg 3</option>
-            </select>
-          </div>
-          <div class="field field--full">
-            <label class="field__label" for="ql-branch">Branch Label</label>
-            <input id="ql-branch" name="branch" class="input" type="text" required value="${escapeHtml(defaultBranch)}" placeholder="e.g. Plan B: Alternate Gateway (via SFO)" />
-          </div>
-          <div class="field field--full">
-            <label class="field__label" for="ql-flight">1. Flight #</label>
-            <input id="ql-flight" name="flight" class="input input--mono" type="text" required placeholder="e.g. AS 313, AS 622, DL 167" />
-          </div>
-          <div class="field field--full">
-            <label class="field__label" for="ql-dep-date">2. Dep Date &amp; Schedule Lookup</label>
-            <div class="lookup-date-row">
-              <input id="ql-dep-date" name="depDate" class="input input--mono input--date" type="date" value="${escapeHtml(normalizeDateISO(activeTrip.startDate || activeTrip.date))}" />
-              <button id="btn-ql-lookup" class="btn btn--primary btn--sm lookup-btn" type="button" title="Look up departure/arrival times, date rollover, route, and aircraft">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <circle cx="11" cy="11" r="7"/>
-                  <path d="M21 21l-4.35-4.35"/>
-                </svg>
-                <span>Lookup</span>
-              </button>
-            </div>
-            <div id="ql-lookup-status" class="lookup-status" aria-live="polite"></div>
-            <div id="ql-lookup-choices" class="lookup-choices hidden" aria-live="polite"></div>
-          </div>
-
-          <div class="field">
-            <label class="field__label" for="ql-origin">Origin</label>
-            <input id="ql-origin" name="origin" class="input input--mono" type="text" required maxlength="4" placeholder="Auto (${escapeHtml(state.homeBase)})" />
-          </div>
-          <div class="field">
-            <label class="field__label" for="ql-dest">Dest</label>
-            <input id="ql-dest" name="dest" class="input input--mono" type="text" required maxlength="4" placeholder="Auto (DTW / HND)" />
-          </div>
-          <div class="field">
-            <label class="field__label" for="ql-aircraft">Aircraft</label>
-            <input id="ql-aircraft" name="aircraft" class="input input--mono" type="text" placeholder="Auto (B739)" />
-          </div>
-          <div class="field">
-            <label class="field__label" for="ql-arr-date">Arr Date</label>
-            <input id="ql-arr-date" name="arrDate" class="input input--mono input--date" type="date" value="${escapeHtml(normalizeDateISO(activeTrip.startDate || activeTrip.date))}" />
-          </div>
-          <div class="field">
-            <label class="field__label" for="ql-dep">Dep (LCL)</label>
-            <input id="ql-dep" name="dep" class="input input--mono" type="time" required />
-          </div>
-          <div class="field">
-            <label class="field__label" for="ql-arr">Arr (LCL)</label>
-            <input id="ql-arr" name="arr" class="input input--mono" type="time" required />
-          </div>
-          <div class="field field--full">
-            <label class="field__label" for="ql-priority">Priority / Boarding Code</label>
-            <select id="ql-priority" name="priorityCode" class="input-select">
-              ${PRIORITY_OPTIONS.map((p) => `<option value="${p.value}">${escapeHtml(p.label)}</option>`).join('')}
-            </select>
-          </div>
-          <div class="quick-load-row">
-            <div class="field">
-              <label class="field__label" for="ql-openY">Open Main Y</label>
-              <input id="ql-openY" name="openY" class="input input--mono" type="number" min="0" max="400" placeholder="Y" />
-            </div>
-            <div class="field">
-              <label class="field__label" for="ql-standby">Standbys</label>
-              <input id="ql-standby" name="standby" class="input input--mono" type="number" min="0" max="200" placeholder="SB" />
-            </div>
-            <div class="field">
-              <label class="field__label" for="ql-standby-pos">My Stby Pos</label>
-              <input id="ql-standby-pos" name="standbyPosition" class="input input--mono" type="number" min="1" step="1" placeholder="Pos" />
-            </div>
-          </div>
-          <div class="field field--full">
-            <button type="submit" class="btn btn--primary" style="width:100%;">+ Add Leg to Route Tree</button>
-          </div>
-        </form>
+        <div class="trip-profile-footer">
+          <button type="button" class="btn btn--subtle btn--xs" data-action="open-new-trip-from-builder">
+            + New Trip
+          </button>
+          <button type="button" class="btn btn--danger-ghost btn--xs" data-action="delete-active-trip" data-trip-id="${escapeHtml(activeTrip.id)}" title="Delete this trip">
+            Delete Trip
+          </button>
+        </div>
       </section>
     ` : ''}
   `;
@@ -306,10 +207,29 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
     }
   });
 
-  // Wire full leg modal trigger
-  const fullModalBtn = container.querySelector('[data-action="open-full-leg-modal"]');
-  if (fullModalBtn) {
-    fullModalBtn.addEventListener('click', () => handlers.onOpenAddLegModal());
+  container.querySelector('[data-action="open-new-trip-from-builder"]')?.addEventListener('click', () => {
+    if (handlers.onOpenNewTrip) handlers.onOpenNewTrip();
+  });
+
+  // 2-tap safe Delete Trip button in Active Trip Profile
+  const deleteTripBtn = container.querySelector('[data-action="delete-active-trip"]');
+  if (deleteTripBtn && handlers.onDeleteTrip) {
+    deleteTripBtn.addEventListener('click', () => {
+      if (deleteTripBtn.dataset.confirmArmed === '1') {
+        handlers.onDeleteTrip(deleteTripBtn.dataset.tripId);
+        return;
+      }
+      deleteTripBtn.dataset.confirmArmed = '1';
+      deleteTripBtn.textContent = 'Confirm Delete?';
+      deleteTripBtn.classList.add('is-armed');
+      setTimeout(() => {
+        if (deleteTripBtn.dataset.confirmArmed === '1') {
+          deleteTripBtn.dataset.confirmArmed = '0';
+          deleteTripBtn.textContent = 'Delete Trip';
+          deleteTripBtn.classList.remove('is-armed');
+        }
+      }, 4000);
+    });
   }
 
   // Wire trip metadata inputs
@@ -325,266 +245,4 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
       handlers.onUpdateTripField(field, value);
     });
   });
-
-  // Auto-update branch label when slot changes in quick form
-  const slotSelect = container.querySelector('#ql-slot');
-  const branchInput = container.querySelector('#ql-branch');
-  if (slotSelect && branchInput) {
-    slotSelect.addEventListener('change', () => {
-      const slot = slotSelect.value;
-      const existing = (activeTrip?.legs || []).find((l) => l.planSlot === slot);
-      const slotMeta = PLAN_SLOTS.find((s) => s.code === slot);
-      branchInput.value = existing ? existing.branch : (slotMeta?.defaultName || `Plan ${slot}`);
-    });
-  }
-
-  // Keep quick-add Arr Date synced if Dep Date moves ahead
-  const qlDepDate = container.querySelector('#ql-dep-date');
-  const qlArrDate = container.querySelector('#ql-arr-date');
-  if (qlDepDate && qlArrDate) {
-    qlDepDate.addEventListener('change', () => {
-      const d = normalizeDateISO(qlDepDate.value);
-      if (d && (!qlArrDate.value || qlArrDate.value < d)) {
-        qlArrDate.value = d;
-      }
-    });
-  }
-
-  // Wire quick-add schedule auto-fill lookup & provenance tracking
-  const qlFlight = container.querySelector('#ql-flight');
-  const qlOrigin = container.querySelector('#ql-origin');
-  const qlDest = container.querySelector('#ql-dest');
-  const qlAircraft = container.querySelector('#ql-aircraft');
-  const qlDep = container.querySelector('#ql-dep');
-  const qlArr = container.querySelector('#ql-arr');
-  const qlLookupBtn = container.querySelector('#btn-ql-lookup');
-  const qlStatus = container.querySelector('#ql-lookup-status');
-  const qlChoices = container.querySelector('#ql-lookup-choices');
-
-  let qlProvenance = {
-    scheduleSource: 'manual',
-    verifiedAt: null,
-    snapshot: null
-  };
-
-  function applyQuickSegment(seg, { overwrite = true, resultSource = 'aerodatabox', resultVerifiedAt = null, updateBranch = true } = {}) {
-    if (!seg) return;
-    if (seg.flight) qlFlight.value = seg.flight;
-    if (qlDep && (seg.dep || seg.depTime)) qlDep.value = seg.dep || seg.depTime;
-    if (qlArr && (seg.arr || seg.arrTime)) qlArr.value = seg.arr || seg.arrTime;
-    if (qlArrDate && seg.arrDate) qlArrDate.value = seg.arrDate;
-    if (qlOrigin && seg.origin && (overwrite || !qlOrigin.value.trim())) qlOrigin.value = seg.origin;
-    if (qlDest && seg.dest && (overwrite || !qlDest.value.trim())) qlDest.value = seg.dest;
-    if (qlAircraft && (overwrite || !qlAircraft.value.trim())) qlAircraft.value = seg.aircraft || '';
-
-    if (updateBranch && branchInput && seg.origin && seg.dest && isDefaultBranchPlaceholder(branchInput.value)) {
-      const slot = slotSelect?.value || 'A';
-      branchInput.value = `Plan ${slot}: ${seg.flight} (${seg.origin} → ${seg.dest})`;
-    }
-
-    const nextSource = (seg.scheduleSource === 'aerodatabox' || seg.scheduleSource === 'cached')
-      ? seg.scheduleSource
-      : (resultSource === 'aerodatabox' || resultSource === 'cached' ? resultSource : 'manual');
-    qlProvenance = {
-      scheduleSource: nextSource,
-      verifiedAt: nextSource !== 'manual' ? (seg.verifiedAt || resultVerifiedAt || new Date().toISOString()) : null,
-      snapshot: nextSource !== 'manual' ? captureQuickScheduleSnapshot() : null
-    };
-  }
-
-  function captureQuickScheduleSnapshot() {
-    return {
-      flight: String(qlFlight?.value || '').trim().toUpperCase(),
-      origin: String(qlOrigin?.value || '').trim().toUpperCase(),
-      dest: String(qlDest?.value || '').trim().toUpperCase(),
-      depDate: normalizeDateISO(qlDepDate?.value),
-      arrDate: normalizeDateISO(qlArrDate?.value),
-      dep: String(qlDep?.value || '').trim(),
-      arr: String(qlArr?.value || '').trim()
-    };
-  }
-
-  function snapshotsMatch(a, b) {
-    if (!a || !b) return false;
-    return a.flight === b.flight &&
-      a.origin === b.origin &&
-      a.dest === b.dest &&
-      a.depDate === b.depDate &&
-      a.arrDate === b.arrDate &&
-      a.dep === b.dep &&
-      a.arr === b.arr;
-  }
-
-  function invalidateQuickProvenanceIfEdited() {
-    if (qlProvenance.scheduleSource === 'manual') return;
-    if (!snapshotsMatch(captureQuickScheduleSnapshot(), qlProvenance.snapshot)) {
-      qlProvenance = { scheduleSource: 'manual', verifiedAt: null, snapshot: null };
-    }
-  }
-
-  [qlFlight, qlOrigin, qlDest, qlDepDate, qlArrDate, qlDep, qlArr].forEach((el) => {
-    el?.addEventListener('input', invalidateQuickProvenanceIfEdited);
-    el?.addEventListener('change', invalidateQuickProvenanceIfEdited);
-  });
-
-  async function runQuickLookup({ overwrite = false } = {}) {
-    if (!qlFlight || !handlers.onLookupSchedule) return;
-    const flightVal = qlFlight.value.trim();
-    const depDateVal = normalizeDateISO(qlDepDate?.value);
-    if (!flightVal) {
-      if (overwrite && qlStatus) {
-        qlStatus.className = 'lookup-status lookup-status--miss';
-        qlStatus.textContent = 'Enter a Flight # first (e.g. AS 313, AS 622, or DL 167)';
-      }
-      renderLookupSegmentPicker(qlChoices, []);
-      return;
-    }
-    if (!overwrite && !depDateVal) return;
-
-    if (qlStatus) {
-      qlStatus.className = 'lookup-status lookup-status--busy';
-      qlStatus.textContent = `Looking up ${flightVal.toUpperCase()}...`;
-    }
-    if (qlLookupBtn) qlLookupBtn.disabled = true;
-
-    const result = await handlers.onLookupSchedule(flightVal, depDateVal);
-    if (qlLookupBtn) qlLookupBtn.disabled = false;
-
-    const segments = Array.isArray(result?.schedules) && result.schedules.length
-      ? result.schedules
-      : (result?.schedule ? [result.schedule] : []);
-
-    if (result?.found && segments.length === 1) {
-      renderLookupSegmentPicker(qlChoices, []);
-      applyQuickSegment(segments[0], {
-        overwrite,
-        resultSource: result.scheduleSource,
-        resultVerifiedAt: result.verifiedAt,
-        updateBranch: false
-      });
-      if (qlStatus) {
-        qlStatus.className = 'lookup-status lookup-status--ok';
-        qlStatus.textContent = result.message;
-      }
-    } else if (result?.found && segments.length > 1) {
-      const tripOrigins = (activeTrip?.legs || []).map((l) => l.origin);
-      const tripDests = (activeTrip?.legs || []).map((l) => l.dest);
-      const preferredIdx = findPreferredSegmentIndex(segments, {
-        typedOrigin: qlOrigin?.value || '',
-        typedDest: qlDest?.value || '',
-        tripOrigins,
-        tripDests
-      });
-
-      const handlePick = (seg, idx) => {
-        applyQuickSegment(seg, {
-          overwrite: true,
-          resultSource: result.scheduleSource,
-          resultVerifiedAt: result.verifiedAt,
-          updateBranch: true
-        });
-        renderLookupSegmentPicker(qlChoices, segments, {
-          selectedIdx: idx,
-          flightLabel: seg.flight,
-          onSelect: handlePick
-        });
-        if (qlStatus) {
-          qlStatus.className = 'lookup-status lookup-status--ok';
-          qlStatus.textContent = `${formatScheduleSuccessSummary(seg)} (click another segment to switch)`;
-        }
-      };
-
-      if (preferredIdx >= 0) {
-        applyQuickSegment(segments[preferredIdx], {
-          overwrite: true,
-          resultSource: result.scheduleSource,
-          resultVerifiedAt: result.verifiedAt,
-          updateBranch: true
-        });
-        if (qlStatus) {
-          qlStatus.className = 'lookup-status lookup-status--ok';
-          qlStatus.textContent = `${formatScheduleSuccessSummary(segments[preferredIdx])} — ${segments.length} segments found`;
-        }
-      } else {
-        qlProvenance = { scheduleSource: 'manual', verifiedAt: null, snapshot: null };
-        if (qlStatus) {
-          qlStatus.className = 'lookup-status lookup-status--ok';
-          qlStatus.textContent = result.message || `Multiple flights found for ${segments[0].flight} — click a segment to select:`;
-        }
-      }
-
-      renderLookupSegmentPicker(qlChoices, segments, {
-        selectedIdx: preferredIdx,
-        flightLabel: segments[0].flight,
-        onSelect: handlePick
-      });
-    } else {
-      qlProvenance = { scheduleSource: 'manual', verifiedAt: null, snapshot: null };
-      renderLookupSegmentPicker(qlChoices, []);
-      if (qlStatus) {
-        qlStatus.className = 'lookup-status lookup-status--miss';
-        qlStatus.textContent = result?.message || 'No live flights returned from AeroDataBox — verify RapidAPI key or date';
-      }
-    }
-  }
-
-  qlLookupBtn?.addEventListener('click', () => runQuickLookup({ overwrite: true }));
-  qlFlight?.addEventListener('change', () => runQuickLookup({ overwrite: false }));
-  qlFlight?.addEventListener('blur', () => runQuickLookup({ overwrite: false }));
-  qlDepDate?.addEventListener('change', () => {
-    if (qlFlight?.value.trim()) runQuickLookup({ overwrite: false });
-  });
-
-  // Wire quick add leg form
-  const quickForm = container.querySelector('#quick-leg-form');
-  if (quickForm) {
-    quickForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      invalidateQuickProvenanceIfEdited();
-      const fd = new FormData(quickForm);
-      const flight = String(fd.get('flight') || '').trim().toUpperCase();
-      const carrier = flight.split(/\s+/)[0].replace(/[^A-Z0-9]/g, '').slice(0, 3) || 'AS';
-      const origin = String(fd.get('origin') || state.homeBase).trim().toUpperCase();
-      const dest = String(fd.get('dest') || '').trim().toUpperCase();
-      const isIntl = ['HND', 'NRT', 'YVR'].includes(origin) || ['HND', 'NRT', 'YVR'].includes(dest);
-      const depDate = normalizeDateISO(fd.get('depDate')) || normalizeDateISO(activeTrip?.date);
-      const arrDate = normalizeDateISO(fd.get('arrDate')) || depDate;
-      const openY = normalizeNullableCount(fd.get('openY'));
-      const standby = normalizeNullableCount(fd.get('standby'));
-      const verifiedMatch = qlProvenance.scheduleSource !== 'manual' &&
-        snapshotsMatch(captureQuickScheduleSnapshot(), qlProvenance.snapshot);
-      const scheduleSource = verifiedMatch ? qlProvenance.scheduleSource : 'manual';
-      const verifiedAt = verifiedMatch ? qlProvenance.verifiedAt : null;
-
-      handlers.onQuickAddLeg({
-        planSlot: String(fd.get('planSlot') || 'A'),
-        branch: String(fd.get('branch') || 'Plan A: Primary Metal').trim(),
-        seq: Number(fd.get('seq')) || 1,
-        carrier,
-        flight: flight || `${carrier} 100`,
-        origin,
-        dest,
-        depDate,
-        arrDate,
-        dep: String(fd.get('dep') || '09:00'),
-        arr: String(fd.get('arr') || '13:00'),
-        aircraft: String(fd.get('aircraft') || 'TBD').trim().toUpperCase(),
-        priorityCode: String(fd.get('priorityCode') || 'EMP_METAL_HIGH'),
-        passType: 'Own Metal',
-        openJ: null,
-        openW: null,
-        openY,
-        standby,
-        standbyPosition: normalizeStandbyPosition(fd.get('standbyPosition')),
-        connectMin: Number(fd.get('seq')) > 1 ? (isIntl ? 165 : 105) : null,
-        terminalNote: '',
-        isLastFlightOut: false,
-        isInternational: isIntl,
-        status: 'SCHEDULED',
-        scheduleSource,
-        verifiedAt,
-        notes: ''
-      });
-    });
-  }
 }
