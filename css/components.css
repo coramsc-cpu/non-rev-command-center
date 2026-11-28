@@ -4931,3 +4931,159 @@ input[type="date"]:hover::-webkit-calendar-picker-indicator {
   border: none;
   background: transparent;
 }
+
+/* ===== DYNAMIC AIRPORT-AWARE ZED DRAWER ===== */
+.zed-airport-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(145deg, rgba(16, 28, 50, 0.94), rgba(10, 17, 32, 0.98));
+  border: 1px solid rgba(56, 189, 248, 0.3);
+}
+
+.zed-airport-bar__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.zed-airport-bar__label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--cyan);
+}
+
+.zed-airport-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.zed-airport-input {
+  width: 78px;
+  min-height: 28px;
+  padding: 3px 7px;
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+  text-align: center;
+}
+
+.zed-airport-chips {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.zed-airport-chip {
+  min-height: 28px;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-default);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: border-color 0.14s, background 0.14s, color 0.14s;
+}
+
+.zed-airport-chip:hover {
+  border-color: var(--cyan-border);
+  color: var(--text-primary);
+}
+
+.zed-airport-chip.is-active {
+  background: var(--cyan-dim);
+  border-color: var(--cyan);
+  color: #e0f2fe;
+}
+
+.zed-airport-bar__status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.zed-source-pill {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.zed-source-pill--live {
+  color: #6ee7b7;
+  font-weight: 700;
+}
+
+.zed-source-pill--busy {
+  color: #7dd3fc;
+  font-weight: 700;
+}
+
+.zed-source-pill--warn {
+  color: #fcd34d;
+}
+
+.zed-controls-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.zed-filter-chips {
+  gap: 5px;
+}
+
+.zed-card--in-plan {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: linear-gradient(145deg, rgba(16, 33, 56, 0.92), rgba(14, 22, 38, 0.96));
+  box-shadow: inset 3px 0 0 var(--cyan);
+}
+
+.zed-alliance-pill {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: rgba(168, 85, 247, 0.16);
+  border: 1px solid rgba(192, 132, 252, 0.42);
+  color: #e9d5ff;
+}
+
+.zed-deps-pill {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.4);
+  color: #6ee7b7;
+}
+
+.zed-card__row--dress {
+  padding: 5px 8px;
+  border-radius: var(--radius-xs);
+  background: rgba(56, 189, 248, 0.08);
+  border-left: 2px solid rgba(56, 189, 248, 0.55);
+  color: var(--text-primary);
+}
+
+.zed-card__dests {
+  font-size: 10.5px;
+  color: var(--cyan);
+  opacity: 0.9;
+  padding-top: 2px;
+}

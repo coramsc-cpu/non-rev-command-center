@@ -1,9 +1,15 @@
 /**
- * ZED Carrier Reference Drawer
- * Lightweight slide-out reference drawer for custom ZED Carrier Partner Notes
- * (carrier code, ticketing agreement status, baggage/check-in rules, dress code).
+ * Dynamic Airport-Aware ZED Carrier Reference Drawer
+ * Shows airlines operating at the airport you're currently at (live via AeroDataBox or hub directory),
+ * floats airlines from your active Trip Plans (Plans A–D) & Auto-Build results to the top,
+ * and surfaces dress code, check-in cutoffs, baggage policies, and gate tips for quick problem solving.
  */
 
+import {
+  AIRPORT_KNOWN_CARRIERS,
+  getCarrierReference,
+  getAllKnownReferenceCarriers
+} from '../data/zedCarriers.js';
 import { escapeHtml } from './builder.js';
 
 const AGREEMENT_OPTIONS = [
@@ -12,70 +18,329 @@ const AGREEMENT_OPTIONS = [
   'ZED High',
   'Own Metal / JV',
   'ID90 / Interline',
+  'Check myIDTravel',
   'No Agreement'
 ];
+
+const ALASKA_CODES = new Set(['AS', 'QX']);
 
 function agreementBadgeClass(status) {
   const s = String(status || '').toLowerCase();
   if (s.includes('low') || s.includes('own metal')) return 'badge--go';
   if (s.includes('med')) return 'badge--cyan';
   if (s.includes('high') || s.includes('id90')) return 'badge--caution';
+  if (s.includes('check')) return 'badge--neutral';
   return 'badge--nogo';
 }
 
-export function renderZedDrawer(container, state, activeTrip, drawerState, handlers) {
-  const query = (drawerState.search || '').trim().toLowerCase();
-  const carriers = (state.zedCarriers || []).filter((c) => {
-    if (!query) return true;
-    return (
-      (c.code || '').toLowerCase().includes(query) ||
-      (c.name || '').toLowerCase().includes(query) ||
-      (c.agreement || '').toLowerCase().includes(query) ||
-      (c.baggageRules || '').toLowerCase().includes(query) ||
-      (c.dressCode || '').toLowerCase().includes(query)
-    );
+export function collectContextAirports(state, activeTrip, discoveryState = null, selectedAirport = '') {
+  const ordered = [];
+  const add = (raw) => {
+    const clean = String(raw || '').trim().toUpperCase().replace(/[^A-Z]/g, '');
+    if (clean.length === 3 && !ordered.includes(clean)) ordered.push(clean);
+  };
+
+  if (selectedAirport) add(selectedAirport);
+  for (const leg of activeTrip?.legs || []) {
+    if (leg.origin) add(leg.origin);
+    if (leg.dest) add(leg.dest);
+  }
+  if (discoveryState?.origin) add(discoveryState.origin);
+  if (discoveryState?.dest) add(discoveryState.dest);
+  add(state?.homeBase || 'SEA');
+  for (const c of state?.customWxAirports || []) add(c);
+
+  return ordered;
+}
+
+export function collectActivePlanCarriers(activeTrip, discoveryState = null) {
+  const map = new Map();
+  const addTag = (rawCode, tag) => {
+    const code = String(rawCode || '').trim().toUpperCase();
+    if (!code) return;
+    if (!map.has(code)) map.set(code, new Set());
+    map.get(code).add(tag);
+  };
+
+  for (const leg of activeTrip?.legs || []) {
+    const slot = leg.planSlot || 'A';
+    addTag(leg.carrier, `PLAN ${slot}`);
+  }
+
+  const res = discoveryState?.result;
+  if (res?.ok) {
+    for (const opt of [...(res.direct || []), ...(res.oneStops || [])]) {
+      for (const l of opt.legs || []) {
+        addTag(l.carrier, 'AUTO-BUILD');
+      }
+    }
+  }
+
+  return map;
+}
+
+export function buildAirportCarrierCards({
+  airport,
+  savedCarriers = [],
+  liveScan = null,
+  planCarrierMap = new Map(),
+  scope = 'airport',
+  filter = 'backups',
+  search = ''
+} = {}) {
+  const codeSet = new Map(); // code -> { code, fallbackName, flightCount, sampleDests, source }
+
+  if (scope === 'all') {
+    for (const ref of getAllKnownReferenceCarriers(savedCarriers)) {
+      codeSet.set(ref.code, {
+        code: ref.code,
+        fallbackName: ref.name,
+        flightCount: null,
+        sampleDests: [],
+        source: 'library'
+      });
+    }
+  } else {
+    // 1. Always include carriers actively in the user's Trip Plans / Auto-Build results
+    for (const code of planCarrierMap.keys()) {
+      codeSet.set(code, {
+        code,
+        fallbackName: '',
+        flightCount: null,
+        sampleDests: [],
+        source: 'plan'
+      });
+    }
+
+    // 2. Live AeroDataBox operating airlines at this airport (when scanned)
+    if (liveScan && Array.isArray(liveScan.carriers) && liveScan.carriers.length > 0) {
+      for (const c of liveScan.carriers) {
+        const existing = codeSet.get(c.code);
+        codeSet.set(c.code, {
+          code: c.code,
+          fallbackName: c.name || existing?.fallbackName || '',
+          flightCount: c.flightCount,
+          sampleDests: c.sampleDests || [],
+          source: 'live'
+        });
+      }
+    } else {
+      // 3. Curated hub directory fallback
+      const known = AIRPORT_KNOWN_CARRIERS[airport] || [];
+      for (const code of known) {
+        if (!codeSet.has(code)) {
+          codeSet.set(code, {
+            code,
+            fallbackName: '',
+            flightCount: null,
+            sampleDests: [],
+            source: 'directory'
+          });
+        }
+      }
+    }
+  }
+
+  const query = String(search || '').trim().toLowerCase();
+  const cards = [];
+
+  for (const item of codeSet.values()) {
+    const ref = getCarrierReference(item.code, savedCarriers, item.fallbackName);
+    const planTags = planCarrierMap.has(item.code) ? [...planCarrierMap.get(item.code)] : [];
+    const inPlans = planTags.length > 0;
+    const isAlaska = ALASKA_CODES.has(item.code);
+
+    if (scope === 'airport') {
+      if (filter === 'backups' && isAlaska && !inPlans) continue;
+      if (filter === 'plans' && !inPlans) continue;
+      if (filter === 'oneworld' && ref.alliance !== 'oneworld') continue;
+    }
+
+    if (query) {
+      const hay = [
+        ref.code,
+        ref.name,
+        ref.alliance,
+        ref.agreement,
+        ref.baggageRules,
+        ref.dressCode,
+        ref.nonRevTip,
+        ...(item.sampleDests || [])
+      ].join(' ').toLowerCase();
+      if (!hay.includes(query)) continue;
+    }
+
+    cards.push({
+      ...ref,
+      planTags,
+      inPlans,
+      isAlaska,
+      flightCount: item.flightCount,
+      sampleDests: item.sampleDests || [],
+      source: item.source
+    });
+  }
+
+  // Sort: Active Plan / Auto-Build carriers first, then non-AS backups by live flight count / directory order
+  cards.sort((a, b) => {
+    if (a.inPlans !== b.inPlans) return a.inPlans ? -1 : 1;
+    if (scope === 'airport' && filter === 'backups' && a.isAlaska !== b.isAlaska) {
+      return a.isAlaska ? 1 : -1;
+    }
+    if ((b.flightCount ?? -1) !== (a.flightCount ?? -1)) {
+      return (b.flightCount ?? -1) - (a.flightCount ?? -1);
+    }
+    return a.code.localeCompare(b.code);
   });
 
-  const editingCarrier = drawerState.editingCarrierId
-    ? (state.zedCarriers || []).find((c) => c.id === drawerState.editingCarrierId)
-    : null;
+  return cards;
+}
+
+export function renderZedDrawer(container, state, activeTrip, drawerState, handlers) {
+  const discoveryState = drawerState.discoveryState || null;
+  const selectedAirport = String(
+    drawerState.airport ||
+    activeTrip?.legs?.[0]?.origin ||
+    discoveryState?.origin ||
+    state?.homeBase ||
+    'SEA'
+  ).trim().toUpperCase();
+
+  const contextAirports = collectContextAirports(state, activeTrip, discoveryState, selectedAirport);
+  const planCarrierMap = collectActivePlanCarriers(activeTrip, discoveryState);
+  const liveScan = drawerState.airportCarriers?.[selectedAirport] || null;
+  const scope = drawerState.scope === 'all' ? 'all' : 'airport';
+  const filter = drawerState.filter || 'backups';
+
+  const cards = buildAirportCarrierCards({
+    airport: selectedAirport,
+    savedCarriers: state.zedCarriers || [],
+    liveScan,
+    planCarrierMap,
+    scope,
+    filter,
+    search: drawerState.search || ''
+  });
+
+  const editingCode = String(drawerState.editingCarrierCode || '').trim().toUpperCase();
+  const editingCarrier = editingCode
+    ? getCarrierReference(editingCode, state.zedCarriers || [], drawerState.editingCarrierName || '')
+    : (drawerState.editingCarrierId
+      ? (state.zedCarriers || []).find((c) => c.id === drawerState.editingCarrierId) || null
+      : null);
+
+  const hasPlanCarriers = planCarrierMap.size > 0;
+  const isKnownHub = Boolean(AIRPORT_KNOWN_CARRIERS[selectedAirport]);
+
+  const sourceStatusHtml = drawerState.scanLoading
+    ? `<span class="zed-source-pill zed-source-pill--busy">⟳ Scanning live departures at ${escapeHtml(selectedAirport)}…</span>`
+    : liveScan
+      ? `<span class="zed-source-pill zed-source-pill--live">✓ Live AeroDataBox • ${liveScan.carriers.length} airlines at ${escapeHtml(selectedAirport)}</span>`
+      : isKnownHub
+        ? `<span class="zed-source-pill">Hub Directory • ${escapeHtml(selectedAirport)} (tap Scan Live for today's departures)</span>`
+        : `<span class="zed-source-pill zed-source-pill--warn">No offline list for ${escapeHtml(selectedAirport)} — tap Scan Live</span>`;
 
   container.innerHTML = `
     <div class="drawer__header">
       <div>
-        <h3 class="drawer__title">ZED PARTNER REFERENCE</h3>
-        <p class="drawer__subtitle">${(state.zedCarriers || []).length} carrier partner note${(state.zedCarriers || []).length === 1 ? '' : 's'} (Gist synced)</p>
+        <h3 class="drawer__title">ZED &amp; BACKUP AIRLINES</h3>
+        <p class="drawer__subtitle">Airlines at ${escapeHtml(selectedAirport)} • Dress code, check-in cutoffs &amp; gate tips</p>
       </div>
       <button type="button" class="btn btn--ghost btn--icon" data-action="close-drawer" aria-label="Close drawer">✕</button>
     </div>
 
     <div class="drawer__body">
+      <!-- AIRPORT CONTEXT SELECTOR -->
+      <section class="zed-airport-bar" aria-label="Select airport for operating airlines">
+        <div class="zed-airport-bar__top">
+          <span class="zed-airport-bar__label">AIRPORT YOU ARE AT</span>
+          <form id="zed-airport-form" class="zed-airport-form" autocomplete="off">
+            <input
+              id="zed-airport-input"
+              type="text"
+              class="input input--mono zed-airport-input"
+              maxlength="3"
+              placeholder="e.g. DTW"
+              aria-label="Enter 3-letter airport IATA code"
+            />
+            <button type="submit" class="btn btn--subtle btn--xs">Go</button>
+          </form>
+        </div>
+
+        <div class="zed-airport-chips" role="group" aria-label="Quick switch airport">
+          ${contextAirports.map((code) => `
+            <button
+              type="button"
+              class="zed-airport-chip ${code === selectedAirport ? 'is-active' : ''}"
+              data-action="select-zed-airport"
+              data-airport="${escapeHtml(code)}"
+            >${escapeHtml(code)}</button>
+          `).join('')}
+        </div>
+
+        <div class="zed-airport-bar__status">
+          ${sourceStatusHtml}
+          <button
+            type="button"
+            class="btn btn--primary btn--xs"
+            data-action="scan-zed-airport"
+            data-airport="${escapeHtml(selectedAirport)}"
+            ${drawerState.scanLoading ? 'disabled' : ''}
+            title="Scan live AeroDataBox departures from ${escapeHtml(selectedAirport)} to list every airline operating today"
+          >${drawerState.scanLoading ? 'Scanning…' : `↻ Scan ${escapeHtml(selectedAirport)}`}</button>
+        </div>
+        ${drawerState.scanError ? `
+          <div class="lookup-status lookup-status--miss">${escapeHtml(drawerState.scanError)}</div>
+        ` : ''}
+      </section>
+
+      <!-- SCOPE & QUICK FILTERS -->
+      <div class="zed-controls-row">
+        <div class="segmented" role="group" aria-label="Carrier list scope">
+          <button type="button" class="segmented__btn ${scope === 'airport' ? 'is-active' : ''}" data-zed-scope="airport">
+            At ${escapeHtml(selectedAirport)}
+          </button>
+          <button type="button" class="segmented__btn ${scope === 'all' ? 'is-active' : ''}" data-zed-scope="all">
+            All Reference
+          </button>
+        </div>
+        <button type="button" class="btn btn--subtle btn--xs" data-action="toggle-zed-form">
+          ${drawerState.showForm ? 'Cancel' : '+ Custom Note'}
+        </button>
+      </div>
+
+      ${scope === 'airport' ? `
+        <div class="chip-row zed-filter-chips" role="group" aria-label="Filter airlines at ${escapeHtml(selectedAirport)}">
+          <button type="button" class="filter-chip ${filter === 'backups' ? 'is-active' : ''}" data-zed-filter="backups">Non-AS Backups</button>
+          ${hasPlanCarriers ? `<button type="button" class="filter-chip ${filter === 'plans' ? 'is-active' : ''}" data-zed-filter="plans">In My Plans (${planCarrierMap.size})</button>` : ''}
+          <button type="button" class="filter-chip ${filter === 'oneworld' ? 'is-active' : ''}" data-zed-filter="oneworld">oneworld</button>
+          <button type="button" class="filter-chip ${filter === 'all' ? 'is-active' : ''}" data-zed-filter="all">All at ${escapeHtml(selectedAirport)}</button>
+        </div>
+      ` : ''}
+
       <div class="drawer-toolbar">
         <input
           id="zed-search-input"
           class="input"
           type="search"
           value="${escapeHtml(drawerState.search || '')}"
-          placeholder="Search carrier code, agreement, dress code..."
+          placeholder="Filter airline, dress code, destination (e.g. DL, Tokyo)..."
         />
-        <button type="button" class="btn btn--primary btn--sm" data-action="toggle-zed-form">
-          ${drawerState.showForm ? 'Cancel' : '+ Carrier'}
-        </button>
       </div>
 
       ${drawerState.showForm ? `
         <form id="zed-carrier-form" class="section-card">
           <div class="section-card__title">
-            <span>${editingCarrier ? `Edit ${escapeHtml(editingCarrier.code)}` : 'Add ZED Partner Note'}</span>
+            <span>${editingCarrier?.code ? `Customize ${escapeHtml(editingCarrier.code)} (${escapeHtml(editingCarrier.name)})` : 'Add Custom Airline Tips'}</span>
           </div>
           <input type="hidden" name="id" value="${escapeHtml(editingCarrier?.id || '')}" />
           <div class="form-grid form-grid--2">
             <div class="field">
               <label class="field__label" for="zed-code">Carrier Code</label>
-              <input id="zed-code" name="code" class="input input--mono" type="text" maxlength="4" required placeholder="JL" value="${escapeHtml(editingCarrier?.code || '')}" />
+              <input id="zed-code" name="code" class="input input--mono" type="text" maxlength="4" required placeholder="DL" value="${escapeHtml(editingCarrier?.code || '')}" />
             </div>
             <div class="field">
-              <label class="field__label" for="zed-agreement">Ticketing Agreement</label>
+              <label class="field__label" for="zed-agreement">ZED Agreement Tier</label>
               <select id="zed-agreement" name="agreement" class="input-select">
                 ${AGREEMENT_OPTIONS.map((opt) => `
                   <option value="${opt}" ${(editingCarrier?.agreement || 'ZED Low') === opt ? 'selected' : ''}>${opt}</option>
@@ -84,19 +349,23 @@ export function renderZedDrawer(container, state, activeTrip, drawerState, handl
             </div>
             <div class="field field--full">
               <label class="field__label" for="zed-name">Airline Name</label>
-              <input id="zed-name" name="name" class="input" type="text" required placeholder="Japan Airlines" value="${escapeHtml(editingCarrier?.name || '')}" />
+              <input id="zed-name" name="name" class="input" type="text" required placeholder="Delta Air Lines" value="${escapeHtml(editingCarrier?.name || '')}" />
             </div>
             <div class="field field--full">
-              <label class="field__label" for="zed-baggage">Baggage &amp; Check-In Rules</label>
-              <textarea id="zed-baggage" name="baggageRules" class="input textarea" rows="2" placeholder="Listing portal, check-in cutoff (T-60), bag allowance...">${escapeHtml(editingCarrier?.baggageRules || '')}</textarea>
+              <label class="field__label" for="zed-dress">Dress Code &amp; Cabin Attire</label>
+              <textarea id="zed-dress" name="dressCode" class="input textarea" rows="2" placeholder="Smart casual, closed-toe shoes, premium cabin rules...">${escapeHtml(editingCarrier?.dressCode || '')}</textarea>
             </div>
             <div class="field field--full">
-              <label class="field__label" for="zed-dress">Dress Code &amp; Cabin Notes</label>
-              <textarea id="zed-dress" name="dressCode" class="input textarea" rows="2" placeholder="Smart casual, business cabin rules, footwear...">${escapeHtml(editingCarrier?.dressCode || '')}</textarea>
+              <label class="field__label" for="zed-baggage">Check-In Cutoff, Listing &amp; Baggage</label>
+              <textarea id="zed-baggage" name="baggageRules" class="input textarea" rows="2" placeholder="myIDTravel listing, T-45/T-60 cutoff, bag allowance...">${escapeHtml(editingCarrier?.baggageRules || '')}</textarea>
+            </div>
+            <div class="field field--full">
+              <label class="field__label" for="zed-tip">Gate / Non-Rev Tip</label>
+              <textarea id="zed-tip" name="nonRevTip" class="input textarea" rows="2" placeholder="Terminal tips, clearing timing, payload notes...">${escapeHtml(editingCarrier?.nonRevTip || '')}</textarea>
             </div>
             <div class="field field--full">
               <button type="submit" class="btn btn--primary" style="width:100%;">
-                ${editingCarrier ? 'Update ZED Partner' : 'Save ZED Partner'}
+                Save Carrier Tips (Gist Synced)
               </button>
             </div>
           </div>
@@ -104,50 +373,112 @@ export function renderZedDrawer(container, state, activeTrip, drawerState, handl
       ` : ''}
 
       <div class="zed-list">
-        ${carriers.map((c) => `
-          <article class="zed-card">
+        ${cards.map((c) => `
+          <article class="zed-card ${c.inPlans ? 'zed-card--in-plan' : ''}">
             <div class="zed-card__header">
               <div class="zed-card__title">
                 <span class="zed-code">${escapeHtml(c.code)}</span>
                 <strong>${escapeHtml(c.name)}</strong>
+                ${c.planTags.map((t) => `<span class="badge badge--cyan">${escapeHtml(t)}</span>`).join('')}
+                ${c.alliance === 'oneworld' ? '<span class="zed-alliance-pill">oneworld</span>' : ''}
                 <span class="badge ${agreementBadgeClass(c.agreement)}">${escapeHtml(c.agreement)}</span>
+                ${c.flightCount !== null ? `<span class="zed-deps-pill mono" title="Live non-codeshare departures in 12h window">${c.flightCount} dep${c.flightCount === 1 ? '' : 's'}</span>` : ''}
+                ${c.isCustom ? '<span class="badge badge--custom">CUSTOM</span>' : ''}
               </div>
               <div class="btn-row">
-                <button type="button" class="btn btn--ghost btn--xs" data-action="edit-zed" data-id="${escapeHtml(c.id)}">Edit</button>
-                <button type="button" class="btn btn--danger-ghost btn--xs" data-action="delete-zed" data-id="${escapeHtml(c.id)}">Del</button>
+                <button
+                  type="button"
+                  class="btn btn--ghost btn--xs"
+                  data-action="edit-zed-code"
+                  data-code="${escapeHtml(c.code)}"
+                  data-name="${escapeHtml(c.name)}"
+                >Edit Tips</button>
+                ${c.isCustom && c.id ? `<button type="button" class="btn btn--danger-ghost btn--xs" data-action="delete-zed" data-id="${escapeHtml(c.id)}" title="Reset to default reference">Reset</button>` : ''}
               </div>
             </div>
-            ${c.baggageRules ? `
-              <div class="zed-card__row">
-                <span class="zed-field-lbl">Baggage / Check-In:</span>
-                <span>${escapeHtml(c.baggageRules)}</span>
-              </div>
-            ` : ''}
+
             ${c.dressCode ? `
-              <div class="zed-card__row">
+              <div class="zed-card__row zed-card__row--dress">
                 <span class="zed-field-lbl">Dress Code:</span>
                 <span>${escapeHtml(c.dressCode)}</span>
               </div>
             ` : ''}
+
+            ${c.baggageRules ? `
+              <div class="zed-card__row">
+                <span class="zed-field-lbl">Check-In &amp; Bags:</span>
+                <span>${escapeHtml(c.baggageRules)}</span>
+              </div>
+            ` : ''}
+
+            ${c.nonRevTip ? `
+              <div class="zed-card__row">
+                <span class="zed-field-lbl">Gate Tip:</span>
+                <span>${escapeHtml(c.nonRevTip)}</span>
+              </div>
+            ` : ''}
+
+            ${c.sampleDests && c.sampleDests.length ? `
+              <div class="zed-card__dests mono">
+                <span>Departing ${escapeHtml(selectedAirport)} → ${escapeHtml(c.sampleDests.join(', '))}</span>
+              </div>
+            ` : ''}
           </article>
-        `).join('') || '<div class="empty-state">No ZED partners match your search.</div>'}
+        `).join('') || `
+          <div class="empty-state">
+            <p><strong>No airlines matched at ${escapeHtml(selectedAirport)}.</strong></p>
+            <p class="muted">Tap <strong>↻ Scan ${escapeHtml(selectedAirport)}</strong> to fetch live AeroDataBox departures, or switch to <strong>All Reference</strong>.</p>
+          </div>
+        `}
       </div>
     </div>
   `;
 
   container.querySelector('[data-action="close-drawer"]')?.addEventListener('click', handlers.onClose);
 
-  // Wire ZED partner events
+  container.querySelectorAll('[data-action="select-zed-airport"]').forEach((btn) => {
+    btn.addEventListener('click', () => handlers.onSelectAirport?.(btn.dataset.airport));
+  });
+
+  const airportInput = container.querySelector('#zed-airport-input');
+  airportInput?.addEventListener('input', (e) => {
+    const upper = String(e.target.value || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3);
+    if (e.target.value !== upper) e.target.value = upper;
+  });
+
+  container.querySelector('#zed-airport-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const code = String(airportInput?.value || '').trim().toUpperCase();
+    if (code.length === 3) {
+      handlers.onSelectAirport?.(code, { scanNow: true });
+    }
+  });
+
+  container.querySelector('[data-action="scan-zed-airport"]')?.addEventListener('click', (e) => {
+    handlers.onScanAirport?.(e.currentTarget.dataset.airport, { forceRefresh: true });
+  });
+
+  container.querySelectorAll('[data-zed-scope]').forEach((btn) => {
+    btn.addEventListener('click', () => handlers.onChangeScope?.(btn.dataset.zedScope));
+  });
+
+  container.querySelectorAll('[data-zed-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => handlers.onChangeFilter?.(btn.dataset.zedFilter));
+  });
+
   const searchInput = container.querySelector('#zed-search-input');
   if (searchInput) {
-    searchInput.addEventListener('input', () => handlers.onSearchCarriers(searchInput.value));
+    searchInput.addEventListener('input', () => handlers.onSearchCarriers?.(searchInput.value));
   }
+
   container.querySelector('[data-action="toggle-zed-form"]')?.addEventListener('click', handlers.onToggleCarrierForm);
-  container.querySelectorAll('[data-action="edit-zed"]').forEach((btn) => {
-    btn.addEventListener('click', () => handlers.onEditCarrier(btn.dataset.id));
+
+  container.querySelectorAll('[data-action="edit-zed-code"]').forEach((btn) => {
+    btn.addEventListener('click', () => handlers.onEditCarrierByCode?.(btn.dataset.code, btn.dataset.name));
   });
+
   container.querySelectorAll('[data-action="delete-zed"]').forEach((btn) => {
-    btn.addEventListener('click', () => handlers.onDeleteCarrier(btn.dataset.id));
+    btn.addEventListener('click', () => handlers.onDeleteCarrier?.(btn.dataset.id));
   });
 
   const carrierForm = container.querySelector('#zed-carrier-form');
@@ -155,13 +486,14 @@ export function renderZedDrawer(container, state, activeTrip, drawerState, handl
     carrierForm.addEventListener('submit', (e) => {
       e.preventDefault();
       const fd = new FormData(carrierForm);
-      handlers.onSaveCarrier({
+      handlers.onSaveCarrier?.({
         id: String(fd.get('id') || '').trim(),
         code: String(fd.get('code') || '').trim().toUpperCase(),
         name: String(fd.get('name') || '').trim(),
         agreement: String(fd.get('agreement') || 'ZED Low').trim(),
         baggageRules: String(fd.get('baggageRules') || '').trim(),
-        dressCode: String(fd.get('dressCode') || '').trim()
+        dressCode: String(fd.get('dressCode') || '').trim(),
+        nonRevTip: String(fd.get('nonRevTip') || '').trim()
       });
     });
   }

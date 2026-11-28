@@ -45,7 +45,8 @@ import {
 import {
   discoverRouteOptions,
   buildPlanLegsFromDiscovery,
-  searchRouteFlights
+  searchRouteFlights,
+  fetchAirportCarriers
 } from './services/routeFinder.js';
 import { fetchCombinedAviationWeather, resolveAirportStation } from './services/weather.js';
 import { startAviationClock } from './ui/clock.js';
@@ -150,10 +151,17 @@ const uiState = {
   boardFilter: 'ALL',    // 'ALL' | 'GO' | 'PRIMARY'
   mobilePanel: 'board',  // 'builder' | 'board' | 'risk'
   drawerOpen: false,
-  drawerTab: 'checklist', // 'checklist' | 'carriers'
+  drawerAirport: '',
+  drawerScope: 'airport', // 'airport' | 'all'
+  drawerFilter: 'backups', // 'backups' | 'plans' | 'oneworld' | 'all'
   drawerSearch: '',
   drawerShowForm: false,
   drawerEditingCarrierId: null,
+  drawerEditingCarrierCode: '',
+  drawerEditingCarrierName: '',
+  drawerScanLoading: false,
+  drawerScanError: '',
+  drawerAirportCarriers: {},
   verifyingLegId: null,
   ratioKeyOpen: loadRatioKeyOpen(),
   expandedScoreLegId: null,
@@ -294,10 +302,55 @@ function renderTripSelector() {
   }
 }
 
+function resolveDefaultDrawerAirport() {
+  const activeTrip = getActiveTrip();
+  return String(
+    uiState.drawerAirport ||
+    discoveryState.origin ||
+    activeTrip?.legs?.[0]?.origin ||
+    state.homeBase ||
+    'SEA'
+  ).trim().toUpperCase();
+}
+
+async function handleScanDrawerAirport(airportCode, { forceRefresh = false } = {}) {
+  const code = String(airportCode || resolveDefaultDrawerAirport()).trim().toUpperCase();
+  if (code.length !== 3) return;
+  const rapidKey = String(scheduleApiConfig.rapidApiKey || state.rapidApiKey || '').trim();
+  if (!rapidKey) {
+    uiState.drawerScanError = 'Add your RapidAPI AeroDataBox key (via Schedule API) to scan live operating airlines.';
+    renderDrawer();
+    return;
+  }
+
+  uiState.drawerScanLoading = true;
+  uiState.drawerScanError = '';
+  renderDrawer();
+
+  const res = await fetchAirportCarriers(code, {
+    rapidApiKey: rapidKey,
+    feedConfig,
+    forceRefresh
+  });
+
+  uiState.drawerScanLoading = false;
+  if (!res.ok) {
+    uiState.drawerScanError = res.error || `Unable to scan departures at ${code}.`;
+    renderDrawer();
+    return;
+  }
+
+  uiState.drawerAirportCarriers[code] = res;
+  uiState.drawerScanError = '';
+  renderHeaderChecklistBadge();
+  renderDrawer();
+}
+
 function renderHeaderChecklistBadge() {
   const badge = document.getElementById('header-zed-badge');
   if (!badge) return;
-  badge.textContent = String((state.zedCarriers || []).length);
+  const airport = resolveDefaultDrawerAirport();
+  badge.textContent = airport;
 }
 
 function renderSyncBar() {
@@ -346,18 +399,52 @@ function renderDrawer() {
   if (!uiState.drawerOpen) return;
 
   const activeTrip = getActiveTrip();
+  const drawerAirport = resolveDefaultDrawerAirport();
   renderZedDrawer(
     drawerEl,
     state,
     activeTrip,
     {
+      airport: drawerAirport,
+      scope: uiState.drawerScope,
+      filter: uiState.drawerFilter,
       search: uiState.drawerSearch,
       showForm: uiState.drawerShowForm,
-      editingCarrierId: uiState.drawerEditingCarrierId
+      editingCarrierId: uiState.drawerEditingCarrierId,
+      editingCarrierCode: uiState.drawerEditingCarrierCode,
+      editingCarrierName: uiState.drawerEditingCarrierName,
+      scanLoading: uiState.drawerScanLoading,
+      scanError: uiState.drawerScanError,
+      airportCarriers: uiState.drawerAirportCarriers,
+      discoveryState
     },
     {
       onClose() {
         setDrawerOpen(false);
+      },
+      onSelectAirport(code, { scanNow = false } = {}) {
+        const clean = String(code || '').trim().toUpperCase();
+        if (clean.length !== 3) return;
+        uiState.drawerAirport = clean;
+        uiState.drawerScope = 'airport';
+        uiState.drawerScanError = '';
+        renderHeaderChecklistBadge();
+        renderDrawer();
+        const hasKey = Boolean((scheduleApiConfig.rapidApiKey || state.rapidApiKey || '').trim());
+        if ((scanNow || hasKey) && !uiState.drawerAirportCarriers[clean]) {
+          handleScanDrawerAirport(clean);
+        }
+      },
+      onScanAirport(code, opts = {}) {
+        handleScanDrawerAirport(code, opts);
+      },
+      onChangeScope(scope) {
+        uiState.drawerScope = scope === 'all' ? 'all' : 'airport';
+        renderDrawer();
+      },
+      onChangeFilter(filter) {
+        uiState.drawerFilter = filter || 'backups';
+        renderDrawer();
       },
       onSearchCarriers(query) {
         uiState.drawerSearch = query;
@@ -371,42 +458,72 @@ function renderDrawer() {
       onToggleCarrierForm() {
         uiState.drawerShowForm = !uiState.drawerShowForm;
         uiState.drawerEditingCarrierId = null;
+        uiState.drawerEditingCarrierCode = '';
+        uiState.drawerEditingCarrierName = '';
         renderDrawer();
       },
-      onEditCarrier(id) {
+      onEditCarrierByCode(code, name = '') {
         uiState.drawerShowForm = true;
-        uiState.drawerEditingCarrierId = id;
+        uiState.drawerEditingCarrierCode = String(code || '').trim().toUpperCase();
+        uiState.drawerEditingCarrierName = name || '';
+        uiState.drawerEditingCarrierId = null;
         renderDrawer();
       },
       onDeleteCarrier(id) {
         state.zedCarriers = (state.zedCarriers || []).filter((c) => c.id !== id);
         commitState({ rerender: false });
         renderDrawer();
-        showToast('Removed ZED carrier note.', 'caution');
+        showToast('Reset carrier to default reference tips.', 'caution');
       },
       onSaveCarrier(carrierData) {
         if (!carrierData.code || !carrierData.name) return;
         if (!Array.isArray(state.zedCarriers)) state.zedCarriers = [];
-        if (carrierData.id) {
-          const idx = state.zedCarriers.findIndex((c) => c.id === carrierData.id);
-          if (idx !== -1) state.zedCarriers[idx] = carrierData;
+        const codeUpper = carrierData.code.toUpperCase();
+        const existingIdx = carrierData.id
+          ? state.zedCarriers.findIndex((c) => c.id === carrierData.id)
+          : state.zedCarriers.findIndex((c) => String(c.code || '').toUpperCase() === codeUpper);
+        if (existingIdx !== -1) {
+          state.zedCarriers[existingIdx] = {
+            ...state.zedCarriers[existingIdx],
+            ...carrierData,
+            id: state.zedCarriers[existingIdx].id || makeId('zed')
+          };
         } else {
           state.zedCarriers.unshift({ ...carrierData, id: makeId('zed') });
         }
         uiState.drawerShowForm = false;
         uiState.drawerEditingCarrierId = null;
+        uiState.drawerEditingCarrierCode = '';
+        uiState.drawerEditingCarrierName = '';
         commitState({ rerender: false });
         renderDrawer();
-        showToast(`Saved ZED partner ${carrierData.code}.`, 'go');
+        showToast(`Saved custom ZED tips for ${codeUpper}.`, 'go');
       }
     }
   );
 }
 
-function setDrawerOpen(open, tab = null) {
+function setDrawerOpen(open) {
   uiState.drawerOpen = open;
-  if (tab) uiState.drawerTab = tab;
-  renderDrawer();
+  if (open) {
+    const activeTrip = getActiveTrip();
+    if (!uiState.drawerAirport) {
+      uiState.drawerAirport = String(
+        discoveryState.origin ||
+        activeTrip?.legs?.[0]?.origin ||
+        state.homeBase ||
+        'SEA'
+      ).trim().toUpperCase();
+    }
+    renderDrawer();
+    const targetAirport = resolveDefaultDrawerAirport();
+    const hasKey = Boolean((scheduleApiConfig.rapidApiKey || state.rapidApiKey || '').trim());
+    if (hasKey && !uiState.drawerAirportCarriers[targetAirport] && !uiState.drawerScanLoading) {
+      handleScanDrawerAirport(targetAirport);
+    }
+  } else {
+    renderDrawer();
+  }
 }
 
 function syncBoardViewButtons() {

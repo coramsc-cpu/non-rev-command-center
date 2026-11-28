@@ -514,3 +514,87 @@ export function buildPlanLegsFromDiscovery(selectedOptions = [], verifiedAtIso =
 
   return { legs, primaryBranch };
 }
+
+const airportCarriersCache = new Map();
+
+/**
+ * Scan live departures from an airport via AeroDataBox FIDS to discover every airline
+ * currently operating out of that airport (with departure counts & sample destinations).
+ */
+export async function fetchAirportCarriers(
+  airportCode,
+  { rapidApiKey = '', feedConfig = {}, depDate = '', forceRefresh = false } = {}
+) {
+  const iata = String(airportCode || '').trim().toUpperCase().replace(/[^A-Z]/g, '');
+  if (iata.length !== 3) {
+    return { ok: false, error: 'Enter a valid 3-letter IATA airport code (e.g. SEA, DTW, SFO).' };
+  }
+
+  const key = String(rapidApiKey || '').trim();
+  if (!key) {
+    return {
+      ok: false,
+      needsKey: true,
+      error: 'Add your RapidAPI AeroDataBox key (via Schedule API) to scan live operating airlines at this airport.'
+    };
+  }
+
+  const date = normalizeDateISO(depDate) || new Date().toISOString().slice(0, 10);
+  const cacheKey = `${iata}|${date}`;
+  if (!forceRefresh && airportCarriersCache.has(cacheKey)) {
+    return { ...airportCarriersCache.get(cacheKey), cached: true };
+  }
+
+  // Query peak 12-hour departure window (06:00 to 18:00 local) to capture all major operating airlines
+  const res = await fetchFidsWindow(iata, `${date}T06:00`, `${date}T18:00`, 'Departure', key, feedConfig);
+  if (!res.ok) {
+    return { ok: false, error: res.error || `Unable to scan departures at ${iata}.` };
+  }
+
+  const list = Array.isArray(res.data?.departures) ? res.data.departures : [];
+  const byCarrier = new Map();
+
+  for (const item of list) {
+    if (!item) continue;
+    if (item.codeshareStatus && String(item.codeshareStatus).toLowerCase() === 'iscodeshared') continue;
+    const norm = normalizeFlightCode(item.number || `${item.airline?.iata || ''}${item.flightNumber || ''}`);
+    const code = String(norm.carrier || item.airline?.iata || '').trim().toUpperCase();
+    if (!code || code.length < 2 || code.length > 3) continue;
+
+    const airlineName = String(item.airline?.name || '').trim();
+    const dest = String(item.arrival?.airport?.iata || '').trim().toUpperCase();
+
+    if (!byCarrier.has(code)) {
+      byCarrier.set(code, {
+        code,
+        name: airlineName,
+        flightCount: 0,
+        destSet: new Set()
+      });
+    }
+    const entry = byCarrier.get(code);
+    entry.flightCount += 1;
+    if (!entry.name && airlineName) entry.name = airlineName;
+    if (dest && dest.length === 3 && dest !== iata) entry.destSet.add(dest);
+  }
+
+  const carriers = [...byCarrier.values()]
+    .map((c) => ({
+      code: c.code,
+      name: c.name,
+      flightCount: c.flightCount,
+      sampleDests: [...c.destSet].slice(0, 5)
+    }))
+    .sort((a, b) => b.flightCount - a.flightCount || a.code.localeCompare(b.code));
+
+  const payload = {
+    ok: true,
+    airport: iata,
+    date,
+    carriers,
+    fetchedAt: new Date().toISOString(),
+    cached: false
+  };
+  airportCarriersCache.set(cacheKey, payload);
+  return payload;
+}
