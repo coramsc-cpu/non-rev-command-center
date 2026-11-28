@@ -7,7 +7,7 @@ import { HOME_BASES } from '../data/airports.js';
 import { ROUTE_PRESETS } from '../data/presets.js';
 import { PLAN_SLOTS, PRIORITY_OPTIONS } from '../data/zedCarriers.js';
 import { normalizeDateISO } from './datePicker.js';
-import { normalizeStandbyPosition } from '../engine/scoring.js';
+import { normalizeStandbyPosition, normalizeNullableCount } from '../engine/scoring.js';
 
 export function escapeHtml(str) {
   return String(str ?? '')
@@ -188,11 +188,11 @@ export function renderBuilderPanel(container, state, activeTrip, handlers) {
           <div class="quick-load-row">
             <div class="field">
               <label class="field__label" for="ql-openY">Open Main Y</label>
-              <input id="ql-openY" name="openY" class="input input--mono" type="number" min="0" max="400" value="18" />
+              <input id="ql-openY" name="openY" class="input input--mono" type="number" min="0" max="400" placeholder="—" />
             </div>
             <div class="field">
               <label class="field__label" for="ql-standby">Standbys</label>
-              <input id="ql-standby" name="standby" class="input input--mono" type="number" min="0" max="200" value="4" />
+              <input id="ql-standby" name="standby" class="input input--mono" type="number" min="0" max="200" placeholder="—" />
             </div>
             <div class="field">
               <label class="field__label" for="ql-standby-pos">My Stby Pos</label>
@@ -332,6 +332,8 @@ export function renderBuilderPanel(container, state, activeTrip, handlers) {
       const isIntl = ['HND', 'NRT', 'YVR'].includes(origin) || ['HND', 'NRT', 'YVR'].includes(dest);
       const depDate = normalizeDateISO(fd.get('depDate')) || normalizeDateISO(activeTrip?.date);
       const arrDate = normalizeDateISO(fd.get('arrDate')) || depDate;
+      const openY = normalizeNullableCount(fd.get('openY'));
+      const standby = normalizeNullableCount(fd.get('standby'));
       handlers.onQuickAddLeg({
         planSlot: String(fd.get('planSlot') || 'A'),
         branch: String(fd.get('branch') || 'Plan A: Primary Metal').trim(),
@@ -347,10 +349,10 @@ export function renderBuilderPanel(container, state, activeTrip, handlers) {
         aircraft: String(fd.get('aircraft') || 'TBD').trim().toUpperCase(),
         priorityCode: String(fd.get('priorityCode') || 'EMP_METAL_HIGH'),
         passType: 'Own Metal',
-        openJ: 1,
-        openW: 2,
-        openY: Math.max(0, Number(fd.get('openY')) || 0),
-        standby: Math.max(0, Number(fd.get('standby')) || 0),
+        openJ: openY !== null ? 0 : null,
+        openW: openY !== null ? 0 : null,
+        openY,
+        standby,
         standbyPosition: normalizeStandbyPosition(fd.get('standbyPosition')),
         connectMin: Number(fd.get('seq')) > 1 ? (isIntl ? 165 : 105) : null,
         terminalNote: '',

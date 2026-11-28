@@ -138,8 +138,8 @@
           </div>
           <div class="board-header-controls">
             <div class="segmented" role="group" aria-label="Board view mode">
-              <button id="view-mode-tree" class="segmented__btn is-active" type="button" data-view="tree">Route Tree</button>
-              <button id="view-mode-table" class="segmented__btn" type="button" data-view="table">Load Table</button>
+              <button id="view-mode-table" class="segmented__btn is-active" type="button" data-view="table">Load Table</button>
+              <button id="view-mode-tree" class="segmented__btn" type="button" data-view="tree">Route Tree</button>
             </div>
             <button id="btn-add-leg-top" class="btn btn--sm btn--primary" type="button">+ Add Leg</button>
           </div>
@@ -335,19 +335,19 @@
         <div class="cabin-inputs cabin-inputs--5">
           <div class="field">
             <label class="field__label" for="leg-open-j">Open F/J</label>
-            <input id="leg-open-j" class="input input--mono" type="number" min="0" max="100" value="2" />
+            <input id="leg-open-j" class="input input--mono" type="number" min="0" max="100" placeholder="0" />
           </div>
           <div class="field">
             <label class="field__label" for="leg-open-w">Open Prem W</label>
-            <input id="leg-open-w" class="input input--mono" type="number" min="0" max="100" value="4" />
+            <input id="leg-open-w" class="input input--mono" type="number" min="0" max="100" placeholder="0" />
           </div>
           <div class="field">
             <label class="field__label" for="leg-open-y">Open Main Y</label>
-            <input id="leg-open-y" class="input input--mono" type="number" min="0" max="400" value="18" />
+            <input id="leg-open-y" class="input input--mono" type="number" min="0" max="400" placeholder="Y" />
           </div>
           <div class="field">
             <label class="field__label" for="leg-standby">Listed Stby</label>
-            <input id="leg-standby" class="input input--mono" type="number" min="0" max="200" value="5" />
+            <input id="leg-standby" class="input input--mono" type="number" min="0" max="200" placeholder="SB" />
           </div>
           <div class="field">
             <label class="field__label" for="leg-standby-pos">My Stby Pos</label>
@@ -481,11 +481,12 @@
           <p class="modal__subtitle">Manage all upcoming Firm &amp; Watchlist non-rev trips sorted by date (synced via Gist).</p>
         </div>
         <div class="btn-row">
-          <button id="btn-portfolio-new-trip" class="btn btn--sm btn--accent" type="button">+ New Trip</button>
+          <button id="btn-portfolio-new-trip" class="btn btn--sm btn--accent" type="button" data-portfolio-action="toggle-new-trip" aria-expanded="false">+ New Trip</button>
           <button type="button" class="btn btn--ghost btn--icon modal-close" data-close-modal="modal-trips" aria-label="Close">✕</button>
         </div>
       </div>
       <div class="modal__body">
+        <div id="portfolio-new-trip-panel" class="portfolio-create-card hidden"></div>
         <div id="trip-portfolio-summary" class="portfolio-summary"></div>
         <div id="trip-manager-list" class="trip-list"></div>
         <div class="divider"></div>

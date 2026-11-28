@@ -6,7 +6,7 @@
 import { RIPPLE_HUBS } from './data/airports.js';
 import { ROUTE_PRESETS, createBlankTrip, makeId } from './data/presets.js';
 import { PLAN_SLOTS, getPriorityMeta } from './data/zedCarriers.js';
-import { normalizeStandbyPosition } from './engine/scoring.js';
+import { normalizeStandbyPosition, normalizeNullableCount } from './engine/scoring.js';
 import {
   createDefaultState,
   loadState,
@@ -77,7 +77,7 @@ const feedRuntime = {
 };
 
 const uiState = {
-  boardView: 'tree',     // 'tree' | 'table'
+  boardView: 'table',    // 'table' (default) | 'tree'
   boardFilter: 'ALL',    // 'ALL' | 'GO' | 'PRIMARY'
   mobilePanel: 'board',  // 'builder' | 'board' | 'risk'
   drawerOpen: false,
@@ -324,11 +324,18 @@ function setDrawerOpen(open, tab = null) {
   renderDrawer();
 }
 
+function syncBoardViewButtons() {
+  document.querySelectorAll('[data-view]').forEach((btn) => {
+    btn.classList.toggle('is-active', btn.dataset.view === uiState.boardView);
+  });
+}
+
 function renderAll() {
   const activeTrip = getActiveTrip();
   renderTripSelector();
   renderHeaderChecklistBadge();
   renderSyncBar();
+  syncBoardViewButtons();
 
   const rippleEl = document.getElementById('hub-ripple-bar');
   if (rippleEl) {
@@ -364,6 +371,7 @@ function renderAll() {
         const newTrip = normalizeTrip(preset.build(state.homeBase));
         state.trips.unshift(newTrip);
         state.activeTripId = newTrip.id;
+        uiState.boardView = 'table';
         commitState();
         switchMobilePanel('board');
         showToast(`Loaded Plan A–D template: ${newTrip.name}`, 'go');
@@ -408,6 +416,12 @@ function renderAll() {
   }
 
   if (boardEl) {
+    // Capture currently focused inline input so Load Table edits/tabbing never lose focus
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    const focusState = activeEl?.dataset?.inlineLeg && activeEl?.dataset?.inlineField
+      ? { legId: activeEl.dataset.inlineLeg, field: activeEl.dataset.inlineField }
+      : null;
+
     renderRouteBoard(boardEl, state, activeTrip, uiState, {
       onToggleTripStatus() {
         const trip = getActiveTrip();
@@ -474,30 +488,69 @@ function renderAll() {
         const leg = trip?.legs.find((l) => l.id === legId);
         if (!leg) return;
 
+        let changed = false;
+
         if (['openJ', 'openW', 'openY', 'standby'].includes(field)) {
-          leg[field] = Math.max(0, Number(rawValue) || 0);
+          const parsed = normalizeNullableCount(rawValue);
+          if (leg[field] !== parsed) {
+            leg[field] = parsed;
+            changed = true;
+          }
+          // Default blank J/W to 0 once Y is entered
+          if (field === 'openY' && parsed !== null) {
+            if (leg.openJ === null || leg.openJ === undefined) {
+              leg.openJ = 0;
+              changed = true;
+            }
+            if (leg.openW === null || leg.openW === undefined) {
+              leg.openW = 0;
+              changed = true;
+            }
+          }
         } else if (field === 'standbyPosition') {
-          leg.standbyPosition = normalizeStandbyPosition(rawValue);
+          const parsed = normalizeStandbyPosition(rawValue);
+          if (leg.standbyPosition !== parsed) {
+            leg.standbyPosition = parsed;
+            changed = true;
+          }
         } else if (field === 'connectMin') {
-          leg.connectMin = String(rawValue).trim() === '' ? null : Math.max(0, Number(rawValue));
+          const parsed = String(rawValue).trim() === '' ? null : Math.max(0, Number(rawValue));
+          if (leg.connectMin !== parsed) {
+            leg.connectMin = parsed;
+            changed = true;
+          }
         } else if (field === 'flight') {
           const clean = String(rawValue || '').trim().toUpperCase();
           if (clean) {
             const norm = normalizeFlightCode(clean);
-            leg.flight = norm.display || clean;
-            if (norm.carrier) leg.carrier = norm.carrier;
-            if (!state.learnedSchedules) state.learnedSchedules = {};
-            recordLearnedSchedule(state.learnedSchedules, leg);
+            const nextFlight = norm.display || clean;
+            if (leg.flight !== nextFlight) {
+              leg.flight = nextFlight;
+              if (norm.carrier) leg.carrier = norm.carrier;
+              if (!state.learnedSchedules) state.learnedSchedules = {};
+              recordLearnedSchedule(state.learnedSchedules, leg);
+              changed = true;
+            }
           }
         } else if (field === 'aircraft') {
-          leg.aircraft = String(rawValue || '').trim().toUpperCase();
-          if (!state.learnedSchedules) state.learnedSchedules = {};
-          recordLearnedSchedule(state.learnedSchedules, leg);
+          const nextAc = String(rawValue || '').trim().toUpperCase();
+          if (leg.aircraft !== nextAc) {
+            leg.aircraft = nextAc;
+            if (!state.learnedSchedules) state.learnedSchedules = {};
+            recordLearnedSchedule(state.learnedSchedules, leg);
+            changed = true;
+          }
         } else if (field === 'priorityCode') {
-          leg.priorityCode = rawValue;
-          leg.passType = getPriorityMeta(rawValue).label;
+          if (leg.priorityCode !== rawValue) {
+            leg.priorityCode = rawValue;
+            leg.passType = getPriorityMeta(rawValue).label;
+            changed = true;
+          }
         }
-        commitState();
+
+        if (changed) {
+          commitState();
+        }
       },
       onStepLegField(legId, field, delta) {
         const trip = getActiveTrip();
@@ -507,6 +560,16 @@ function renderAll() {
         commitState();
       }
     });
+
+    // Restore focus cleanly if the user was typing/tabbing inside an inline input
+    if (focusState) {
+      const targetInput = boardEl.querySelector?.(
+        `[data-inline-leg="${focusState.legId}"][data-inline-field="${focusState.field}"]`
+      );
+      if (targetInput && typeof targetInput.focus === 'function') {
+        targetInput.focus({ preventScroll: true });
+      }
+    }
   }
 
   if (riskEl) {
@@ -891,6 +954,7 @@ function wireEvents() {
   // Active Trip Selector & Top-Bar Status Toggle
   document.getElementById('active-trip-select')?.addEventListener('change', (e) => {
     state.activeTripId = e.target.value;
+    uiState.boardView = 'table';
     commitState({ markDirty: false });
   });
 
@@ -899,34 +963,26 @@ function wireEvents() {
     if (trip) toggleTripStatus(trip.id);
   });
 
-  // + New Trip Modal Triggers & Form Submission
-  document.getElementById('btn-new-trip')?.addEventListener('click', () => {
-    openNewTripModal(state.homeBase);
-  });
-
-  document.getElementById('btn-portfolio-new-trip')?.addEventListener('click', () => {
-    document.getElementById('modal-trips')?.close();
-    openNewTripModal(state.homeBase);
-  });
-
-  document.getElementById('new-trip-form')?.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const name = document.getElementById('new-trip-name').value.trim();
-    const status = document.getElementById('new-trip-status').value === 'loose' ? 'loose' : 'firm';
-    const startDate = normalizeDateISO(document.getElementById('new-trip-start-date').value);
-    const partySize = Math.max(1, Number(document.getElementById('new-trip-party').value) || 1);
-    const homeBase = document.getElementById('new-trip-base').value === 'PAE' ? 'PAE' : 'SEA';
-    const targetWindow = document.getElementById('new-trip-window').value.trim();
-    const notes = document.getElementById('new-trip-notes').value.trim();
-    const templateId = document.getElementById('new-trip-template').value;
-
+  // Shared trip creation helper (used by both Top-Bar + New Trip modal and inline Trip Portfolio form)
+  function createAndOpenTrip({
+    name = '',
+    status = 'firm',
+    startDate = '',
+    partySize = 1,
+    homeBase = state.homeBase,
+    targetWindow = '',
+    notes = '',
+    templateId = 'blank'
+  }) {
+    const cleanBase = homeBase === 'PAE' ? 'PAE' : 'SEA';
+    const cleanStatus = status === 'loose' ? 'loose' : 'firm';
     const overrides = {
-      name: name || `Non-Rev Trip (${homeBase})`,
-      status,
-      startDate,
-      targetWindow,
-      partySize,
-      notes
+      name: String(name || '').trim() || `Non-Rev Trip (${cleanBase})`,
+      status: cleanStatus,
+      startDate: normalizeDateISO(startDate),
+      targetWindow: String(targetWindow || '').trim(),
+      partySize: Math.max(1, Number(partySize) || 1),
+      notes: String(notes || '').trim()
     };
 
     const preset = templateId && templateId !== 'blank'
@@ -934,24 +990,49 @@ function wireEvents() {
       : null;
 
     const rawTrip = preset
-      ? preset.build(homeBase, overrides)
-      : createBlankTrip(homeBase, overrides);
+      ? preset.build(cleanBase, overrides)
+      : createBlankTrip(cleanBase, overrides);
 
     const trip = normalizeTrip(rawTrip);
     state.trips.unshift(trip);
     state.activeTripId = trip.id;
-    state.homeBase = homeBase;
+    state.homeBase = cleanBase;
+    uiState.boardView = 'table';
     commitState();
-    document.getElementById('modal-new-trip')?.close();
     switchMobilePanel('board');
-    showToast(`Created ${status === 'loose' ? 'Watchlist' : 'Firm'} trip "${trip.name}"`, 'go');
+    showToast(`Created ${cleanStatus === 'loose' ? 'Watchlist' : 'Firm'} trip "${trip.name}"`, 'go');
+    return trip;
+  }
+
+  // + New Trip Modal Trigger & Form Submission (Top Bar)
+  document.getElementById('btn-new-trip')?.addEventListener('click', () => {
+    openNewTripModal(state.homeBase);
   });
 
-  // Trip Portfolio Modal
+  document.getElementById('new-trip-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    createAndOpenTrip({
+      name: document.getElementById('new-trip-name').value,
+      status: document.getElementById('new-trip-status').value,
+      startDate: document.getElementById('new-trip-start-date').value,
+      partySize: document.getElementById('new-trip-party').value,
+      homeBase: document.getElementById('new-trip-base').value,
+      targetWindow: document.getElementById('new-trip-window').value,
+      notes: document.getElementById('new-trip-notes').value,
+      templateId: document.getElementById('new-trip-template').value
+    });
+    document.getElementById('modal-new-trip')?.close();
+  });
+
+  // Trip Portfolio Modal (delegated events handle + New Trip inline form, Switch, Toggle, Duplicate, Delete)
   const tripManagerHandlers = {
     getState: () => state,
+    onCreateTrip(data) {
+      return createAndOpenTrip(data);
+    },
     onSelectTrip(id) {
       state.activeTripId = id;
+      uiState.boardView = 'table';
       commitState({ markDirty: false });
     },
     onToggleTripStatus(id) {
@@ -1124,6 +1205,10 @@ function wireEvents() {
     const depDate = normalizeDateISO(document.getElementById('leg-dep-date').value) || normalizeDateISO(trip.date);
     const arrDate = normalizeDateISO(document.getElementById('leg-arr-date').value) || depDate;
 
+    const openY = normalizeNullableCount(document.getElementById('leg-open-y').value);
+    const openJRaw = normalizeNullableCount(document.getElementById('leg-open-j').value);
+    const openWRaw = normalizeNullableCount(document.getElementById('leg-open-w').value);
+
     const legObj = {
       id: existingId || makeId('leg'),
       planSlot,
@@ -1140,10 +1225,10 @@ function wireEvents() {
       aircraft: document.getElementById('leg-aircraft').value.trim().toUpperCase(),
       priorityCode,
       passType: getPriorityMeta(priorityCode).label,
-      openJ: Math.max(0, Number(document.getElementById('leg-open-j').value) || 0),
-      openW: Math.max(0, Number(document.getElementById('leg-open-w').value) || 0),
-      openY: Math.max(0, Number(document.getElementById('leg-open-y').value) || 0),
-      standby: Math.max(0, Number(document.getElementById('leg-standby').value) || 0),
+      openJ: openJRaw !== null ? openJRaw : (openY !== null ? 0 : null),
+      openW: openWRaw !== null ? openWRaw : (openY !== null ? 0 : null),
+      openY,
+      standby: normalizeNullableCount(document.getElementById('leg-standby').value),
       standbyPosition: normalizeStandbyPosition(document.getElementById('leg-standby-pos').value),
       connectMin: connRaw === '' ? null : Math.max(0, Number(connRaw)),
       status: document.getElementById('leg-status').value,

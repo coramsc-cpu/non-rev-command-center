@@ -17,8 +17,29 @@ const KNOWN_DOMESTIC_US = new Set([
   'MSP', 'SLC', 'PDX', 'SAN', 'BOS', 'IAD', 'DCA', 'CLT', 'ANC', 'OGG', 'KOA', 'LIH'
 ]);
 
+/**
+ * Normalize an optional non-negative seat or standby count to integer >= 0 or null.
+ */
+export function normalizeNullableCount(val) {
+  if (val === null || val === undefined || String(val).trim() === '') return null;
+  const parsed = parseInt(String(val).trim(), 10);
+  if (Number.isNaN(parsed) || parsed < 0) return null;
+  return parsed;
+}
+
+export function hasAnyOpenSeatsEntered(leg) {
+  return (
+    normalizeNullableCount(leg?.openJ) !== null ||
+    normalizeNullableCount(leg?.openW) !== null ||
+    normalizeNullableCount(leg?.openY) !== null
+  );
+}
+
 export function getLegTotalOpen(leg) {
-  return (Number(leg.openJ) || 0) + (Number(leg.openW) || 0) + (Number(leg.openY) || 0);
+  if (!hasAnyOpenSeatsEntered(leg)) return null;
+  return (normalizeNullableCount(leg.openJ) || 0) +
+    (normalizeNullableCount(leg.openW) || 0) +
+    (normalizeNullableCount(leg.openY) || 0);
 }
 
 /**
@@ -94,15 +115,10 @@ export function formatDuration(mins) {
 
 export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = null } = {}) {
   const totalOpen = getLegTotalOpen(leg);
-  const standby = Math.max(0, Number(leg.standby) || 0);
+  const standby = normalizeNullableCount(leg.standby ?? leg.standbys);
   const party = Math.max(1, Number(partySize) || 1);
-  const demand = standby + party;
-  const ratio = Number((totalOpen / Math.max(1, demand)).toFixed(2));
-  const netMargin = totalOpen - demand;
   const priorityMeta = getPriorityMeta(leg.priorityCode);
   const standbyPosition = normalizeStandbyPosition(leg.standbyPosition);
-  const seatsNeeded = standbyPosition !== null ? standbyPosition + party - 1 : null;
-  const cushion = seatsNeeded !== null ? totalOpen - seatsNeeded : null;
   const reasons = [];
 
   const connCheck = Number(leg.seq) > 1 || prevLeg
@@ -112,13 +128,16 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
   if (leg.status === 'CANCELED') {
     return {
       verdict: 'NO-GO',
+      verdictLabel: 'NO-GO',
+      awaitingLoads: false,
       score: 0,
-      ratio,
-      netMargin,
+      ratio: null,
+      netMargin: null,
       totalOpen,
+      standby,
       standbyPosition,
-      seatsNeeded,
-      cushion,
+      seatsNeeded: null,
+      cushion: null,
       priorityMeta,
       connCheck,
       reasons: ['Flight canceled / scrubbed']
@@ -128,18 +147,55 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
   if (leg.status === 'CLEARED') {
     return {
       verdict: 'GO',
+      verdictLabel: 'CLEARED',
+      awaitingLoads: false,
       score: 99,
-      ratio,
-      netMargin,
+      ratio: totalOpen !== null && standby !== null ? Number((totalOpen / Math.max(1, standby + party)).toFixed(2)) : null,
+      netMargin: totalOpen !== null && standby !== null ? totalOpen - (standby + party) : null,
       totalOpen,
+      standby,
       standbyPosition,
-      seatsNeeded,
-      cushion,
+      seatsNeeded: standbyPosition !== null ? standbyPosition + party - 1 : null,
+      cushion: totalOpen !== null && standbyPosition !== null ? totalOpen - (standbyPosition + party - 1) : null,
       priorityMeta,
       connCheck,
       reasons: ['Seat already cleared']
     };
   }
+
+  // Neutral AWAITING LOADS state when open seats or standby counts haven't been entered yet
+  if (totalOpen === null || (standby === null && standbyPosition === null)) {
+    const missingParts = [];
+    if (totalOpen === null) missingParts.push('open seats (Y)');
+    if (standby === null && standbyPosition === null) missingParts.push('standbys');
+    reasons.push(`Enter ${missingParts.join(' & ')} to compute GO / NO-GO`);
+    if (connCheck.warning) reasons.push(connCheck.warning);
+    if (leg.isLastFlightOut) reasons.push('Last Flight Out flagged');
+
+    return {
+      verdict: 'AWAITING',
+      verdictLabel: 'AWAITING LOADS',
+      awaitingLoads: true,
+      score: null,
+      ratio: null,
+      netMargin: null,
+      totalOpen,
+      standby,
+      standbyPosition,
+      seatsNeeded: standbyPosition !== null ? standbyPosition + party - 1 : null,
+      cushion: null,
+      priorityMeta,
+      connCheck,
+      reasons
+    };
+  }
+
+  const effectiveStandby = standby ?? Math.max(0, standbyPosition - 1);
+  const demand = effectiveStandby + party;
+  const ratio = Number((totalOpen / Math.max(1, demand)).toFixed(2));
+  const netMargin = totalOpen - demand;
+  const seatsNeeded = standbyPosition !== null ? standbyPosition + party - 1 : null;
+  const cushion = seatsNeeded !== null ? totalOpen - seatsNeeded : null;
 
   let score = 50;
 
@@ -166,7 +222,7 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
       reasons.push(`Pos #${standbyPosition} — wide cushion (+${cushion} seat buffer)`);
     }
   } else {
-    // Existing pre-check-in Open Seats vs Total Standbys & Priority/Boarding Code calculation
+    // Pre-check-in Open Seats vs Total Standbys & Priority/Boarding Code calculation
     const effectiveRatio = ratio * priorityMeta.weight;
 
     if (totalOpen < party) {
@@ -183,10 +239,10 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
       reasons.push(`Moderate ratio ${ratio}x (+${netMargin} net)`);
     } else if (effectiveRatio >= 0.85) {
       score = 52;
-      reasons.push(`Tight ratio ${ratio}x (${totalOpen} open / ${standby} stby)`);
+      reasons.push(`Tight ratio ${ratio}x (${totalOpen} open / ${effectiveStandby} stby)`);
     } else {
       score = 30;
-      reasons.push(`Oversubscribed ${ratio}x (${totalOpen} open / ${standby} stby)`);
+      reasons.push(`Oversubscribed ${ratio}x (${totalOpen} open / ${effectiveStandby} stby)`);
     }
 
     if (priorityMeta.tier === 'ZED' && ratio < 1.8) {
@@ -291,10 +347,13 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
 
   return {
     verdict,
+    verdictLabel: verdict,
+    awaitingLoads: false,
     score,
     ratio,
     netMargin,
     totalOpen,
+    standby,
     standbyPosition,
     seatsNeeded,
     cushion,
@@ -332,23 +391,26 @@ export function evaluateTripBranches(trip, airportStates = {}) {
       })
     }));
 
-    const bottleneckItem = scoredLegs.length
-      ? [...scoredLegs].sort((a, b) => a.eval.score - b.eval.score)[0]
+    const evaluatedLegs = scoredLegs.filter((s) => !s.eval.awaitingLoads && s.eval.score !== null);
+    const bottleneckItem = evaluatedLegs.length
+      ? [...evaluatedLegs].sort((a, b) => a.eval.score - b.eval.score)[0]
       : null;
 
-    const minScore = bottleneckItem ? bottleneckItem.eval.score : 0;
-    const avgScore = scoredLegs.length
-      ? Math.round(scoredLegs.reduce((acc, s) => acc + s.eval.score, 0) / scoredLegs.length)
-      : 0;
+    let branchScore = null;
+    let verdict = 'AWAITING';
 
-    const chainPenalty = sortedLegs.length > 1 ? (sortedLegs.length - 1) * 4 : 0;
-    const branchScore = Math.max(0, Math.min(100, Math.round(minScore * 0.82 + avgScore * 0.18 - chainPenalty)));
+    if (evaluatedLegs.length > 0) {
+      const minScore = bottleneckItem.eval.score;
+      const avgScore = Math.round(evaluatedLegs.reduce((acc, s) => acc + s.eval.score, 0) / evaluatedLegs.length);
+      const chainPenalty = sortedLegs.length > 1 ? (sortedLegs.length - 1) * 4 : 0;
+      branchScore = Math.max(0, Math.min(100, Math.round(minScore * 0.82 + avgScore * 0.18 - chainPenalty)));
 
-    let verdict = 'GO';
-    if (scoredLegs.some((s) => s.eval.verdict === 'NO-GO') || branchScore < 45) {
-      verdict = 'NO-GO';
-    } else if (scoredLegs.some((s) => s.eval.verdict === 'MARGINAL') || branchScore < 72) {
-      verdict = 'MARGINAL';
+      verdict = 'GO';
+      if (evaluatedLegs.some((s) => s.eval.verdict === 'NO-GO') || branchScore < 45) {
+        verdict = 'NO-GO';
+      } else if (evaluatedLegs.some((s) => s.eval.verdict === 'MARGINAL') || branchScore < 72) {
+        verdict = 'MARGINAL';
+      }
     }
 
     const pathNodes = [];
@@ -364,6 +426,8 @@ export function evaluateTripBranches(trip, airportStates = {}) {
       .filter((s) => s.eval.connCheck.status === 'WARN' || s.eval.connCheck.status === 'CRITICAL')
       .map((s) => s.eval.connCheck.warning);
 
+    const scoredMargins = evaluatedLegs.map((s) => s.eval.netMargin).filter((m) => m !== null);
+
     branches.push({
       name,
       planSlot: group.slot,
@@ -373,7 +437,7 @@ export function evaluateTripBranches(trip, airportStates = {}) {
       score: branchScore,
       verdict,
       path: pathNodes.join(' → '),
-      minMargin: scoredLegs.length ? Math.min(...scoredLegs.map((s) => s.eval.netMargin)) : 0,
+      minMargin: scoredMargins.length ? Math.min(...scoredMargins) : null,
       hasLastFlightOut,
       connWarnings
     });
@@ -383,11 +447,12 @@ export function evaluateTripBranches(trip, airportStates = {}) {
   branches.sort((a, b) => {
     const rDiff = (slotRank[a.planSlot] ?? 9) - (slotRank[b.planSlot] ?? 9);
     if (rDiff !== 0) return rDiff;
-    return b.score - a.score;
+    return (b.score ?? -1) - (a.score ?? -1);
   });
 
-  const bestBranch = branches.length
-    ? [...branches].sort((a, b) => b.score - a.score)[0]
+  const scoredBranches = branches.filter((b) => b.verdict !== 'AWAITING' && b.score !== null);
+  const bestBranch = scoredBranches.length
+    ? [...scoredBranches].sort((a, b) => b.score - a.score)[0]
     : null;
 
   const primaryBranchObj = branches.find((b) => b.planSlot === 'A') || branches[0] || null;
@@ -396,10 +461,13 @@ export function evaluateTripBranches(trip, airportStates = {}) {
   const goCount = branches.filter((b) => b.verdict === 'GO').length;
   const marginalCount = branches.filter((b) => b.verdict === 'MARGINAL').length;
   const nogoCount = branches.filter((b) => b.verdict === 'NO-GO').length;
+  const awaitingCount = branches.filter((b) => b.verdict === 'AWAITING').length;
 
-  let overallVerdict = 'NO-GO';
-  let overallScore = 0;
-  let summary = 'Add at least one flight leg to evaluate GO / MARGINAL / NO-GO survivability.';
+  let overallVerdict = 'AWAITING';
+  let overallScore = null;
+  let summary = branches.length
+    ? 'Awaiting loads — type live Open (J/W/Y) and Stby counts directly into the Load Table to calculate GO / NO-GO.'
+    : 'Add at least one flight leg to evaluate GO / MARGINAL / NO-GO survivability.';
 
   if (bestBranch) {
     overallScore = bestBranch.score;
@@ -410,7 +478,7 @@ export function evaluateTripBranches(trip, airportStates = {}) {
     } else if (overallVerdict === 'MARGINAL') {
       summary = `Marginal clearance — keep backup listing active. Top branch: Plan ${bestBranch.planSlot} (${bestBranch.path}, ${bestBranch.score}%).`;
     } else {
-      summary = `High bump risk across all ${branches.length} plan branches. Activate Plan C/D ZED or co-terminal escape hatch.`;
+      summary = `High bump risk across scored branches. Activate Plan C/D ZED or co-terminal escape hatch.`;
     }
   }
 
@@ -419,12 +487,13 @@ export function evaluateTripBranches(trip, airportStates = {}) {
     bestBranch,
     primaryBranch: primaryBranchObj,
     bottleneck: activeBottleneck,
-    bottleneckScore: primaryBranchObj ? primaryBranchObj.score : overallScore,
+    bottleneckScore: primaryBranchObj?.score ?? overallScore,
     overallVerdict,
     overallScore,
     goCount,
     marginalCount,
     nogoCount,
+    awaitingCount,
     summary
   };
 }
@@ -432,5 +501,6 @@ export function evaluateTripBranches(trip, airportStates = {}) {
 export function verdictClass(verdict) {
   if (verdict === 'GO') return 'go';
   if (verdict === 'MARGINAL' || verdict === 'CAUTION') return 'caution';
+  if (verdict === 'AWAITING') return 'neutral';
   return 'nogo';
 }

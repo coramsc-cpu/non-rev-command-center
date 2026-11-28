@@ -6,7 +6,7 @@
 import { getInitialTrips, makeId } from '../data/presets.js';
 import { createDefaultChecklist, createDefaultZedCarriers } from '../data/zedCarriers.js';
 import { normalizeDateISO } from '../ui/datePicker.js';
-import { normalizeStandbyPosition } from '../engine/scoring.js';
+import { normalizeStandbyPosition, normalizeNullableCount } from '../engine/scoring.js';
 import { seedLearnedSchedulesFromPresets, inferDayOffset, addDaysISO } from './flightSchedule.js';
 
 const STATE_KEY = 'nrfcc_state_v1';
@@ -85,6 +85,10 @@ export function normalizeTrip(trip) {
       branch: branchName,
       depDate,
       arrDate,
+      openJ: normalizeNullableCount(leg.openJ),
+      openW: normalizeNullableCount(leg.openW),
+      openY: normalizeNullableCount(leg.openY),
+      standby: normalizeNullableCount(leg.standby ?? leg.standbys),
       standbyPosition: normalizeStandbyPosition(leg.standbyPosition),
       priorityCode: leg.priorityCode || inferPriorityCode(leg.passType),
       terminalNote: leg.terminalNote || '',

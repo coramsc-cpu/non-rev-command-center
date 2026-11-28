@@ -30,9 +30,12 @@ function formatLegDateChip(leg, tripDate) {
 function renderStandbyPosPill(leg, ev) {
   if (ev.standbyPosition === null || ev.standbyPosition === undefined) return '';
   const pos = ev.standbyPosition;
-  const totalStby = Number(leg.standby) || 0;
+  const totalStby = leg.standby !== null && leg.standby !== undefined ? Number(leg.standby) : 0;
   const posLabel = totalStby > 0 ? `Pos #${pos}/${totalStby}` : `Pos #${pos}`;
   const cushion = ev.cushion;
+  if (cushion === null || cushion === undefined) {
+    return `<span class="pos-pill pos-pill--neutral" title="Checked-in standby position #${pos} — enter open seats to calculate buffer">${escapeHtml(posLabel)}</span>`;
+  }
   const bufferLabel = cushion < 0
     ? `${Math.abs(cushion)} short`
     : cushion === 0
@@ -41,6 +44,13 @@ function renderStandbyPosPill(leg, ev) {
   const cls = cushion < 0 ? 'nogo' : cushion <= 1 ? 'marginal' : 'go';
   const title = `Checked-in standby position #${pos} (${ev.totalOpen} open vs ${ev.seatsNeeded} seats needed for party)`;
   return `<span class="pos-pill pos-pill--${cls}" title="${escapeHtml(title)}">${escapeHtml(posLabel)} • ${escapeHtml(bufferLabel)}</span>`;
+}
+
+function formatVerdictBadgeText(verdict, score) {
+  if (verdict === 'AWAITING' || score === null || score === undefined) {
+    return 'AWAITING LOADS';
+  }
+  return `${verdict} ${score}%`;
 }
 
 function formatStatusLabel(status) {
@@ -226,7 +236,7 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId) {
             <div class="tree-branch__header">
               <div class="tree-branch__left">
                 <span class="plan-tag plan-tag--${branch.planSlot}">PLAN ${branch.planSlot}</span>
-                <span class="badge badge--${vCls}">${branch.verdict} ${branch.score}%</span>
+                <span class="badge badge--${vCls}">${formatVerdictBadgeText(branch.verdict, branch.score)}</span>
                 <span class="tree-branch__name">${escapeHtml(branch.name)}</span>
                 ${branch.hasLastFlightOut ? '<span class="badge badge--caution" title="Contains Last Flight Out leg">LFO RISK</span>' : ''}
                 ${branch.connWarnings.length ? '<span class="badge badge--nogo" title="Connection below minimum buffer">TIGHT CONN</span>' : ''}
@@ -250,18 +260,19 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId) {
                 const lCls = verdictClass(ev.verdict);
                 const prevLeg = idx > 0 ? branch.legs[idx - 1].leg : null;
                 const isBottleneck = leg.id === activeBottleneckId;
-                const marginSign = ev.netMargin >= 0 ? `+${ev.netMargin}` : `${ev.netMargin}`;
+                const marginSign = ev.netMargin === null ? '—' : (ev.netMargin >= 0 ? `+${ev.netMargin}` : `${ev.netMargin}`);
+                const ratioDisplay = ev.ratio !== null ? `Ratio ${ev.ratio.toFixed(2)}x (${marginSign})` : 'Ratio —';
                 return `
                   ${renderConnectionConnector(prevLeg, leg, ev, airportStates)}
                   <div class="leg-card leg-card--calc leg-card--${lCls} ${isBottleneck ? 'leg-card--bottleneck' : ''}">
                     <div class="leg-calc__header">
                       <div class="leg-card__top">
-                        <span class="badge badge--${lCls}">${ev.verdict} ${ev.score}%</span>
+                        <span class="badge badge--${lCls}">${formatVerdictBadgeText(ev.verdict, ev.score)}</span>
                         <span class="leg-route-pair">${escapeHtml(leg.origin)} → ${escapeHtml(leg.dest)}</span>
                         ${formatLegDateChip(leg, trip.date)}
                         <span class="leg-times">${escapeHtml(leg.dep)}–${escapeHtml(leg.arr)}</span>
                         ${renderStandbyPosPill(leg, ev)}
-                        <span class="ratio-pill" title="Seat-to-standby demand ratio">Ratio ${ev.ratio.toFixed(2)}x (${marginSign})</span>
+                        <span class="ratio-pill" title="Seat-to-standby demand ratio">${ratioDisplay}</span>
                         ${isBottleneck ? '<span class="badge badge--caution">BOTTLENECK</span>' : ''}
                         ${leg.isLastFlightOut ? '<span class="badge badge--nogo">LAST FLIGHT OUT</span>' : ''}
                         ${leg.status !== 'SCHEDULED' ? `<span class="badge badge--neutral">${formatStatusLabel(leg.status)}</span>` : ''}
@@ -320,7 +331,8 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId) {
                           min="0"
                           max="100"
                           class="inline-num"
-                          value="${leg.openJ}"
+                          value="${leg.openJ ?? ''}"
+                          placeholder="0"
                           data-inline-leg="${leg.id}"
                           data-inline-field="openJ"
                           aria-label="First or Business open seats"
@@ -334,7 +346,8 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId) {
                           min="0"
                           max="100"
                           class="inline-num"
-                          value="${leg.openW}"
+                          value="${leg.openW ?? ''}"
+                          placeholder="0"
                           data-inline-leg="${leg.id}"
                           data-inline-field="openW"
                           aria-label="Premium cabin open seats"
@@ -348,7 +361,8 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId) {
                           min="0"
                           max="400"
                           class="inline-num inline-num--main"
-                          value="${leg.openY}"
+                          value="${leg.openY ?? ''}"
+                          placeholder="Y"
                           data-inline-leg="${leg.id}"
                           data-inline-field="openY"
                           aria-label="Main cabin open seats"
@@ -362,7 +376,8 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId) {
                           min="0"
                           max="200"
                           class="inline-num inline-num--sb"
-                          value="${leg.standby}"
+                          value="${leg.standby ?? ''}"
+                          placeholder="SB"
                           data-inline-leg="${leg.id}"
                           data-inline-field="standby"
                           aria-label="Non-rev standbys listed"
@@ -442,8 +457,8 @@ function renderTableView(branches, airportStates) {
             <th>Flight &amp; Type</th>
             <th>Route &amp; Times</th>
             <th>WX / FAA Risk</th>
-            <th>Open (J/W/Y)</th>
-            <th>Stby / Ratio</th>
+            <th>Open (J / W / Y)</th>
+            <th>Stby / Pos / Ratio</th>
             <th>Flags</th>
             <th>Actions</th>
           </tr>
@@ -455,11 +470,14 @@ function renderTableView(branches, airportStates) {
             const dest = (leg.dest || '').toUpperCase();
             const depWin = evaluateWindowDisruption(orig, leg.dep, airportStates?.[orig]);
             const arrWin = evaluateWindowDisruption(dest, leg.arr, airportStates?.[dest]);
+            const ratioText = ev.ratio !== null ? `${ev.ratio.toFixed(2)}x` : '—';
             return `
-              <tr>
+              <tr data-leg-row="${leg.id}">
                 <td data-label="Plan / Verdict">
-                  <span class="plan-tag plan-tag--${branch.planSlot}" style="margin-right:4px;">${branch.planSlot}</span>
-                  <span class="badge badge--${vCls}">${ev.verdict} ${ev.score}%</span>
+                  <div class="tbl-verdict-cell">
+                    <span class="plan-tag plan-tag--${branch.planSlot}">${branch.planSlot}</span>
+                    <span class="badge badge--${vCls}">${formatVerdictBadgeText(ev.verdict, ev.score)}</span>
+                  </div>
                 </td>
                 <td data-label="Flight & Type" class="mono">
                   <strong>${escapeHtml(leg.flight)}</strong>
@@ -473,12 +491,85 @@ function renderTableView(branches, airportStates) {
                   <div>${escapeHtml(orig)}: ${depWin.label} (${escapeHtml(depWin.shortTag)})</div>
                   <div>${escapeHtml(dest)}: ${arrWin.label} (${escapeHtml(arrWin.shortTag)})</div>
                 </td>
-                <td data-label="Open (J/W/Y)" class="mono">
-                  ${leg.openJ} / ${leg.openW} / <strong>${leg.openY}</strong>
+                <td data-label="Open (J / W / Y)">
+                  <div class="tbl-cabin-group" role="group" aria-label="Open seats J, W, Y for ${escapeHtml(leg.flight)}">
+                    <label class="tbl-input-wrap" title="Open First/Business (J)">
+                      <span class="tbl-input-lbl">J</span>
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        class="tbl-num"
+                        placeholder="0"
+                        value="${leg.openJ ?? ''}"
+                        data-inline-leg="${leg.id}"
+                        data-inline-field="openJ"
+                        aria-label="Open J seats for ${escapeHtml(leg.flight)}"
+                      />
+                    </label>
+                    <label class="tbl-input-wrap" title="Open Premium (W)">
+                      <span class="tbl-input-lbl">W</span>
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        class="tbl-num"
+                        placeholder="0"
+                        value="${leg.openW ?? ''}"
+                        data-inline-leg="${leg.id}"
+                        data-inline-field="openW"
+                        aria-label="Open W seats for ${escapeHtml(leg.flight)}"
+                      />
+                    </label>
+                    <label class="tbl-input-wrap" title="Open Main Cabin (Y)">
+                      <span class="tbl-input-lbl">Y</span>
+                      <input
+                        type="number"
+                        min="0"
+                        max="400"
+                        class="tbl-num tbl-num--y"
+                        placeholder="Y"
+                        value="${leg.openY ?? ''}"
+                        data-inline-leg="${leg.id}"
+                        data-inline-field="openY"
+                        aria-label="Open Y seats for ${escapeHtml(leg.flight)}"
+                      />
+                    </label>
+                  </div>
                 </td>
-                <td data-label="Stby / Ratio" class="mono">
-                  <div>${leg.standby} stby • <strong>${ev.ratio.toFixed(2)}x</strong></div>
-                  ${renderStandbyPosPill(leg, ev)}
+                <td data-label="Stby / Pos / Ratio">
+                  <div class="tbl-stby-group">
+                    <label class="tbl-input-wrap" title="Total standbys listed">
+                      <span class="tbl-input-lbl">SB</span>
+                      <input
+                        type="number"
+                        min="0"
+                        max="200"
+                        class="tbl-num tbl-num--sb"
+                        placeholder="SB"
+                        value="${leg.standby ?? ''}"
+                        data-inline-leg="${leg.id}"
+                        data-inline-field="standby"
+                        aria-label="Standbys listed for ${escapeHtml(leg.flight)}"
+                      />
+                    </label>
+                    <label class="tbl-input-wrap" title="Optional current standby list position">
+                      <span class="tbl-input-lbl">Pos</span>
+                      <input
+                        type="number"
+                        min="1"
+                        step="1"
+                        class="tbl-num tbl-num--pos"
+                        placeholder="—"
+                        value="${leg.standbyPosition ?? ''}"
+                        data-inline-leg="${leg.id}"
+                        data-inline-field="standbyPosition"
+                        aria-label="My standby position for ${escapeHtml(leg.flight)}"
+                      />
+                    </label>
+                    <span class="tbl-ratio-pill" title="Seat-to-standby ratio">${ratioText}</span>
+                    ${renderStandbyPosPill(leg, ev)}
+                  </div>
                 </td>
                 <td data-label="Flags">
                   ${leg.isLastFlightOut ? '<span class="badge badge--nogo">LFO</span> ' : ''}
@@ -487,8 +578,6 @@ function renderTableView(branches, airportStates) {
                 </td>
                 <td data-label="Actions">
                   <div class="btn-row" style="justify-content:flex-end;">
-                    <button type="button" class="btn btn--ghost btn--sm" data-action="step-leg" data-leg-id="${leg.id}" data-field="openY" data-delta="1">+Y</button>
-                    <button type="button" class="btn btn--ghost btn--sm" data-action="step-leg" data-leg-id="${leg.id}" data-field="standby" data-delta="1">+SB</button>
                     <button type="button" class="btn btn--subtle btn--sm" data-action="edit-leg" data-leg-id="${leg.id}">Edit</button>
                   </div>
                 </td>
@@ -530,8 +619,8 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
   container.innerHTML = `
     <div class="decision-banner decision-banner--${overallCls}" role="status" aria-live="polite">
       <div class="decision-lamp decision-lamp--${overallCls}">
-        <span class="decision-lamp__verdict">${evaluation.overallVerdict}</span>
-        <span class="decision-lamp__score">${evaluation.overallScore}% CONF</span>
+        <span class="decision-lamp__verdict">${evaluation.overallVerdict === 'AWAITING' ? 'AWAITING' : evaluation.overallVerdict}</span>
+        <span class="decision-lamp__score">${evaluation.overallScore !== null ? `${evaluation.overallScore}% CONF` : '— LOADS'}</span>
       </div>
       <div>
         <div class="decision-title-row">
@@ -548,10 +637,10 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
         <p class="decision-summary__meta">${escapeHtml(evaluation.summary)}</p>
         ${bn ? `
           <div class="bottleneck-strip">
-            <span class="bottleneck-strip__label">PLAN A BOTTLENECK (${evaluation.bottleneckScore}%):</span>
+            <span class="bottleneck-strip__label">PLAN A BOTTLENECK (${evaluation.bottleneckScore !== null ? `${evaluation.bottleneckScore}%` : '—'}):</span>
             <span class="mono">
               <strong>${escapeHtml(bn.leg.flight)}</strong> ${escapeHtml(bn.leg.origin)}→${escapeHtml(bn.leg.dest)}
-              • Ratio ${bn.eval.ratio.toFixed(2)}x
+              • Ratio ${bn.eval.ratio !== null ? `${bn.eval.ratio.toFixed(2)}x` : '—'}
               ${bn.leg.isLastFlightOut ? '• ⚠ LAST FLIGHT OUT' : ''}
             </span>
           </div>
@@ -633,9 +722,11 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
   container.querySelectorAll('[data-inline-leg]').forEach((input) => {
     const legId = input.dataset.inlineLeg;
     const field = input.dataset.inlineField;
-    input.addEventListener('change', () => {
+    const commitInline = () => {
       handlers.onUpdateLegInline(legId, field, input.value);
-    });
+    };
+    input.addEventListener('change', commitInline);
+    input.addEventListener('blur', commitInline);
   });
 
   container.querySelectorAll('[data-action="step-leg"]').forEach((btn) => {

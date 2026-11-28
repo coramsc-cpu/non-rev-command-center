@@ -919,10 +919,10 @@ export function createBlankTrip(homeBase = 'SEA', overrides = {}) {
         aircraft: 'B737-900',
         priorityCode: 'EMP_METAL_HIGH',
         passType: 'Own Metal',
-        openJ: 2,
-        openW: 4,
-        openY: 18,
-        standby: 4,
+        openJ: null,
+        openW: null,
+        openY: null,
+        standby: null,
         standbyPosition: null,
         connectMin: null,
         terminalNote: `${homeBase} → PHX Terminal 3`,
@@ -935,7 +935,7 @@ export function createBlankTrip(homeBase = 'SEA', overrides = {}) {
   };
 }
 
-// Ensure every preset trip has standardized multi-trip fields and every leg has standbyPosition: null
+// Ensure every preset trip has standardized multi-trip fields and clean null loads (no fake seat/standby numbers)
 for (const preset of ROUTE_PRESETS) {
   const origBuild = preset.build;
   preset.build = (homeBase = 'SEA', overrides = {}) => {
@@ -953,8 +953,12 @@ for (const preset of ROUTE_PRESETS) {
     if (overrides.notes !== undefined) trip.notes = overrides.notes;
     trip.updatedAt = new Date().toISOString();
     trip.legs = (trip.legs || []).map((leg) => ({
-      standbyPosition: null,
-      ...leg
+      ...leg,
+      openJ: null,
+      openW: null,
+      openY: null,
+      standby: null,
+      standbyPosition: null
     }));
     return trip;
   };

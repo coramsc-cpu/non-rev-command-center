@@ -2447,3 +2447,148 @@ input[type="date"]:hover::-webkit-calendar-picker-indicator {
     justify-content: flex-end;
   }
 }
+
+/* ===== INLINE NEW TRIP CREATION CARD INSIDE TRIP PORTFOLIO MODAL ===== */
+#modal-new-trip {
+  z-index: 90;
+}
+
+.portfolio-create-card {
+  padding: 13px 14px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.09), rgba(15, 23, 42, 0.96));
+  border: 1px solid var(--go-border);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
+}
+
+.portfolio-create-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.portfolio-create-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+
+/* ===== AWAITING LOADS NEUTRAL STATE & INLINE LOAD TABLE INPUTS ===== */
+.decision-banner--neutral {
+  background: linear-gradient(135deg, rgba(148, 163, 184, 0.1), rgba(11, 18, 32, 0.96));
+  border-color: var(--border-default);
+}
+
+.decision-lamp--neutral {
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid var(--border-default);
+  color: var(--text-secondary);
+}
+
+.leg-card--neutral {
+  border-left: 3px solid var(--text-muted);
+}
+
+.pos-pill--neutral {
+  background: rgba(148, 163, 184, 0.14);
+  border-color: var(--border-default);
+  color: var(--text-secondary);
+}
+
+.tbl-verdict-cell {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.tbl-cabin-group,
+.tbl-stby-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.tbl-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xs);
+  padding: 2px 4px;
+}
+
+.tbl-input-lbl {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.tbl-num {
+  width: 44px;
+  min-height: 28px;
+  padding: 2px 3px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.tbl-num:focus {
+  outline: none;
+}
+
+.tbl-input-wrap:focus-within {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
+}
+
+.tbl-num--y {
+  color: var(--go-bright);
+  width: 48px;
+}
+
+.tbl-num--sb {
+  color: var(--caution-bright);
+}
+
+.tbl-num--pos {
+  color: var(--cyan);
+}
+
+.tbl-ratio-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+@media (max-width: 859px) {
+  .tbl-num {
+    min-height: 36px;
+    width: 52px;
+    font-size: 14px;
+  }
+
+  .tbl-cabin-group,
+  .tbl-stby-group {
+    justify-content: flex-end;
+  }
+}

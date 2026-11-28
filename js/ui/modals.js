@@ -144,10 +144,10 @@ export function openLegModal({
   document.getElementById('leg-arr').value = leg?.arr || '13:00';
   document.getElementById('leg-aircraft').value = leg?.aircraft || 'B737-900';
   document.getElementById('leg-priority-code').value = leg?.priorityCode || (defaultSlot === 'C' ? 'ZED_LOW' : 'EMP_METAL_HIGH');
-  document.getElementById('leg-open-j').value = leg?.openJ ?? 2;
-  document.getElementById('leg-open-w').value = leg?.openW ?? 4;
-  document.getElementById('leg-open-y').value = leg?.openY ?? 18;
-  document.getElementById('leg-standby').value = leg?.standby ?? 4;
+  document.getElementById('leg-open-j').value = leg?.openJ ?? '';
+  document.getElementById('leg-open-w').value = leg?.openW ?? '';
+  document.getElementById('leg-open-y').value = leg?.openY ?? '';
+  document.getElementById('leg-standby').value = leg?.standby ?? '';
   document.getElementById('leg-standby-pos').value = leg?.standbyPosition ?? '';
   document.getElementById('leg-connect-min').value = leg?.connectMin ?? '';
   document.getElementById('leg-status').value = leg?.status || 'SCHEDULED';
@@ -201,11 +201,177 @@ export function sortTripsByDate(trips = []) {
   });
 }
 
-export function openTripManagerModal(state, handlers, filterStatus = 'ALL') {
-  const dialog = document.getElementById('modal-trips');
+let portfolioHandlersRef = null;
+let portfolioFilterState = 'ALL';
+let portfolioShowNewForm = false;
+let portfolioDelegationBound = false;
+
+function renderPortfolioNewTripForm(defaultHomeBase = 'SEA') {
+  const panel = document.getElementById('portfolio-new-trip-panel');
+  const toggleBtn = document.getElementById('btn-portfolio-new-trip');
+  if (!panel) return;
+
+  panel.classList.toggle('hidden', !portfolioShowNewForm);
+  if (toggleBtn) {
+    toggleBtn.setAttribute('aria-expanded', String(portfolioShowNewForm));
+    toggleBtn.textContent = portfolioShowNewForm ? '✕ Cancel New' : '+ New Trip';
+  }
+
+  if (!portfolioShowNewForm) {
+    panel.innerHTML = '';
+    return;
+  }
+
+  const d = new Date();
+  d.setDate(d.getDate() + 3);
+  const defaultDate = d.toISOString().slice(0, 10);
+
+  panel.innerHTML = `
+    <form id="portfolio-new-trip-form" class="portfolio-create-form">
+      <div class="section-card__title">
+        <span>CREATE NEW NON-REV TRIP</span>
+        <span class="mono muted">INLINE QUICK ADD</span>
+      </div>
+      <div class="form-grid form-grid--2">
+        <div class="field field--full">
+          <label class="field__label" for="pt-new-name">Trip Name</label>
+          <input id="pt-new-name" name="name" class="input" type="text" required placeholder="e.g. Japan Spring Non-Rev, Ann Arbor Visit" />
+        </div>
+        <div class="field">
+          <label class="field__label" for="pt-new-status">Planning Status</label>
+          <select id="pt-new-status" name="status" class="input-select">
+            <option value="firm">Firm / Listed</option>
+            <option value="loose">Loosely Planned / Watchlist</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="field__label" for="pt-new-date">Start Date</label>
+          <input id="pt-new-date" name="startDate" class="input input--mono input--date" type="date" value="${escapeHtml(defaultDate)}" />
+        </div>
+        <div class="field">
+          <label class="field__label" for="pt-new-base">Home Base</label>
+          <select id="pt-new-base" name="homeBase" class="input-select">
+            <option value="SEA" ${defaultHomeBase !== 'PAE' ? 'selected' : ''}>SEA — Seattle-Tacoma (Primary)</option>
+            <option value="PAE" ${defaultHomeBase === 'PAE' ? 'selected' : ''}>PAE — Paine Field (Secondary)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="field__label" for="pt-new-party">Party Size</label>
+          <input id="pt-new-party" name="partySize" class="input input--mono" type="number" min="1" max="8" value="1" />
+        </div>
+        <div class="field field--full">
+          <label class="field__label" for="pt-new-template">Starting Route Template</label>
+          <select id="pt-new-template" name="templateId" class="input-select">
+            <option value="blank">Blank Custom Trip (1 Starter Leg)</option>
+            ${ROUTE_PRESETS.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.label)} — ${escapeHtml(p.shortMeta)}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div class="portfolio-create-actions">
+        <button type="button" class="btn btn--subtle btn--sm" data-portfolio-action="cancel-new-trip">Cancel</button>
+        <button type="submit" class="btn btn--primary btn--sm">Create &amp; Open Trip</button>
+      </div>
+    </form>
+  `;
+
+  const nameInput = panel.querySelector('#pt-new-name');
+  if (nameInput && typeof nameInput.focus === 'function') {
+    nameInput.focus();
+  }
+}
+
+function bindTripPortfolioDelegation(dialog) {
+  if (portfolioDelegationBound || !dialog) return;
+  portfolioDelegationBound = true;
+
+  dialog.addEventListener('click', (e) => {
+    const handlers = portfolioHandlersRef;
+    if (!handlers) return;
+
+    const actionBtn = e.target?.closest?.('[data-portfolio-action]');
+    if (actionBtn) {
+      const pAction = actionBtn.dataset.portfolioAction;
+      if (pAction === 'toggle-new-trip') {
+        portfolioShowNewForm = !portfolioShowNewForm;
+        renderPortfolioNewTripForm(handlers.getState().homeBase);
+      } else if (pAction === 'cancel-new-trip') {
+        portfolioShowNewForm = false;
+        renderPortfolioNewTripForm(handlers.getState().homeBase);
+      }
+      return;
+    }
+
+    const filterBtn = e.target?.closest?.('[data-portfolio-filter]');
+    if (filterBtn) {
+      portfolioFilterState = filterBtn.dataset.portfolioFilter || 'ALL';
+      renderTripPortfolioContents(handlers.getState(), portfolioFilterState);
+      return;
+    }
+
+    const tripBtn = e.target?.closest?.('[data-trip-action]');
+    if (tripBtn) {
+      const action = tripBtn.dataset.tripAction;
+      const tripId = tripBtn.dataset.tripId;
+      if (action === 'select') {
+        handlers.onSelectTrip(tripId);
+        portfolioShowNewForm = false;
+        dialog.close();
+      } else if (action === 'toggle-status') {
+        handlers.onToggleTripStatus(tripId);
+        renderTripPortfolioContents(handlers.getState(), portfolioFilterState);
+      } else if (action === 'duplicate') {
+        handlers.onDuplicateTrip(tripId);
+        renderTripPortfolioContents(handlers.getState(), portfolioFilterState);
+      } else if (action === 'delete') {
+        handlers.onDeleteTrip(tripId);
+        renderTripPortfolioContents(handlers.getState(), portfolioFilterState);
+      }
+    }
+  });
+
+  dialog.addEventListener('change', (e) => {
+    const handlers = portfolioHandlersRef;
+    if (!handlers) return;
+    const dateInput = e.target?.closest?.('[data-trip-date-id]');
+    if (dateInput && handlers.onUpdateTripDate) {
+      handlers.onUpdateTripDate(dateInput.dataset.tripDateId, normalizeDateISO(dateInput.value));
+      renderTripPortfolioContents(handlers.getState(), portfolioFilterState);
+    }
+  });
+
+  dialog.addEventListener('submit', (e) => {
+    const form = e.target;
+    if (!form || form.id !== 'portfolio-new-trip-form') return;
+    e.preventDefault();
+    const handlers = portfolioHandlersRef;
+    if (!handlers?.onCreateTrip) return;
+
+    const getVal = (id) => {
+      const el = form.querySelector?.(`#${id}`) || document.getElementById(id);
+      return el ? el.value : '';
+    };
+
+    handlers.onCreateTrip({
+      name: String(getVal('pt-new-name') || '').trim(),
+      status: getVal('pt-new-status') === 'loose' ? 'loose' : 'firm',
+      startDate: normalizeDateISO(getVal('pt-new-date')),
+      homeBase: getVal('pt-new-base') === 'PAE' ? 'PAE' : 'SEA',
+      partySize: Math.max(1, Number(getVal('pt-new-party')) || 1),
+      templateId: getVal('pt-new-template') || 'blank',
+      targetWindow: '',
+      notes: ''
+    });
+
+    portfolioShowNewForm = false;
+    renderPortfolioNewTripForm(handlers.getState().homeBase);
+    dialog.close();
+  });
+}
+
+function renderTripPortfolioContents(state, filterStatus = 'ALL') {
   const listEl = document.getElementById('trip-manager-list');
   const summaryEl = document.getElementById('trip-portfolio-summary');
-  if (!dialog || !listEl) return;
+  if (!listEl) return;
 
   const sorted = sortTripsByDate(state.trips);
   const firmCount = sorted.filter((t) => (t.status || 'firm') === 'firm').length;
@@ -232,11 +398,6 @@ export function openTripManagerModal(state, handlers, filterStatus = 'ALL') {
       </div>
       <span class="muted mono" style="font-size:11px;">Sorted chronologically by Start Date</span>
     `;
-    summaryEl.querySelectorAll('[data-portfolio-filter]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        openTripManagerModal(handlers.getState(), handlers, btn.dataset.portfolioFilter);
-      });
-    });
   }
 
   listEl.innerHTML = visibleTrips.map((trip) => {
@@ -258,7 +419,7 @@ export function openTripManagerModal(state, handlers, filterStatus = 'ALL') {
                 ${isLoose ? 'LOOSE' : 'FIRM'}
               </span>
               <span class="badge badge--${vCls}" title="Strongest branch survivability (${escapeHtml(bestLabel)})">
-                ${ev.overallVerdict} ${ev.overallScore}%
+                ${ev.overallVerdict === 'AWAITING' ? 'AWAITING LOADS' : `${ev.overallVerdict} ${ev.overallScore}%`}
               </span>
             </div>
           </div>
@@ -292,35 +453,21 @@ export function openTripManagerModal(state, handlers, filterStatus = 'ALL') {
       </article>
     `;
   }).join('') || '<div class="empty-state">No trips match this status filter.</div>';
+}
 
-  listEl.querySelectorAll('[data-trip-date-id]').forEach((input) => {
-    input.addEventListener('change', () => {
-      if (handlers.onUpdateTripDate) {
-        handlers.onUpdateTripDate(input.dataset.tripDateId, normalizeDateISO(input.value));
-        openTripManagerModal(handlers.getState(), handlers, filterStatus);
-      }
-    });
-  });
+export function openTripManagerModal(state, handlers, filterStatus = 'ALL') {
+  const dialog = document.getElementById('modal-trips');
+  if (!dialog) return;
 
-  listEl.querySelectorAll('[data-trip-action]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const action = btn.dataset.tripAction;
-      const tripId = btn.dataset.tripId;
-      if (action === 'select') {
-        handlers.onSelectTrip(tripId);
-        dialog.close();
-      } else if (action === 'toggle-status') {
-        handlers.onToggleTripStatus(tripId);
-        openTripManagerModal(handlers.getState(), handlers, filterStatus);
-      } else if (action === 'duplicate') {
-        handlers.onDuplicateTrip(tripId);
-        openTripManagerModal(handlers.getState(), handlers, filterStatus);
-      } else if (action === 'delete') {
-        handlers.onDeleteTrip(tripId);
-        openTripManagerModal(handlers.getState(), handlers, filterStatus);
-      }
-    });
-  });
+  portfolioHandlersRef = handlers;
+  portfolioFilterState = filterStatus;
+  if (!dialog.open) {
+    portfolioShowNewForm = false;
+  }
+
+  bindTripPortfolioDelegation(dialog);
+  renderPortfolioNewTripForm(state.homeBase);
+  renderTripPortfolioContents(state, filterStatus);
 
   if (!dialog.open) dialog.showModal();
 }
