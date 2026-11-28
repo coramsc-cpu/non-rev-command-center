@@ -488,7 +488,17 @@ function renderPlanSlotBar(branches) {
           const active = existingSlots.has(slot.code);
           return `
             <span class="plan-pill ${active ? 'plan-pill--active' : 'plan-pill--empty'}">
-              PLAN ${slot.code} <small>${slot.roleLabel}</small>
+              <span>PLAN ${slot.code} <small>${slot.roleLabel}</small></span>
+              ${active ? `
+                <button
+                  type="button"
+                  class="plan-pill__delete"
+                  data-action="delete-plan-slot"
+                  data-slot="${slot.code}"
+                  title="Delete Plan ${slot.code} (click twice to confirm)"
+                  aria-label="Delete Plan ${slot.code}"
+                >&times;</button>
+              ` : ''}
             </span>
           `;
         }).join('')}
@@ -584,6 +594,9 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId, verif
                 ` : ''}
                 <button type="button" class="btn btn--subtle btn--sm" data-action="add-branch-leg" data-branch="${escapeHtml(branch.name)}" data-slot="${branch.planSlot}">
                   + Connect Leg
+                </button>
+                <button type="button" class="btn btn--danger-ghost btn--xs" data-action="delete-plan-slot" data-slot="${branch.planSlot}" data-branch="${escapeHtml(branch.name)}" title="Delete Plan ${branch.planSlot} (click twice to confirm)">
+                  Delete Plan ${branch.planSlot}
                 </button>
               </div>
             </div>
@@ -1116,14 +1129,6 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
           <div class="hero-trip-actions">
             <button
               type="button"
-              class="btn btn--subtle btn--xs"
-              data-action="edit-active-trip"
-              title="Edit trip title, structure, dates & strategy notes"
-            >
-              Edit
-            </button>
-            <button
-              type="button"
               class="btn btn--danger-ghost btn--xs"
               data-action="delete-active-trip"
               data-trip-id="${escapeHtml(activeTrip.id)}"
@@ -1309,6 +1314,28 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
 
   container.querySelectorAll('[data-action="add-plan-slot"]').forEach((btn) => {
     btn.addEventListener('click', () => handlers.onAddPlanSlot(btn.dataset.slot));
+  });
+
+  container.querySelectorAll('[data-action="delete-plan-slot"]').forEach((btn) => {
+    const origLabel = btn.textContent;
+    btn.addEventListener('click', () => {
+      if (btn.dataset.confirmArmed === '1') {
+        if (handlers.onDeletePlanSlot) {
+          handlers.onDeletePlanSlot(btn.dataset.slot, btn.dataset.branch || '');
+        }
+        return;
+      }
+      btn.dataset.confirmArmed = '1';
+      btn.textContent = btn.classList.contains('plan-pill__delete') ? 'Del?' : `Confirm Del ${btn.dataset.slot}?`;
+      btn.classList.add('is-armed');
+      setTimeout(() => {
+        if (btn.dataset.confirmArmed === '1') {
+          btn.dataset.confirmArmed = '0';
+          btn.textContent = origLabel;
+          btn.classList.remove('is-armed');
+        }
+      }, 4000);
+    });
   });
 
   container.querySelectorAll('[data-action="promote-plan-a"]').forEach((btn) => {

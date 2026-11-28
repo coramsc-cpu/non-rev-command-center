@@ -1423,6 +1423,33 @@
   color: var(--text-primary);
 }
 
+.plan-pill__delete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  margin-left: 2px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(9, 15, 28, 0.72);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+
+.plan-pill__delete:hover,
+.plan-pill__delete.is-armed {
+  background: rgba(244, 63, 94, 0.24);
+  border-color: rgba(251, 113, 133, 0.65);
+  color: #fda4af;
+}
+
 .plan-pill--empty {
   background: var(--bg-input);
   color: var(--text-muted);

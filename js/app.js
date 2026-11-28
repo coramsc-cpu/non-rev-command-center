@@ -581,6 +581,23 @@ function renderAll() {
         const branchName = slotMeta ? slotMeta.defaultName : `Plan ${slotCode}`;
         openAddLeg(branchName, slotCode, 1);
       },
+      onDeletePlanSlot(slotCode, branchName = '') {
+        const trip = getActiveTrip();
+        if (!trip || !Array.isArray(trip.legs)) return;
+        const before = trip.legs.length;
+        trip.legs = trip.legs.filter((l) => {
+          if (slotCode && l.planSlot === slotCode) return false;
+          if (!slotCode && branchName && l.branch === branchName) return false;
+          return true;
+        });
+        const removed = before - trip.legs.length;
+        if (removed <= 0) return;
+        if (trip.primaryBranch && !trip.legs.some((l) => l.branch === trip.primaryBranch)) {
+          trip.primaryBranch = trip.legs[0]?.branch || '';
+        }
+        commitState();
+        showToast(`Deleted Plan ${slotCode || branchName} (${removed} leg${removed === 1 ? '' : 's'} removed).`, 'caution');
+      },
       onPromoteToPlanA(branchName) {
         const trip = getActiveTrip();
         if (!trip) return;
