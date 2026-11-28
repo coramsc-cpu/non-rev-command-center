@@ -204,6 +204,127 @@ export function recordLearnedSchedule(learnedSchedules, leg) {
   return learnedSchedules;
 }
 
+export function recordLearnedScheduleBatch(learnedSchedules, flightCode, depDate, segments = []) {
+  if (!learnedSchedules || typeof learnedSchedules !== 'object' || !Array.isArray(segments) || segments.length === 0) {
+    return learnedSchedules;
+  }
+  const norm = normalizeFlightCode(flightCode || segments[0]?.flight);
+  if (!norm.compact) return learnedSchedules;
+
+  const normalizedDepDate = normalizeDateISO(depDate || segments[0]?.depDate);
+  const nowIso = new Date().toISOString();
+  const cleanSegments = segments.map((s) => {
+    const segNorm = normalizeFlightCode(s.flight || s.flightNumber || norm.display);
+    const segSrc = s.scheduleSource || s.source || 'aerodatabox';
+    const verified = isVerifiedScheduleSource(segSrc);
+    const verifiedAt = verified ? (normalizeVerifiedAt(s.verifiedAt, 'aerodatabox') || nowIso) : null;
+    const explicitDiff = diffDaysISO(s.depDate, s.arrDate);
+    const dayOffset = typeof s.dayOffset === 'number'
+      ? s.dayOffset
+      : (explicitDiff !== null && explicitDiff >= -1 && explicitDiff <= 2 ? explicitDiff : inferDayOffset(s));
+    return {
+      flight: segNorm.display || norm.display,
+      flightNumber: segNorm.display || norm.display,
+      compact: segNorm.compact || norm.compact,
+      carrier: segNorm.carrier || (s.carrier || norm.carrier || '').toUpperCase(),
+      origin: (s.origin || '').trim().toUpperCase(),
+      dest: (s.dest || '').trim().toUpperCase(),
+      depDate: normalizeDateISO(s.depDate) || normalizedDepDate,
+      arrDate: normalizeDateISO(s.arrDate) || (normalizedDepDate ? addDaysISO(normalizedDepDate, dayOffset) : ''),
+      dep: s.dep || s.depTime || '',
+      depTime: s.depTime || s.dep || '',
+      arr: s.arr || s.arrTime || '',
+      arrTime: s.arrTime || s.arr || '',
+      dayOffset,
+      aircraft: (s.aircraft || '').trim(),
+      source: verified ? (s.source || 'aerodatabox') : 'manual',
+      scheduleSource: verified ? 'aerodatabox' : 'manual',
+      verifiedAt
+    };
+  });
+
+  const primary = cleanSegments[0];
+  const verifiedAny = cleanSegments.some((s) => s.scheduleSource === 'aerodatabox');
+  const batchVerifiedAt = cleanSegments.find((s) => s.verifiedAt)?.verifiedAt || (verifiedAny ? nowIso : null);
+
+  if (normalizedDepDate) {
+    learnedSchedules[`${norm.compact}_${normalizedDepDate}`] = {
+      type: 'segments',
+      flight: norm.display,
+      compact: norm.compact,
+      depDate: normalizedDepDate,
+      segments: cleanSegments,
+      source: verifiedAny ? 'aerodatabox' : 'manual',
+      scheduleSource: verifiedAny ? 'aerodatabox' : 'manual',
+      verifiedAt: batchVerifiedAt,
+      updatedAt: nowIso
+    };
+  }
+
+  // Also store/update flight-keyed entry (preserving all segments for cross-date cached lookups)
+  const existing = learnedSchedules[norm.compact];
+  const existingVerified = existing && isVerifiedScheduleSource(existing.scheduleSource || existing.source);
+  if (!existingVerified || verifiedAny) {
+    learnedSchedules[norm.compact] = {
+      ...primary,
+      segments: cleanSegments,
+      source: verifiedAny ? 'aerodatabox' : 'manual',
+      scheduleSource: verifiedAny ? 'aerodatabox' : 'manual',
+      verifiedAt: batchVerifiedAt,
+      updatedAt: nowIso
+    };
+  }
+
+  return learnedSchedules;
+}
+
+export function findPreferredSegmentIndex(
+  segments = [],
+  { typedOrigin = '', typedDest = '', tripOrigins = [], tripDests = [] } = {}
+) {
+  if (!Array.isArray(segments) || segments.length === 0) return -1;
+  if (segments.length === 1) return 0;
+
+  const tOrig = String(typedOrigin || '').trim().toUpperCase();
+  const tDest = String(typedDest || '').trim().toUpperCase();
+
+  // 1. Exact typed origin + dest match
+  if (tOrig && tDest) {
+    const exact = segments.findIndex((s) => s.origin === tOrig && s.dest === tDest);
+    if (exact !== -1) return exact;
+  }
+  // 2. Partial typed origin or dest match
+  if (tOrig) {
+    const byOrig = segments.findIndex((s) => s.origin === tOrig);
+    if (byOrig !== -1) return byOrig;
+  }
+  if (tDest) {
+    const byDest = segments.findIndex((s) => s.dest === tDest);
+    if (byDest !== -1) return byDest;
+  }
+
+  // 3. Active trip corridor origin + dest match (when form inputs are blank)
+  const tripOrigSet = new Set((tripOrigins || []).map((c) => String(c || '').trim().toUpperCase()).filter(Boolean));
+  const tripDestSet = new Set((tripDests || []).map((c) => String(c || '').trim().toUpperCase()).filter(Boolean));
+  if (tripOrigSet.size > 0 && tripDestSet.size > 0) {
+    const exactTrip = segments.findIndex((s) => tripOrigSet.has(s.origin) && tripDestSet.has(s.dest));
+    if (exactTrip !== -1) return exactTrip;
+  }
+
+  return -1;
+}
+
+export function formatSegmentChoiceText(seg) {
+  if (!seg) return '';
+  const flight = seg.flight || seg.flightNumber || '';
+  const route = seg.origin && seg.dest ? `${seg.origin} → ${seg.dest}` : '';
+  const dep12 = formatTime12h(seg.dep || seg.depTime);
+  const arr12 = formatTime12h(seg.arr || seg.arrTime);
+  const offsetTag = seg.dayOffset > 0 ? ` (+${seg.dayOffset}d)` : seg.dayOffset < 0 ? ` (${seg.dayOffset}d)` : '';
+  const timePart = dep12 && arr12 ? `${dep12} – ${arr12}${offsetTag}` : '';
+  return [flight, route, timePart, seg.aircraft || ''].filter(Boolean).join(' • ');
+}
+
 function extractHHMM(dateTimeStr) {
   if (!dateTimeStr) return '';
   const m = String(dateTimeStr).match(/(\d{2}:\d{2})/);
@@ -281,37 +402,70 @@ function getProxyBaseUrl(feedConfig = {}) {
 }
 
 /**
- * Parse AeroDataBox GET /flights/number/{flight}/{date} JSON response.
+ * Parse ALL flight segments from AeroDataBox GET /flights/number/{flight}/{date} JSON response.
+ * Supports round-trip / multi-segment flight numbers (e.g. AS 313 SEA→DTW and AS 313 DTW→SEA).
  */
-export function parseAeroDataBoxFlight(data, fallbackFlightDisplay = '') {
+export function parseAeroDataBoxFlights(data, fallbackFlightDisplay = '', fallbackDepDate = '') {
   const list = Array.isArray(data) ? data : (data ? [data] : []);
-  const item = list.find((f) => f?.departure && f?.arrival) || list[0];
-  if (!item || !item.departure || !item.arrival) return null;
+  const normFallback = normalizeFlightCode(fallbackFlightDisplay);
+  const verifiedAt = new Date().toISOString();
+  const results = [];
+  const seen = new Set();
 
-  const depLocalStr = item.departure.scheduledTime?.local || item.departure.scheduledTimeLocal || item.departure.revisedTime?.local || '';
-  const arrLocalStr = item.arrival.scheduledTime?.local || item.arrival.scheduledTimeLocal || item.arrival.revisedTime?.local || '';
-  const dep = extractHHMM(depLocalStr);
-  const arr = extractHHMM(arrLocalStr);
-  if (!dep || !arr) return null;
+  for (const item of list) {
+    if (!item || !item.departure || !item.arrival) continue;
 
-  const origin = String(item.departure.airport?.iata || '').toUpperCase();
-  const dest = String(item.arrival.airport?.iata || '').toUpperCase();
-  const depDatePart = extractDatePart(depLocalStr);
-  const arrDatePart = extractDatePart(arrLocalStr);
-  const apiDiff = diffDaysISO(depDatePart, arrDatePart);
-  const dayOffset = apiDiff !== null ? apiDiff : inferDayOffset({ origin, dest, dep, arr });
-  const aircraft = String(item.aircraft?.model || item.aircraft?.iata || '').trim();
-  const flightDisplay = item.number ? normalizeFlightCode(item.number).display : fallbackFlightDisplay;
+    const depLocalStr = item.departure.scheduledTime?.local || item.departure.scheduledTimeLocal || item.departure.revisedTime?.local || '';
+    const arrLocalStr = item.arrival.scheduledTime?.local || item.arrival.scheduledTimeLocal || item.arrival.revisedTime?.local || '';
+    const dep = extractHHMM(depLocalStr);
+    const arr = extractHHMM(arrLocalStr);
+    if (!dep || !arr) continue;
 
-  return {
-    flight: flightDisplay || fallbackFlightDisplay,
-    origin,
-    dest,
-    dep,
-    arr,
-    dayOffset,
-    aircraft
-  };
+    const origin = String(item.departure.airport?.iata || '').trim().toUpperCase();
+    const dest = String(item.arrival.airport?.iata || '').trim().toUpperCase();
+    const depDatePart = extractDatePart(depLocalStr) || normalizeDateISO(fallbackDepDate);
+    const arrDatePart = extractDatePart(arrLocalStr);
+    const apiDiff = diffDaysISO(depDatePart, arrDatePart);
+    const dayOffset = apiDiff !== null ? apiDiff : inferDayOffset({ origin, dest, dep, arr });
+    const resolvedArrDate = arrDatePart || (depDatePart ? addDaysISO(depDatePart, dayOffset) : '');
+    const aircraft = String(item.aircraft?.model || item.aircraft?.iata || '').trim();
+    const normItem = item.number ? normalizeFlightCode(item.number) : normFallback;
+    const flightDisplay = normItem.display || fallbackFlightDisplay;
+    const carrier = normItem.carrier || String(item.airline?.iata || '').trim().toUpperCase() || normFallback.carrier;
+
+    const dedupeKey = `${normItem.compact || normFallback.compact}|${origin}|${dest}|${depDatePart}|${dep}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    results.push({
+      flight: flightDisplay,
+      flightNumber: flightDisplay,
+      compact: normItem.compact || normFallback.compact,
+      carrier,
+      origin,
+      dest,
+      depDate: depDatePart,
+      arrDate: resolvedArrDate,
+      dep,
+      depTime: dep,
+      arr,
+      arrTime: arr,
+      dayOffset,
+      aircraft,
+      source: 'aerodatabox',
+      scheduleSource: 'aerodatabox',
+      verifiedAt
+    });
+  }
+
+  return results;
+}
+
+/**
+ * Parse first flight segment from AeroDataBox response (backward-compatible helper).
+ */
+export function parseAeroDataBoxFlight(data, fallbackFlightDisplay = '', fallbackDepDate = '') {
+  return parseAeroDataBoxFlights(data, fallbackFlightDisplay, fallbackDepDate)[0] || null;
 }
 
 /**
@@ -344,9 +498,9 @@ async function fetchAeroDataBoxFlight(normFlight, depDate, scheduleApiConfig, fe
       clearTimeout(timer);
       if (!res.ok) continue;
       const json = await res.json();
-      const parsed = parseAeroDataBoxFlight(json, normFlight.display);
-      if (parsed) {
-        return { ok: true, provider: 'aerodatabox', schedule: parsed };
+      const parsedList = parseAeroDataBoxFlights(json, normFlight.display, queryDate);
+      if (parsedList.length > 0) {
+        return { ok: true, provider: 'aerodatabox', schedules: parsedList, schedule: parsedList[0] };
       }
     } catch {
       clearTimeout(timer);
@@ -450,35 +604,97 @@ async function fetchPublicProxySchedule(normFlight, depDate, feedConfig) {
 /**
  * Tier C: Learned Schedule Cache, Saved Trips & Built-in Presets.
  */
-function lookupLearnedOrSavedTrips(normFlight, learnedSchedules = {}, trips = []) {
-  if (learnedSchedules && learnedSchedules[normFlight.compact] && learnedSchedules[normFlight.compact].source !== 'preset') {
-    const entry = learnedSchedules[normFlight.compact];
-    const verified = isVerifiedScheduleSource(entry.scheduleSource || entry.source);
-    return {
-      ...entry,
-      scheduleSource: verified ? 'cached' : 'manual',
-      verifiedAt: verified ? (entry.verifiedAt || entry.updatedAt || null) : null
-    };
+function normalizeCachedSegment(rawSeg, normFlight, targetDepDate, fallbackSource, fallbackVerifiedAt) {
+  const dep = rawSeg.dep || rawSeg.depTime || '';
+  const arr = rawSeg.arr || rawSeg.arrTime || '';
+  const dayOffset = typeof rawSeg.dayOffset === 'number'
+    ? rawSeg.dayOffset
+    : inferDayOffset(rawSeg);
+  const depDate = targetDepDate || normalizeDateISO(rawSeg.depDate) || '';
+  const arrDate = depDate ? addDaysISO(depDate, dayOffset) : normalizeDateISO(rawSeg.arrDate);
+  const verified = isVerifiedScheduleSource(rawSeg.scheduleSource || rawSeg.source || fallbackSource);
+  const scheduleSource = verified ? 'cached' : 'manual';
+  const verifiedAt = verified ? (rawSeg.verifiedAt || fallbackVerifiedAt || null) : null;
+
+  return {
+    flight: normFlight.display,
+    flightNumber: normFlight.display,
+    compact: normFlight.compact,
+    carrier: normFlight.carrier || (rawSeg.carrier || '').toUpperCase(),
+    origin: (rawSeg.origin || '').trim().toUpperCase(),
+    dest: (rawSeg.dest || '').trim().toUpperCase(),
+    depDate,
+    arrDate,
+    dep,
+    depTime: dep,
+    arr,
+    arrTime: arr,
+    dayOffset,
+    aircraft: (rawSeg.aircraft || '').trim(),
+    scheduleSource,
+    verifiedAt
+  };
+}
+
+function lookupLearnedOrSavedTrips(normFlight, depDate = '', learnedSchedules = {}, trips = []) {
+  const normDate = normalizeDateISO(depDate);
+
+  // 1. Exact flight + date batch cache (${normalizedFlight}_${depDate})
+  const dateKey = normDate ? `${normFlight.compact}_${normDate}` : '';
+  if (dateKey && learnedSchedules?.[dateKey] && learnedSchedules[dateKey].source !== 'preset') {
+    const entry = learnedSchedules[dateKey];
+    const rawList = Array.isArray(entry.segments) && entry.segments.length ? entry.segments : [entry];
+    const segments = rawList
+      .filter((s) => (s.dep || s.depTime) && (s.arr || s.arrTime))
+      .map((s) => normalizeCachedSegment(s, normFlight, normDate, entry.scheduleSource || entry.source, entry.verifiedAt || entry.updatedAt));
+    if (segments.length) {
+      return {
+        segments,
+        scheduleSource: segments[0].scheduleSource,
+        verifiedAt: segments[0].verifiedAt
+      };
+    }
   }
 
+  // 2. Flight-number cache (may hold a multi-segment array or a single segment)
+  if (learnedSchedules?.[normFlight.compact] && learnedSchedules[normFlight.compact].source !== 'preset') {
+    const entry = learnedSchedules[normFlight.compact];
+    const rawList = Array.isArray(entry.segments) && entry.segments.length ? entry.segments : [entry];
+    const segments = rawList
+      .filter((s) => (s.dep || s.depTime) && (s.arr || s.arrTime))
+      .map((s) => normalizeCachedSegment(s, normFlight, normDate, entry.scheduleSource || entry.source, entry.verifiedAt || entry.updatedAt));
+    if (segments.length) {
+      return {
+        segments,
+        scheduleSource: segments[0].scheduleSource,
+        verifiedAt: segments[0].verifiedAt
+      };
+    }
+  }
+
+  // 3. Saved trips (collect all distinct matching segments)
+  const foundFromTrips = [];
+  const seenTripSeg = new Set();
   for (const trip of trips || []) {
     for (const leg of trip.legs || []) {
       const legNorm = normalizeFlightCode(leg.flight);
       if (legNorm.compact === normFlight.compact && leg.dep && leg.arr) {
-        const verified = isVerifiedScheduleSource(leg.scheduleSource);
-        return {
-          flight: legNorm.display,
-          origin: (leg.origin || '').toUpperCase(),
-          dest: (leg.dest || '').toUpperCase(),
-          dep: leg.dep,
-          arr: leg.arr,
-          dayOffset: inferDayOffset(leg),
-          aircraft: (leg.aircraft || '').toUpperCase(),
-          scheduleSource: verified ? 'cached' : 'manual',
-          verifiedAt: verified ? (leg.verifiedAt || null) : null
-        };
+        const key = `${(leg.origin || '').toUpperCase()}|${(leg.dest || '').toUpperCase()}|${leg.dep}`;
+        if (seenTripSeg.has(key)) continue;
+        seenTripSeg.add(key);
+        foundFromTrips.push(
+          normalizeCachedSegment(leg, normFlight, normDate, leg.scheduleSource, leg.verifiedAt)
+        );
       }
     }
+  }
+
+  if (foundFromTrips.length) {
+    return {
+      segments: foundFromTrips,
+      scheduleSource: foundFromTrips[0].scheduleSource,
+      verifiedAt: foundFromTrips[0].verifiedAt
+    };
   }
 
   return null;
@@ -487,6 +703,7 @@ function lookupLearnedOrSavedTrips(normFlight, learnedSchedules = {}, trips = []
 /**
  * Main 3-tier flight schedule lookup entry point.
  * Supports both lookupFlightSchedule(flightNumber, depDate, options) and lookupFlightSchedule({ flight, depDate, ... }).
+ * Always returns `schedules` (full array of matching segments) plus `schedule` (first segment for compatibility).
  */
 export async function lookupFlightSchedule(arg1, arg2, arg3) {
   const opts = typeof arg1 === 'object' && arg1 !== null
@@ -511,6 +728,8 @@ export async function lookupFlightSchedule(arg1, arg2, arg3) {
       source: 'invalid',
       scheduleSource: 'manual',
       verifiedAt: null,
+      multiple: false,
+      schedules: [],
       message: 'Enter a valid flight # (e.g. AS 313, AS 622, or DL 167)',
       schedule: null
     };
@@ -520,29 +739,40 @@ export async function lookupFlightSchedule(arg1, arg2, arg3) {
 
   // Tier 0 (Primary): AeroDataBox RapidAPI when X-RapidAPI-Key is configured
   const adb = await fetchAeroDataBoxFlight(norm, normalizedDepDate, scheduleApiConfig, feedConfig);
-  if (adb.ok && adb.schedule) {
-    const arrDate = normalizedDepDate ? addDaysISO(normalizedDepDate, adb.schedule.dayOffset) : '';
-    const verifiedAt = new Date().toISOString();
-    const resolved = {
-      ...adb.schedule,
-      flight: norm.display,
-      carrier: norm.carrier,
-      compact: norm.compact,
-      depDate: normalizedDepDate,
-      arrDate,
-      source: 'aerodatabox',
-      scheduleSource: 'aerodatabox',
-      verifiedAt
-    };
-    recordLearnedSchedule(learnedSchedules, resolved);
+  if (adb.ok && Array.isArray(adb.schedules) && adb.schedules.length > 0) {
+    const verifiedAt = adb.schedules[0].verifiedAt || new Date().toISOString();
+    const resolvedList = adb.schedules.map((seg) => {
+      const segDepDate = normalizedDepDate || seg.depDate || '';
+      const segArrDate = seg.arrDate || (segDepDate ? addDaysISO(segDepDate, seg.dayOffset) : '');
+      return {
+        ...seg,
+        flight: norm.display,
+        flightNumber: norm.display,
+        carrier: seg.carrier || norm.carrier,
+        compact: norm.compact,
+        depDate: segDepDate,
+        arrDate: segArrDate,
+        depTime: seg.dep,
+        arrTime: seg.arr,
+        source: 'aerodatabox',
+        scheduleSource: 'aerodatabox',
+        verifiedAt
+      };
+    });
+    recordLearnedScheduleBatch(learnedSchedules, norm.display, normalizedDepDate || resolvedList[0].depDate, resolvedList);
+    const multiple = resolvedList.length > 1;
     return {
       found: true,
       source: 'aerodatabox',
       scheduleSource: 'aerodatabox',
       verifiedAt,
       learnedUpdated: true,
-      message: formatScheduleSuccessSummary(resolved),
-      schedule: resolved
+      multiple,
+      schedules: resolvedList,
+      message: multiple
+        ? `Multiple flights found for ${norm.display} — click a segment to select:`
+        : formatScheduleSuccessSummary(resolvedList[0]),
+      schedule: resolvedList[0]
     };
   }
 
@@ -554,21 +784,26 @@ export async function lookupFlightSchedule(arg1, arg2, arg3) {
     const resolved = {
       ...live.schedule,
       flight: norm.display,
+      flightNumber: norm.display,
       carrier: norm.carrier,
       compact: norm.compact,
       depDate: normalizedDepDate,
       arrDate,
+      depTime: live.schedule.dep,
+      arrTime: live.schedule.arr,
       source: 'live',
       scheduleSource: 'aerodatabox',
       verifiedAt
     };
-    recordLearnedSchedule(learnedSchedules, resolved);
+    recordLearnedScheduleBatch(learnedSchedules, norm.display, normalizedDepDate, [resolved]);
     return {
       found: true,
       source: 'live',
       scheduleSource: 'aerodatabox',
       verifiedAt,
       learnedUpdated: true,
+      multiple: false,
+      schedules: [resolved],
       message: formatScheduleSuccessSummary(resolved),
       schedule: resolved
     };
@@ -583,21 +818,26 @@ export async function lookupFlightSchedule(arg1, arg2, arg3) {
       const resolved = {
         ...pub.schedule,
         flight: norm.display,
+        flightNumber: norm.display,
         carrier: norm.carrier,
         compact: norm.compact,
         depDate: normalizedDepDate,
         arrDate,
+        depTime: pub.schedule.dep,
+        arrTime: pub.schedule.arr,
         source: 'public',
         scheduleSource: 'aerodatabox',
         verifiedAt
       };
-      recordLearnedSchedule(learnedSchedules, resolved);
+      recordLearnedScheduleBatch(learnedSchedules, norm.display, normalizedDepDate, [resolved]);
       return {
         found: true,
         source: 'public',
         scheduleSource: 'aerodatabox',
         verifiedAt,
         learnedUpdated: true,
+        multiple: false,
+        schedules: [resolved],
         message: formatScheduleSuccessSummary(resolved),
         schedule: resolved
       };
@@ -606,33 +846,21 @@ export async function lookupFlightSchedule(arg1, arg2, arg3) {
 
   // Tier C: Learned Schedule Cache + Saved Trips (skipped when forceLive is true)
   if (!forceLive) {
-    const cached = lookupLearnedOrSavedTrips(norm, learnedSchedules, trips);
-    if (cached) {
-      const dayOffset = typeof cached.dayOffset === 'number'
-        ? cached.dayOffset
-        : inferDayOffset(cached);
-      const arrDate = normalizedDepDate ? addDaysISO(normalizedDepDate, dayOffset) : '';
-      const scheduleSource = cached.scheduleSource === 'cached' ? 'cached' : 'manual';
-      const verifiedAt = scheduleSource === 'cached' ? (cached.verifiedAt || new Date().toISOString()) : null;
-      const resolved = {
-        ...cached,
-        flight: norm.display,
-        carrier: norm.carrier,
-        compact: norm.compact,
-        dayOffset,
-        depDate: normalizedDepDate,
-        arrDate,
-        scheduleSource,
-        verifiedAt
-      };
+    const cached = lookupLearnedOrSavedTrips(norm, normalizedDepDate, learnedSchedules, trips);
+    if (cached && cached.segments.length > 0) {
+      const multiple = cached.segments.length > 1;
       return {
         found: true,
         source: 'cache',
-        scheduleSource,
-        verifiedAt,
+        scheduleSource: cached.scheduleSource,
+        verifiedAt: cached.verifiedAt,
         learnedUpdated: false,
-        message: formatScheduleSuccessSummary(resolved),
-        schedule: resolved
+        multiple,
+        schedules: cached.segments,
+        message: multiple
+          ? `Multiple flights found for ${norm.display} — click a segment to select:`
+          : formatScheduleSuccessSummary(cached.segments[0]),
+        schedule: cached.segments[0]
       };
     }
   }
@@ -642,6 +870,8 @@ export async function lookupFlightSchedule(arg1, arg2, arg3) {
     source: 'none',
     scheduleSource: 'manual',
     verifiedAt: null,
+    multiple: false,
+    schedules: [],
     message: 'No live flights returned from AeroDataBox — verify RapidAPI key or date',
     schedule: null
   };

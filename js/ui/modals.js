@@ -7,8 +7,79 @@
 
 import { formatSyncTimestamp, isSyncConfigured } from '../services/gistSync.js';
 import { evaluateTripBranches, verdictClass } from '../engine/scoring.js';
+import { formatSegmentChoiceText } from '../services/flightSchedule.js';
 import { escapeHtml } from './builder.js';
 import { normalizeDateISO } from './datePicker.js';
+
+const DEFAULT_BRANCH_PATTERNS = [
+  /^Plan [A-D]$/i,
+  /^Plan A:\s*Primary Metal$/i,
+  /^Plan B:\s*Alternate Gateway$/i,
+  /^Plan C:\s*ZED Partner$/i,
+  /^Plan D:\s*Next-Day \/ Co-Terminal$/i,
+  /^Plan [A-D]:\s*[A-Z0-9]{2,3}\s*\d{1,4}\s*\([A-Z]{3}\s*→\s*[A-Z]{3}\)$/i
+];
+
+export function isDefaultBranchPlaceholder(branchName) {
+  const clean = String(branchName || '').trim();
+  if (!clean) return true;
+  return DEFAULT_BRANCH_PATTERNS.some((re) => re.test(clean));
+}
+
+/**
+ * Render interactive "Matching Flights Found" segment selector cards when AeroDataBox
+ * returns 2+ segments for the same flight number & date (e.g. round-trip turnarounds).
+ */
+export function renderLookupSegmentPicker(
+  containerEl,
+  segments = [],
+  { selectedIdx = -1, flightLabel = '', onSelect = null } = {}
+) {
+  if (!containerEl) return;
+  if (!Array.isArray(segments) || segments.length < 2) {
+    containerEl.innerHTML = '';
+    containerEl.classList.add('hidden');
+    return;
+  }
+
+  const label = flightLabel || segments[0]?.flight || 'Flight';
+  containerEl.classList.remove('hidden');
+  containerEl.innerHTML = `
+    <div class="lookup-choices__header">
+      <span class="lookup-choices__title">MATCHING FLIGHTS FOUND (${segments.length})</span>
+      <span class="lookup-choices__hint">${selectedIdx >= 0 ? 'Click to switch direction' : `Select ${escapeHtml(label)} segment`}</span>
+    </div>
+    <div class="lookup-choices__list" role="listbox" aria-label="Matching flight segments for ${escapeHtml(label)}">
+      ${segments.map((seg, idx) => {
+        const isSel = idx === selectedIdx;
+        const summary = formatSegmentChoiceText(seg);
+        return `
+          <button
+            type="button"
+            class="lookup-choice-btn ${isSel ? 'is-selected' : ''}"
+            data-segment-idx="${idx}"
+            role="option"
+            aria-selected="${isSel}"
+          >
+            <span class="lookup-choice-btn__main mono">${escapeHtml(summary)}</span>
+            <span class="lookup-choice-btn__tag">${isSel ? '✓ SELECTED' : 'SELECT'}</span>
+          </button>
+        `;
+      }).join('')}
+    </div>
+  `;
+
+  if (typeof onSelect === 'function') {
+    containerEl.querySelectorAll('[data-segment-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.segmentIdx);
+        if (!Number.isNaN(idx) && segments[idx]) {
+          onSelect(segments[idx], idx);
+        }
+      });
+    });
+  }
+}
 
 export function showToast(message, variant = 'info') {
   const region = document.getElementById('toast-region');
@@ -177,6 +248,11 @@ export function openLegModal({
   if (lookupStatus) {
     lookupStatus.className = 'lookup-status';
     lookupStatus.textContent = '';
+  }
+  const lookupChoices = document.getElementById('leg-lookup-choices');
+  if (lookupChoices) {
+    lookupChoices.innerHTML = '';
+    lookupChoices.classList.add('hidden');
   }
 
   // Track schedule provenance on the form so editing seats/notes preserves verification,

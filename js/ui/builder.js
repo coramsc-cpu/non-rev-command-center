@@ -6,6 +6,14 @@
 import { PLAN_SLOTS, PRIORITY_OPTIONS } from '../data/zedCarriers.js';
 import { normalizeDateISO } from './datePicker.js';
 import { normalizeStandbyPosition, normalizeNullableCount } from '../engine/scoring.js';
+import {
+  findPreferredSegmentIndex,
+  formatScheduleSuccessSummary
+} from '../services/flightSchedule.js';
+import {
+  isDefaultBranchPlaceholder,
+  renderLookupSegmentPicker
+} from './modals.js';
 
 export function escapeHtml(str) {
   return String(str ?? '')
@@ -217,6 +225,7 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
               </button>
             </div>
             <div id="ql-lookup-status" class="lookup-status" aria-live="polite"></div>
+            <div id="ql-lookup-choices" class="lookup-choices hidden" aria-live="polite"></div>
           </div>
 
           <div class="field">
@@ -350,12 +359,38 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
   const qlArr = container.querySelector('#ql-arr');
   const qlLookupBtn = container.querySelector('#btn-ql-lookup');
   const qlStatus = container.querySelector('#ql-lookup-status');
+  const qlChoices = container.querySelector('#ql-lookup-choices');
 
   let qlProvenance = {
     scheduleSource: 'manual',
     verifiedAt: null,
     snapshot: null
   };
+
+  function applyQuickSegment(seg, { overwrite = true, resultSource = 'aerodatabox', resultVerifiedAt = null, updateBranch = true } = {}) {
+    if (!seg) return;
+    if (seg.flight) qlFlight.value = seg.flight;
+    if (qlDep && (seg.dep || seg.depTime)) qlDep.value = seg.dep || seg.depTime;
+    if (qlArr && (seg.arr || seg.arrTime)) qlArr.value = seg.arr || seg.arrTime;
+    if (qlArrDate && seg.arrDate) qlArrDate.value = seg.arrDate;
+    if (qlOrigin && seg.origin && (overwrite || !qlOrigin.value.trim())) qlOrigin.value = seg.origin;
+    if (qlDest && seg.dest && (overwrite || !qlDest.value.trim())) qlDest.value = seg.dest;
+    if (qlAircraft && (overwrite || !qlAircraft.value.trim())) qlAircraft.value = seg.aircraft || '';
+
+    if (updateBranch && branchInput && seg.origin && seg.dest && isDefaultBranchPlaceholder(branchInput.value)) {
+      const slot = slotSelect?.value || 'A';
+      branchInput.value = `Plan ${slot}: ${seg.flight} (${seg.origin} → ${seg.dest})`;
+    }
+
+    const nextSource = (seg.scheduleSource === 'aerodatabox' || seg.scheduleSource === 'cached')
+      ? seg.scheduleSource
+      : (resultSource === 'aerodatabox' || resultSource === 'cached' ? resultSource : 'manual');
+    qlProvenance = {
+      scheduleSource: nextSource,
+      verifiedAt: nextSource !== 'manual' ? (seg.verifiedAt || resultVerifiedAt || new Date().toISOString()) : null,
+      snapshot: nextSource !== 'manual' ? captureQuickScheduleSnapshot() : null
+    };
+  }
 
   function captureQuickScheduleSnapshot() {
     return {
@@ -399,8 +434,9 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
     if (!flightVal) {
       if (overwrite && qlStatus) {
         qlStatus.className = 'lookup-status lookup-status--miss';
-        qlStatus.textContent = 'Enter a Flight # first (e.g. AS 622 or DL 167)';
+        qlStatus.textContent = 'Enter a Flight # first (e.g. AS 313, AS 622, or DL 167)';
       }
+      renderLookupSegmentPicker(qlChoices, []);
       return;
     }
     if (!overwrite && !depDateVal) return;
@@ -414,31 +450,77 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
     const result = await handlers.onLookupSchedule(flightVal, depDateVal);
     if (qlLookupBtn) qlLookupBtn.disabled = false;
 
-    if (result?.found && result.schedule) {
-      const s = result.schedule;
-      if (s.flight) qlFlight.value = s.flight;
-      if (qlDep && s.dep) qlDep.value = s.dep;
-      if (qlArr && s.arr) qlArr.value = s.arr;
-      if (qlArrDate && s.arrDate) qlArrDate.value = s.arrDate;
-      if (qlOrigin && s.origin && (overwrite || !qlOrigin.value.trim())) qlOrigin.value = s.origin;
-      if (qlDest && s.dest && (overwrite || !qlDest.value.trim())) qlDest.value = s.dest;
-      if (qlAircraft && (overwrite || !qlAircraft.value.trim())) qlAircraft.value = s.aircraft || '';
+    const segments = Array.isArray(result?.schedules) && result.schedules.length
+      ? result.schedules
+      : (result?.schedule ? [result.schedule] : []);
 
-      const nextSource = result.scheduleSource === 'aerodatabox' || result.scheduleSource === 'cached'
-        ? result.scheduleSource
-        : 'manual';
-      qlProvenance = {
-        scheduleSource: nextSource,
-        verifiedAt: nextSource !== 'manual' ? (result.verifiedAt || new Date().toISOString()) : null,
-        snapshot: nextSource !== 'manual' ? captureQuickScheduleSnapshot() : null
-      };
-
+    if (result?.found && segments.length === 1) {
+      renderLookupSegmentPicker(qlChoices, []);
+      applyQuickSegment(segments[0], {
+        overwrite,
+        resultSource: result.scheduleSource,
+        resultVerifiedAt: result.verifiedAt,
+        updateBranch: false
+      });
       if (qlStatus) {
         qlStatus.className = 'lookup-status lookup-status--ok';
         qlStatus.textContent = result.message;
       }
+    } else if (result?.found && segments.length > 1) {
+      const tripOrigins = (activeTrip?.legs || []).map((l) => l.origin);
+      const tripDests = (activeTrip?.legs || []).map((l) => l.dest);
+      const preferredIdx = findPreferredSegmentIndex(segments, {
+        typedOrigin: qlOrigin?.value || '',
+        typedDest: qlDest?.value || '',
+        tripOrigins,
+        tripDests
+      });
+
+      const handlePick = (seg, idx) => {
+        applyQuickSegment(seg, {
+          overwrite: true,
+          resultSource: result.scheduleSource,
+          resultVerifiedAt: result.verifiedAt,
+          updateBranch: true
+        });
+        renderLookupSegmentPicker(qlChoices, segments, {
+          selectedIdx: idx,
+          flightLabel: seg.flight,
+          onSelect: handlePick
+        });
+        if (qlStatus) {
+          qlStatus.className = 'lookup-status lookup-status--ok';
+          qlStatus.textContent = `${formatScheduleSuccessSummary(seg)} (click another segment to switch)`;
+        }
+      };
+
+      if (preferredIdx >= 0) {
+        applyQuickSegment(segments[preferredIdx], {
+          overwrite: true,
+          resultSource: result.scheduleSource,
+          resultVerifiedAt: result.verifiedAt,
+          updateBranch: true
+        });
+        if (qlStatus) {
+          qlStatus.className = 'lookup-status lookup-status--ok';
+          qlStatus.textContent = `${formatScheduleSuccessSummary(segments[preferredIdx])} — ${segments.length} segments found`;
+        }
+      } else {
+        qlProvenance = { scheduleSource: 'manual', verifiedAt: null, snapshot: null };
+        if (qlStatus) {
+          qlStatus.className = 'lookup-status lookup-status--ok';
+          qlStatus.textContent = result.message || `Multiple flights found for ${segments[0].flight} — click a segment to select:`;
+        }
+      }
+
+      renderLookupSegmentPicker(qlChoices, segments, {
+        selectedIdx: preferredIdx,
+        flightLabel: segments[0].flight,
+        onSelect: handlePick
+      });
     } else {
       qlProvenance = { scheduleSource: 'manual', verifiedAt: null, snapshot: null };
+      renderLookupSegmentPicker(qlChoices, []);
       if (qlStatus) {
         qlStatus.className = 'lookup-status lookup-status--miss';
         qlStatus.textContent = result?.message || 'No live flights returned from AeroDataBox — verify RapidAPI key or date';

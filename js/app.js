@@ -32,7 +32,9 @@ import { fetchFaaNasStatus } from './services/faaNas.js';
 import {
   lookupFlightSchedule,
   recordLearnedSchedule,
-  normalizeFlightCode
+  normalizeFlightCode,
+  findPreferredSegmentIndex,
+  formatScheduleSuccessSummary
 } from './services/flightSchedule.js';
 import {
   discoverRouteOptions,
@@ -59,7 +61,9 @@ import {
   sortTripsByDate,
   updateSyncModalDiagnostic,
   openLegModal,
-  openTripManagerModal
+  openTripManagerModal,
+  isDefaultBranchPlaceholder,
+  renderLookupSegmentPicker
 } from './ui/modals.js';
 
 // ===== APPLICATION STATE =====
@@ -726,8 +730,16 @@ async function handleVerifyManualLeg(legId) {
 
   uiState.verifyingLegId = null;
 
-  if (result?.found && result.schedule) {
-    const s = result.schedule;
+  const verifiedSegments = Array.isArray(result?.schedules) && result.schedules.length
+    ? result.schedules
+    : (result?.schedule ? [result.schedule] : []);
+
+  if (result?.found && verifiedSegments.length > 0) {
+    const matchIdx = findPreferredSegmentIndex(verifiedSegments, {
+      typedOrigin: leg.origin,
+      typedDest: leg.dest
+    });
+    const s = verifiedSegments[matchIdx >= 0 ? matchIdx : 0];
     if (s.flight) leg.flight = s.flight;
     if (s.carrier) leg.carrier = s.carrier;
     if (s.origin) leg.origin = s.origin;
@@ -737,7 +749,7 @@ async function handleVerifyManualLeg(legId) {
     if (s.arrDate) leg.arrDate = s.arrDate;
     if (s.aircraft) leg.aircraft = s.aircraft;
     leg.scheduleSource = 'aerodatabox';
-    leg.verifiedAt = result.verifiedAt || new Date().toISOString();
+    leg.verifiedAt = s.verifiedAt || result.verifiedAt || new Date().toISOString();
     if (!state.learnedSchedules) state.learnedSchedules = {};
     recordLearnedSchedule(state.learnedSchedules, leg);
     commitState();
@@ -762,9 +774,11 @@ async function handleScheduleLookup(flight, depDate) {
   return result;
 }
 
-async function runLegModalLookup({ overwrite = false } = {}) {
+function applySegmentToLegModal(seg, { overwrite = true, resultSource = 'aerodatabox', resultVerifiedAt = null, updateBranch = false } = {}) {
   const flightInput = document.getElementById('leg-flight');
   const carrierInput = document.getElementById('leg-carrier');
+  const branchInput = document.getElementById('leg-branch');
+  const slotInput = document.getElementById('leg-plan-slot');
   const originInput = document.getElementById('leg-origin');
   const destInput = document.getElementById('leg-dest');
   const aircraftInput = document.getElementById('leg-aircraft');
@@ -772,8 +786,54 @@ async function runLegModalLookup({ overwrite = false } = {}) {
   const arrDateInput = document.getElementById('leg-arr-date');
   const depInput = document.getElementById('leg-dep');
   const arrInput = document.getElementById('leg-arr');
+  const legForm = document.getElementById('leg-editor-form');
+
+  const norm = normalizeFlightCode(seg.flight || seg.flightNumber || flightInput?.value || '');
+  if (flightInput && norm.display) flightInput.value = norm.display;
+  if (carrierInput && (seg.carrier || norm.carrier) && (overwrite || !carrierInput.value.trim())) {
+    carrierInput.value = seg.carrier || norm.carrier;
+  }
+  if (depInput && (seg.dep || seg.depTime)) depInput.value = seg.dep || seg.depTime;
+  if (arrInput && (seg.arr || seg.arrTime)) arrInput.value = seg.arr || seg.arrTime;
+  if (arrDateInput && seg.arrDate) arrDateInput.value = seg.arrDate;
+  if (originInput && seg.origin && (overwrite || !originInput.value.trim())) originInput.value = seg.origin;
+  if (destInput && seg.dest && (overwrite || !destInput.value.trim())) destInput.value = seg.dest;
+  if (aircraftInput && (overwrite || !aircraftInput.value.trim())) aircraftInput.value = seg.aircraft || '';
+
+  if (updateBranch && branchInput && seg.origin && seg.dest && isDefaultBranchPlaceholder(branchInput.value)) {
+    const slot = slotInput?.value || 'A';
+    branchInput.value = `Plan ${slot}: ${norm.display || seg.flight} (${seg.origin} → ${seg.dest})`;
+  }
+
+  if (legForm) {
+    const nextSource = (seg.scheduleSource === 'aerodatabox' || seg.scheduleSource === 'cached')
+      ? seg.scheduleSource
+      : (resultSource === 'aerodatabox' || resultSource === 'cached' ? resultSource : 'manual');
+    legForm.dataset.scheduleSource = nextSource;
+    legForm.dataset.verifiedAt = nextSource !== 'manual' ? (seg.verifiedAt || resultVerifiedAt || new Date().toISOString()) : '';
+    legForm.dataset.verifiedSnapshot = nextSource !== 'manual'
+      ? JSON.stringify({
+        flight: String(flightInput?.value || '').trim().toUpperCase(),
+        origin: String(originInput?.value || '').trim().toUpperCase(),
+        dest: String(destInput?.value || '').trim().toUpperCase(),
+        depDate: normalizeDateISO(depDateInput?.value),
+        arrDate: normalizeDateISO(arrDateInput?.value),
+        dep: String(depInput?.value || '').trim(),
+        arr: String(arrInput?.value || '').trim()
+      })
+      : '';
+  }
+}
+
+async function runLegModalLookup({ overwrite = false } = {}) {
+  const flightInput = document.getElementById('leg-flight');
+  const originInput = document.getElementById('leg-origin');
+  const destInput = document.getElementById('leg-dest');
+  const depDateInput = document.getElementById('leg-dep-date');
   const statusEl = document.getElementById('leg-lookup-status');
+  const choicesEl = document.getElementById('leg-lookup-choices');
   const btn = document.getElementById('btn-leg-lookup');
+  const legForm = document.getElementById('leg-editor-form');
 
   const flightVal = flightInput?.value.trim() || '';
   const depDateVal = normalizeDateISO(depDateInput?.value);
@@ -783,6 +843,7 @@ async function runLegModalLookup({ overwrite = false } = {}) {
       statusEl.className = 'lookup-status lookup-status--miss';
       statusEl.textContent = 'Enter a Flight # first (e.g. AS 313, AS 622, or DL 167)';
     }
+    renderLookupSegmentPicker(choicesEl, []);
     return;
   }
   if (!overwrite && !depDateVal) return;
@@ -796,44 +857,81 @@ async function runLegModalLookup({ overwrite = false } = {}) {
   const result = await handleScheduleLookup(flightVal, depDateVal);
   if (btn) btn.disabled = false;
 
-  if (result?.found && result.schedule) {
-    const s = result.schedule;
-    const norm = normalizeFlightCode(s.flight || flightVal);
-    if (flightInput && norm.display) flightInput.value = norm.display;
-    if (carrierInput && norm.carrier && (overwrite || !carrierInput.value.trim())) carrierInput.value = norm.carrier;
-    if (depInput && s.dep) depInput.value = s.dep;
-    if (arrInput && s.arr) arrInput.value = s.arr;
-    if (arrDateInput && s.arrDate) arrDateInput.value = s.arrDate;
-    if (originInput && s.origin && (overwrite || !originInput.value.trim())) originInput.value = s.origin;
-    if (destInput && s.dest && (overwrite || !destInput.value.trim())) destInput.value = s.dest;
-    if (aircraftInput && (overwrite || !aircraftInput.value.trim())) aircraftInput.value = s.aircraft || '';
+  const segments = Array.isArray(result?.schedules) && result.schedules.length
+    ? result.schedules
+    : (result?.schedule ? [result.schedule] : []);
 
-    const legForm = document.getElementById('leg-editor-form');
-    if (legForm) {
-      const nextSource = result.scheduleSource === 'aerodatabox' || result.scheduleSource === 'cached'
-        ? result.scheduleSource
-        : 'manual';
-      legForm.dataset.scheduleSource = nextSource;
-      legForm.dataset.verifiedAt = nextSource !== 'manual' ? (result.verifiedAt || new Date().toISOString()) : '';
-      legForm.dataset.verifiedSnapshot = nextSource !== 'manual'
-        ? JSON.stringify({
-          flight: String(flightInput?.value || '').trim().toUpperCase(),
-          origin: String(originInput?.value || '').trim().toUpperCase(),
-          dest: String(destInput?.value || '').trim().toUpperCase(),
-          depDate: normalizeDateISO(depDateInput?.value),
-          arrDate: normalizeDateISO(arrDateInput?.value),
-          dep: String(depInput?.value || '').trim(),
-          arr: String(arrInput?.value || '').trim()
-        })
-        : '';
-    }
-
+  if (result?.found && segments.length === 1) {
+    renderLookupSegmentPicker(choicesEl, []);
+    applySegmentToLegModal(segments[0], {
+      overwrite,
+      resultSource: result.scheduleSource,
+      resultVerifiedAt: result.verifiedAt,
+      updateBranch: false
+    });
     if (statusEl) {
       statusEl.className = 'lookup-status lookup-status--ok';
       statusEl.textContent = result.message;
     }
+  } else if (result?.found && segments.length > 1) {
+    const activeTrip = getActiveTrip();
+    const tripOrigins = (activeTrip?.legs || []).map((l) => l.origin);
+    const tripDests = (activeTrip?.legs || []).map((l) => l.dest);
+    const preferredIdx = findPreferredSegmentIndex(segments, {
+      typedOrigin: originInput?.value || '',
+      typedDest: destInput?.value || '',
+      tripOrigins,
+      tripDests
+    });
+
+    const handlePick = (seg, idx) => {
+      applySegmentToLegModal(seg, {
+        overwrite: true,
+        resultSource: result.scheduleSource,
+        resultVerifiedAt: result.verifiedAt,
+        updateBranch: true
+      });
+      renderLookupSegmentPicker(choicesEl, segments, {
+        selectedIdx: idx,
+        flightLabel: seg.flight,
+        onSelect: handlePick
+      });
+      if (statusEl) {
+        statusEl.className = 'lookup-status lookup-status--ok';
+        statusEl.textContent = `${formatScheduleSuccessSummary(seg)} (click another segment to switch)`;
+      }
+    };
+
+    if (preferredIdx >= 0) {
+      applySegmentToLegModal(segments[preferredIdx], {
+        overwrite: true,
+        resultSource: result.scheduleSource,
+        resultVerifiedAt: result.verifiedAt,
+        updateBranch: true
+      });
+      if (statusEl) {
+        statusEl.className = 'lookup-status lookup-status--ok';
+        statusEl.textContent = `${formatScheduleSuccessSummary(segments[preferredIdx])} — ${segments.length} segments found`;
+      }
+    } else {
+      if (legForm) {
+        legForm.dataset.scheduleSource = 'manual';
+        legForm.dataset.verifiedAt = '';
+        legForm.dataset.verifiedSnapshot = '';
+      }
+      if (statusEl) {
+        statusEl.className = 'lookup-status lookup-status--ok';
+        statusEl.textContent = result.message || `Multiple flights found for ${segments[0].flight} — click a segment to select:`;
+      }
+    }
+
+    renderLookupSegmentPicker(choicesEl, segments, {
+      selectedIdx: preferredIdx,
+      flightLabel: segments[0].flight,
+      onSelect: handlePick
+    });
   } else {
-    const legForm = document.getElementById('leg-editor-form');
+    renderLookupSegmentPicker(choicesEl, []);
     if (legForm) {
       legForm.dataset.scheduleSource = 'manual';
       legForm.dataset.verifiedAt = '';

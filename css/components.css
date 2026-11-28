@@ -3292,3 +3292,96 @@ input[type="date"]:hover::-webkit-calendar-picker-indicator {
   font-size: 10px;
   font-weight: 800;
 }
+
+/* ===== MULTI-SEGMENT FLIGHT LOOKUP PICKER ===== */
+.lookup-choices {
+  margin-top: 6px;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(180deg, rgba(14, 34, 56, 0.55), rgba(11, 18, 32, 0.96));
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lookup-choices__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lookup-choices__title {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  color: #38bdf8;
+}
+
+.lookup-choices__hint {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.lookup-choices__list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.lookup-choice-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 38px;
+  padding: 7px 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(15, 23, 42, 0.9);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s, background 0.14s, box-shadow 0.14s;
+}
+
+.lookup-choice-btn:hover {
+  border-color: var(--cyan);
+  background: rgba(24, 38, 66, 0.96);
+}
+
+.lookup-choice-btn.is-selected {
+  border-color: rgba(52, 211, 153, 0.7);
+  background: rgba(16, 185, 129, 0.14);
+  box-shadow: 0 0 12px -4px rgba(16, 185, 129, 0.45);
+}
+
+.lookup-choice-btn__main {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #f8fafc;
+  line-height: 1.35;
+}
+
+.lookup-choice-btn__tag {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #7dd3fc;
+}
+
+.lookup-choice-btn.is-selected .lookup-choice-btn__tag {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: rgba(52, 211, 153, 0.55);
+  color: #34d399;
+}
