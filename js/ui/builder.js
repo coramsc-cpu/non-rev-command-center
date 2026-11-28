@@ -1,9 +1,8 @@
 /**
  * Left / Top Panel: Trip & Leg Builder
- * Auto-Build Routes discovery, Home Base selector (SEA primary / PAE secondary), trip settings, and quick leg builder.
+ * Auto-Build Routes discovery, active trip profile, and quick leg entry.
  */
 
-import { HOME_BASES } from '../data/airports.js';
 import { PLAN_SLOTS, PRIORITY_OPTIONS } from '../data/zedCarriers.js';
 import { normalizeDateISO } from './datePicker.js';
 import { normalizeStandbyPosition, normalizeNullableCount } from '../engine/scoring.js';
@@ -18,9 +17,6 @@ export function escapeHtml(str) {
 }
 
 export function renderBuilderPanel(container, state, activeTrip, handlers, discoveryState = null) {
-  const baseBadge = document.getElementById('builder-base-badge');
-  if (baseBadge) baseBadge.textContent = `BASE: ${state.homeBase}`;
-
   const existingBranches = [...new Set((activeTrip?.legs || []).map((l) => l.branch).filter(Boolean))];
   const defaultBranch = existingBranches[0] || 'Plan A: Primary Metal';
   const defaultDiscOrigin = discoveryState?.origin || state.homeBase || 'SEA';
@@ -139,30 +135,6 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
           `}
         </div>
       ` : ''}
-    </section>
-
-    <!-- HOME BASE SELECTOR -->
-    <section class="section-card" aria-label="Home base configuration">
-      <h3 class="section-card__title">
-        <span>Home Base Origin</span>
-        <span class="mono muted">PNW OPS</span>
-      </h3>
-      <div class="base-switcher">
-        ${HOME_BASES.map((base) => `
-          <button
-            type="button"
-            class="base-card ${state.homeBase === base.code ? 'is-active' : ''}"
-            data-action="select-base"
-            data-base="${base.code}"
-          >
-            <span class="base-card__code">
-              ${base.code}
-              <span class="base-card__tag">${base.code === 'SEA' ? 'PRIMARY' : 'ALT'}</span>
-            </span>
-            <span class="base-card__name">${escapeHtml(base.name)}</span>
-          </button>
-        `).join('')}
-      </div>
     </section>
 
     <!-- ACTIVE TRIP PARAMETERS -->
@@ -323,11 +295,6 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
     if (handlers.onApplyDiscoveredRoutes) {
       handlers.onApplyDiscoveredRoutes(checkedIds);
     }
-  });
-
-  // Wire home base buttons
-  container.querySelectorAll('[data-action="select-base"]').forEach((btn) => {
-    btn.addEventListener('click', () => handlers.onSelectBase(btn.dataset.base));
   });
 
   // Wire full leg modal trigger

@@ -175,7 +175,7 @@
 /* ===== 3-PANEL COCKPIT GRID ===== */
 .cockpit-grid {
   display: grid;
-  grid-template-columns: 340px minmax(0, 1fr) 330px;
+  grid-template-columns: 310px minmax(0, 1fr) 320px;
   gap: 12px;
   padding: 12px 14px 18px;
   flex: 1;
@@ -191,6 +191,11 @@
   flex-direction: column;
   min-width: 0;
   overflow: hidden;
+}
+
+.cockpit-panel--board {
+  border-color: rgba(56, 189, 248, 0.24);
+  box-shadow: 0 12px 34px -10px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(56, 189, 248, 0.08);
 }
 
 .panel-header {
@@ -238,7 +243,7 @@
 /* Wide desktop screens: independent scrolling panels for full-cockpit feel */
 @media (min-width: 1280px) {
   .cockpit-grid {
-    grid-template-columns: 350px minmax(0, 1fr) 360px;
+    grid-template-columns: 310px minmax(0, 1fr) 320px;
     height: calc(100dvh - var(--status-bar-height) - 46px);
     overflow: hidden;
   }

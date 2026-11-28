@@ -3,7 +3,7 @@
  * + Top Hub Ripple-Effect Status Strip (SEA, PAE, SFO, LAX, ANC, PDX, YVR, DTW, HND, NRT).
  */
 
-import { getAirportProfile, RIPPLE_HUBS } from '../data/airports.js';
+import { getAirportProfile, HOME_BASES, RIPPLE_HUBS } from '../data/airports.js';
 import { riskLabelPlain } from '../services/weather.js';
 import { formatSyncTimestamp } from '../services/gistSync.js';
 import { escapeHtml } from './builder.js';
@@ -110,11 +110,33 @@ export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime
     codes.unshift(feedRuntime.focusedHub);
   }
 
+  const homeBaseToggleBar = `
+    <div class="home-base-bar" role="group" aria-label="Home Base Origin">
+      <div class="home-base-bar__header">
+        <span class="home-base-bar__label">HOME BASE ORIGIN</span>
+        <span class="mono muted" style="font-size:10px;">PNW OPS</span>
+      </div>
+      <div class="home-base-bar__pills">
+        ${HOME_BASES.map((base) => `
+          <button
+            type="button"
+            class="home-base-pill ${state.homeBase === base.code ? 'is-active' : ''}"
+            data-action="select-base"
+            data-base="${base.code}"
+            title="${escapeHtml(base.name)}"
+          >
+            <span class="home-base-pill__code">${base.code}</span>
+            <span class="home-base-pill__tag">${base.code === 'SEA' ? 'PRIMARY' : 'ALT'}</span>
+          </button>
+        `).join('')}
+      </div>
+    </div>
+  `;
+
   const statusBanner = `
     <div class="feed-status-card">
       <div class="feed-status-card__row">
         <span class="mono"><strong>LIVE FEEDS:</strong> ${feedRuntime.loading ? 'Fetching FAA NAS + METAR/TAF + Open-Meteo...' : (feedRuntime.sources.length ? feedRuntime.sources.join(' • ') : 'Ready')}</span>
-        <button type="button" class="btn btn--ghost btn--xs" data-action="open-feed-settings">Proxy Settings</button>
       </div>
       ${feedRuntime.faaNotice ? `
         <div class="feed-notice">
@@ -249,9 +271,13 @@ export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime
     `;
   }).join('');
 
-  container.innerHTML = statusBanner + cardsHtml;
+  container.innerHTML = homeBaseToggleBar + statusBanner + cardsHtml;
 
-  container.querySelector('[data-action="open-feed-settings"]')?.addEventListener('click', handlers.onOpenFeedSettings);
+  container.querySelectorAll('[data-action="select-base"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (handlers.onSelectBase) handlers.onSelectBase(btn.dataset.base);
+    });
+  });
 
   container.querySelectorAll('[data-action="set-risk"]').forEach((btn) => {
     btn.addEventListener('click', () => {

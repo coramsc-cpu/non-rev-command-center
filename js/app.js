@@ -393,12 +393,6 @@ function renderAll() {
       onOpenScheduleApi() {
         openScheduleApiModal(scheduleApiConfig, Object.keys(state.learnedSchedules || {}).length);
       },
-      onSelectBase(baseCode) {
-        state.homeBase = baseCode;
-        if (activeTrip) activeTrip.homeBase = baseCode;
-        commitState();
-        showToast(`Home base switched to ${baseCode}.`, 'go');
-      },
       onUpdateTripField(field, value) {
         const trip = getActiveTrip();
         if (!trip) return;
@@ -591,6 +585,14 @@ function renderAll() {
 
   if (riskEl) {
     renderAirportRiskPanel(riskEl, state, activeTrip, feedRuntime, {
+      onSelectBase(baseCode) {
+        if (state.homeBase === baseCode) return;
+        state.homeBase = baseCode;
+        if (activeTrip) activeTrip.homeBase = baseCode;
+        discoveryState.origin = baseCode;
+        commitState();
+        showToast(`Home base switched to ${baseCode}.`, 'go');
+      },
       onOpenFeedSettings() {
         openFeedSettingsModal(feedConfig, feedRuntime, scheduleApiConfig.rapidApiKey || state.rapidApiKey || '');
       },
