@@ -541,6 +541,13 @@
             <input id="feed-proxy-url" class="input input--mono" type="text" placeholder="/api/proxy?url= or https://my-worker.workers.dev/?url=" />
           </div>
           <div class="field field--full">
+            <label class="field__label" for="feed-rapidapi-key">RapidAPI Key (<code>X-RapidAPI-Key</code>) <span class="muted">— AeroDataBox flight lookup &amp; route discovery (Gist synced)</span></label>
+            <div class="input-with-action">
+              <input id="feed-rapidapi-key" class="input input--mono" type="password" autocomplete="off" placeholder="Paste AeroDataBox RapidAPI key" />
+              <button id="btn-toggle-feed-rapid-key" class="btn btn--subtle btn--sm" type="button">Show</button>
+            </div>
+          </div>
+          <div class="field field--full">
             <label class="toggle-row">
               <input id="feed-autofetch" type="checkbox" />
               <span>

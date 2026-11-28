@@ -608,7 +608,7 @@ function renderAll() {
   if (riskEl) {
     renderAirportRiskPanel(riskEl, state, activeTrip, feedRuntime, {
       onOpenFeedSettings() {
-        openFeedSettingsModal(feedConfig, feedRuntime);
+        openFeedSettingsModal(feedConfig, feedRuntime, scheduleApiConfig.rapidApiKey || state.rapidApiKey || '');
       },
       onSetAirportRisk(code, riskLevel) {
         state.airportStates[code] = {
@@ -988,7 +988,16 @@ function wireEvents() {
 
   // Live Feeds & Proxy Settings Modal
   document.getElementById('btn-feed-settings')?.addEventListener('click', () => {
-    openFeedSettingsModal(feedConfig, feedRuntime);
+    openFeedSettingsModal(feedConfig, feedRuntime, scheduleApiConfig.rapidApiKey || state.rapidApiKey || '');
+  });
+
+  document.getElementById('btn-toggle-feed-rapid-key')?.addEventListener('click', () => {
+    const keyInput = document.getElementById('feed-rapidapi-key');
+    const toggleBtn = document.getElementById('btn-toggle-feed-rapid-key');
+    if (!keyInput || !toggleBtn) return;
+    const showing = keyInput.type === 'text';
+    keyInput.type = showing ? 'password' : 'text';
+    toggleBtn.textContent = showing ? 'Show' : 'Hide';
   });
 
   // Schedule API & RapidAPI Settings Modal
@@ -1055,6 +1064,17 @@ function wireEvents() {
       autoFetchOnLoad: document.getElementById('feed-autofetch').checked
     };
     saveFeedConfig(feedConfig);
+
+    const rapidInput = document.getElementById('feed-rapidapi-key');
+    if (rapidInput) {
+      const nextRapidKey = rapidInput.value.trim();
+      if (nextRapidKey !== (scheduleApiConfig.rapidApiKey || '') || nextRapidKey !== (state.rapidApiKey || '')) {
+        scheduleApiConfig = { ...scheduleApiConfig, rapidApiKey: nextRapidKey };
+        saveScheduleApiConfig(scheduleApiConfig);
+        state.rapidApiKey = nextRapidKey;
+        commitState();
+      }
+    }
   };
 
   document.getElementById('feed-settings-form')?.addEventListener('submit', (e) => {

@@ -51,7 +51,7 @@ export function openSyncModal(syncConfig) {
   dialog.showModal();
 }
 
-export function openFeedSettingsModal(feedConfig, feedRuntime) {
+export function openFeedSettingsModal(feedConfig, feedRuntime, rapidApiKey = '') {
   const dialog = document.getElementById('modal-feeds');
   if (!dialog) return;
 
@@ -59,11 +59,20 @@ export function openFeedSettingsModal(feedConfig, feedRuntime) {
   document.getElementById('feed-proxy-url').value = feedConfig.proxyUrl || '/api/proxy?url=';
   document.getElementById('feed-autofetch').checked = Boolean(feedConfig.autoFetchOnLoad);
 
+  const rapidInput = document.getElementById('feed-rapidapi-key');
+  if (rapidInput) {
+    rapidInput.value = rapidApiKey || '';
+    rapidInput.type = 'password';
+  }
+  const toggleBtn = document.getElementById('btn-toggle-feed-rapid-key');
+  if (toggleBtn) toggleBtn.textContent = 'Show';
+
   const statusBox = document.getElementById('feed-modal-status');
   if (statusBox) {
     const srcText = feedRuntime?.sources?.length ? feedRuntime.sources.join(', ') : 'Not fetched yet';
     const faaText = feedRuntime?.faaOk ? 'FAA NAS OK' : (feedRuntime?.faaNotice || 'FAA NAS pending');
-    statusBox.textContent = `SOURCES: ${srcText} • ${faaText}`;
+    const adbText = rapidApiKey?.trim() ? 'AeroDataBox RapidAPI READY' : 'AeroDataBox key not set';
+    statusBox.textContent = `SOURCES: ${srcText} • ${faaText} • ${adbText}`;
   }
   dialog.showModal();
 }
