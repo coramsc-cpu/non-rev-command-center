@@ -7,6 +7,7 @@
 
 import { getAirportProfile } from '../data/airports.js';
 import { getPriorityMeta } from '../data/zedCarriers.js';
+import { getCommercialFaaEvents } from '../services/faaNas.js';
 
 export const MIN_CONN_DOMESTIC_MIN = 90;
 export const MIN_CONN_INTL_MIN = 150; // 2.5 hours
@@ -425,8 +426,9 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
   for (const [code, st, isOrig] of [[origCode, origState, true], [destCode, destState, false]]) {
     if (!code) continue;
     const roleTxt = isOrig ? 'Origin' : 'Dest';
-    if (st.faa?.events?.length) {
-      const gs = st.faa.events.find((e) => e.type === 'GS' || e.type === 'CLSD');
+    const commercialFaa = getCommercialFaaEvents(st.faa);
+    if (commercialFaa.length > 0) {
+      const gs = commercialFaa.find((e) => e.type === 'GS' || (e.type === 'CLSD' && !e.gaOnly));
       if (gs) {
         activeGroundStop = true;
         score -= 22;
@@ -435,10 +437,14 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
       } else {
         score -= 9;
         reasons.push(`${code} FAA ${st.faa.shortTag}`);
-        pushFactor(`${code} (${roleTxt}) FAA ${st.faa.shortTag}`, -9, { category: 'faa', tone: 'caution', detail: st.faa.events[0]?.detail || 'Active FAA NAS delay program' });
+        pushFactor(`${code} (${roleTxt}) FAA ${st.faa.shortTag}`, -9, { category: 'faa', tone: 'caution', detail: commercialFaa[0]?.detail || 'Active FAA NAS delay program' });
       }
     } else {
-      const risk = isOrig ? origRisk : destRisk;
+      // If cached st.faa only had GA/PPR closures and no manual override, rely on weather risk rather than stale GA-elevated risk
+      const hadOnlyGaFaa = Array.isArray(st.faa?.events) && st.faa.events.length > 0 && commercialFaa.length === 0;
+      const risk = (hadOnlyGaFaa && !st.manualRiskOverride)
+        ? (st.wx?.risk || getAirportProfile(code).defaultRisk)
+        : (isOrig ? origRisk : destRisk);
       const wxSummary = st.wx?.plainSummary || (st.manualRiskOverride ? 'Manual risk override active' : 'Elevated station disruption risk');
       if (risk === 'HIGH') {
         const pen = isOrig ? -16 : -14;

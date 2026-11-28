@@ -7,7 +7,7 @@
  */
 
 import { getAirportProfile } from '../data/airports.js';
-import { buildFeedUrl } from './faaNas.js';
+import { buildFeedUrl, getCommercialFaaEvents } from './faaNas.js';
 
 const AWC_METAR_URL = 'https://aviationweather.gov/api/data/metar';
 const AWC_TAF_URL = 'https://aviationweather.gov/api/data/taf';
@@ -100,13 +100,14 @@ export function assessDisruptionRisk({
     ? Number((Number(tempC) - Number(dewpointC)).toFixed(1))
     : null;
 
-  // 1. FAA NAS Ground Stops / GDPs / Closures / Delays
-  if (faa?.events?.length) {
-    const faaSev = faa.severity || 'MOD';
+  // 1. FAA NAS Ground Stops / GDPs / Closures / Delays (commercial airline impacting only)
+  const commercialFaa = getCommercialFaaEvents(faa);
+  if (commercialFaa.length > 0) {
+    const faaSev = commercialFaa.some((e) => e.severity === 'HIGH') ? 'HIGH' : 'MOD';
     risk = maxRisk(risk, faaSev);
     if (faaSev === 'HIGH') highTags.push(faa.shortTag || 'FAA');
     else modTags.push(faa.shortTag || 'FAA');
-    for (const ev of faa.events) {
+    for (const ev of commercialFaa) {
       flags.push(`FAA ${ev.detail}`);
     }
   }
@@ -231,13 +232,16 @@ export function evaluateWindowDisruption(airportCode, hhmm, airportState = {}) {
     };
   }
 
-  const effectiveRisk = airportState.risk || 'LOW';
-  const tag = faa?.shortTag || wx?.shortTag || wx?.fltCat || (effectiveRisk === 'LOW' ? 'OK' : effectiveRisk);
+  const commercialFaa = getCommercialFaaEvents(faa);
+  const effectiveRisk = (Array.isArray(faa?.events) && faa.events.length > 0 && commercialFaa.length === 0 && !airportState.manualRiskOverride)
+    ? (wx?.risk || 'LOW')
+    : (airportState.risk || 'LOW');
+  const tag = (commercialFaa.length > 0 ? faa?.shortTag : '') || wx?.shortTag || wx?.fltCat || (effectiveRisk === 'LOW' ? 'OK' : effectiveRisk);
   return {
     risk: effectiveRisk,
     label: riskLabelPlain(effectiveRisk),
     shortTag: tag,
-    summary: wx?.plainSummary || (faa?.events?.[0]?.detail) || `${riskLabelPlain(effectiveRisk)} disruption risk`
+    summary: wx?.plainSummary || (commercialFaa[0]?.detail) || `${riskLabelPlain(effectiveRisk)} disruption risk`
   };
 }
 

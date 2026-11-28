@@ -71,6 +71,41 @@ function extractAllBlocks(xml, tag) {
 }
 
 /**
+ * Detect whether an FAA NAS Airport Closure NOTAM/reason is a routine General Aviation (GA)
+ * or Prior Permission Required (PPR) ramp restriction that does NOT affect commercial airline flights.
+ * Examples ignored:
+ *   "!LAS 11/245 LAS AD AP CLSD TO NON SKED TRANSIENT GA ACFT EXC PPR"
+ *   "!SEA 11/102 SEA AD AP CLSD TO NON SK GA ACFT EXC 24HR PPR"
+ * Genuine commercial/all-aircraft/runway closures remain active.
+ */
+export function isNonCommercialClosureReason(reasonText) {
+  const txt = String(reasonText || '').trim();
+  if (!txt) return false;
+
+  const hasGaOrPprPattern = /\b(?:NON[\s-]*SK(?:ED)?|NON[\s-]*SCHED(?:ULED)?|TRANSIENT\s+GA|GA\s+ACFT|GEN(?:ERAL)?\s+AV(?:IATION)?|PRIVATE\s+RAMP|UNSCHEDULED\s+GA|PPR)\b/i.test(txt);
+  if (!hasGaOrPprPattern) return false;
+
+  // Keep if it explicitly indicates a runway closure or all-aircraft/commercial airline shutdown
+  const isCommercialOrRunwayShutdown = /\b(?:RWY|RUNWAY)\b|CLSD\s+TO\s+ALL|CLOSED\s+TO\s+ALL|\bALL\s+(?:ACFT|OPS|TRAFFIC|AIRCRAFT)\b|\b(?:COMMERCIAL|AIR\s*CARRIER|PART\s*121)\s+(?:CLSD|CLOSED|SUSPENDED|SHUTDOWN)\b/i.test(txt);
+  return !isCommercialOrRunwayShutdown;
+}
+
+/**
+ * Filter an airport's FAA NAS event list down to verified commercial-impacting events only
+ * (excludes gaOnly: true events and any legacy cached GA/PPR closure notices).
+ */
+export function getCommercialFaaEvents(faa) {
+  const raw = Array.isArray(faa?.events) ? faa.events : [];
+  return raw.filter((ev) => {
+    if (!ev || ev.gaOnly) return false;
+    if (ev.type === 'CLSD' && isNonCommercialClosureReason(ev.reason || ev.detail)) {
+      return false;
+    }
+    return true;
+  });
+}
+
+/**
  * Pure parser for FAA NAS XML (`airport-status-information`).
  * Works identically in browser and Node without external DOM libraries.
  * Returns { updateTime, byAirport: { [IATA]: { severity, shortTag, events: [...] } } }
@@ -107,7 +142,8 @@ export function parseFaaNasXml(xmlText) {
         reason,
         avgMin: null,
         detail: `GROUND STOP${endTime ? ` until ${endTime}` : ''} — ${reason}`,
-        severity: 'HIGH'
+        severity: 'HIGH',
+        gaOnly: false
       });
     }
   }
@@ -128,17 +164,28 @@ export function parseFaaNasXml(xmlText) {
         reason,
         avgMin,
         detail: `GDP avg ${avgStr || 'active'}${maxStr ? ` (max ${maxStr})` : ''} — ${reason}`,
-        severity: sev
+        severity: sev,
+        gaOnly: false
       });
     }
   }
 
-  // 3. Airport / Runway Closures
-  for (const closeSection of extractAllBlocks(xml, 'Airport_Closure_List')) {
+  // 3. Airport / Runway Closures (excluding routine GA / Non-Sked / PPR ramp NOTAMs)
+  const closureSections = [
+    ...extractAllBlocks(xml, 'Airport_Closure_List'),
+    ...extractAllBlocks(xml, 'Airport_Closure_Information')
+  ];
+  for (const closeSection of closureSections) {
     for (const ap of extractAllBlocks(closeSection, 'Airport')) {
-      const arpt = ensureAirport(extractTagText(ap, 'ARPT'));
-      if (!arpt) continue;
+      const iata = (extractTagText(ap, 'ARPT') || '').trim().toUpperCase();
+      if (!iata) continue;
       const reason = extractTagText(ap, 'Reason') || 'Runway / Airport Closure';
+      // Ignore routine GA / Non-Scheduled / PPR ramp notices for commercial airline non-rev flights
+      if (isNonCommercialClosureReason(reason)) {
+        continue;
+      }
+      const arpt = ensureAirport(iata);
+      if (!arpt) continue;
       const reopen = extractTagText(ap, 'Reopen');
       const isRunwayOnly = /rwy|runway/i.test(reason);
       arpt.events.push({
@@ -147,7 +194,8 @@ export function parseFaaNasXml(xmlText) {
         reason,
         avgMin: null,
         detail: `${isRunwayOnly ? 'RUNWAY CLOSED' : 'AIRPORT CLOSED'}${reopen ? ` (reopen ${reopen})` : ''} — ${reason}`,
-        severity: isRunwayOnly ? 'MOD' : 'HIGH'
+        severity: isRunwayOnly ? 'MOD' : 'HIGH',
+        gaOnly: false
       });
     }
   }
@@ -171,22 +219,30 @@ export function parseFaaNasXml(xmlText) {
         reason,
         avgMin: maxMin,
         detail: `${typeAttr} Delay ${minStr || ''}${maxStr ? `–${maxStr}` : ''}${trend ? ` (${trend})` : ''} — ${reason}`,
-        severity: sev
+        severity: sev,
+        gaOnly: false
       });
     }
   }
 
-  // Compute rolled-up severity and crisp short tag for route nodes & hub strip
-  for (const arpt of Object.values(byAirport)) {
-    const hasGS = arpt.events.find((e) => e.type === 'GS');
-    const hasClsd = arpt.events.find((e) => e.type === 'CLSD');
-    const hasGDP = arpt.events.find((e) => e.type === 'GDP');
-    const hasRwy = arpt.events.find((e) => e.type === 'RWY');
-    const hasDly = arpt.events.find((e) => e.type === 'DLY');
+  // Compute rolled-up severity and crisp short tag for route nodes & hub strip (commercial events only)
+  for (const [code, arpt] of Object.entries(byAirport)) {
+    const commercial = getCommercialFaaEvents(arpt);
+    if (commercial.length === 0) {
+      delete byAirport[code];
+      continue;
+    }
+    arpt.events = commercial;
 
-    if (arpt.events.some((e) => e.severity === 'HIGH')) {
+    const hasGS = commercial.find((e) => e.type === 'GS');
+    const hasClsd = commercial.find((e) => e.type === 'CLSD' && !e.gaOnly);
+    const hasGDP = commercial.find((e) => e.type === 'GDP');
+    const hasRwy = commercial.find((e) => e.type === 'RWY');
+    const hasDly = commercial.find((e) => e.type === 'DLY');
+
+    if (commercial.some((e) => e.severity === 'HIGH')) {
       arpt.severity = 'HIGH';
-    } else if (arpt.events.some((e) => e.severity === 'MOD')) {
+    } else if (commercial.some((e) => e.severity === 'MOD')) {
       arpt.severity = 'MOD';
     }
 

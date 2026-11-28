@@ -14,6 +14,7 @@ import {
   RATIO_SCORING_KEY
 } from '../engine/scoring.js';
 import { PLAN_SLOTS, PRIORITY_OPTIONS } from '../data/zedCarriers.js';
+import { getCommercialFaaEvents } from '../services/faaNas.js';
 import { evaluateWindowDisruption } from '../services/weather.js';
 import { escapeHtml } from './builder.js';
 import { getTripTypeMeta } from './modals.js';
@@ -273,11 +274,14 @@ function formatStatusLabel(status) {
 function renderNodeFaaBadge(code, airportStates) {
   const st = airportStates?.[code];
   if (!st) return '';
-  if (st.faa?.events?.length) {
+  const commercialFaa = getCommercialFaaEvents(st.faa);
+  if (commercialFaa.length > 0) {
     const cls = st.faa.severity === 'HIGH' ? 'node-alert--high' : 'node-alert--mod';
-    return `<span class="node-alert ${cls}" title="${escapeHtml(st.faa.events[0].detail)}">${escapeHtml(st.faa.shortTag)}</span>`;
+    return `<span class="node-alert ${cls}" title="${escapeHtml(commercialFaa[0].detail)}">${escapeHtml(st.faa.shortTag)}</span>`;
   }
-  if (st.risk === 'HIGH') {
+  const hadOnlyGaFaa = Array.isArray(st.faa?.events) && st.faa.events.length > 0 && commercialFaa.length === 0;
+  const effRisk = (hadOnlyGaFaa && !st.manualRiskOverride) ? (st.wx?.risk || 'LOW') : st.risk;
+  if (effRisk === 'HIGH') {
     const tag = st.wx?.shortTag || 'WX HIGH';
     return `<span class="node-alert node-alert--high" title="${escapeHtml(st.wx?.plainSummary || 'High disruption risk')}">${escapeHtml(tag)}</span>`;
   }
@@ -331,6 +335,7 @@ function renderConnectionConnector(prevLeg, leg, ev, airportStates) {
   const minLabel = conn.isIntl ? '2.5h Intl' : '90m Dom';
   const durStr = conn.layoverMin !== null ? formatDuration(conn.layoverMin) : 'Set layover';
   const hubFaa = airportStates?.[hub]?.faa;
+  const hubCommercialFaa = getCommercialFaaEvents(hubFaa);
 
   let stateCls = 'conn-card--ok';
   let statusBadge = `<span class="badge badge--go">BUFFER OK (${minLabel})</span>`;
@@ -349,7 +354,7 @@ function renderConnectionConnector(prevLeg, leg, ev, airportStates) {
         <div class="conn-card__top">
           <span class="mono"><strong>${escapeHtml(hub)} LAYOVER:</strong> ${escapeHtml(durStr)}</span>
           ${statusBadge}
-          ${hubFaa?.events?.length ? `<span class="badge badge--${hubFaa.severity === 'HIGH' ? 'nogo' : 'caution'}">FAA ${escapeHtml(hubFaa.shortTag)}</span>` : ''}
+          ${hubCommercialFaa.length ? `<span class="badge badge--${hubFaa.severity === 'HIGH' ? 'nogo' : 'caution'}">FAA ${escapeHtml(hubFaa.shortTag)}</span>` : ''}
           <label class="conn-inline-edit" title="Adjust layover minutes">
             <span class="muted">Min:</span>
             <input

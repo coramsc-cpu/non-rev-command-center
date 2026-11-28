@@ -4,6 +4,7 @@
  */
 
 import { getAirportProfile, HOME_BASES, RIPPLE_HUBS } from '../data/airports.js';
+import { getCommercialFaaEvents } from '../services/faaNas.js';
 import { riskLabelPlain } from '../services/weather.js';
 import { formatSyncTimestamp } from '../services/gistSync.js';
 import { escapeHtml } from './builder.js';
@@ -21,12 +22,16 @@ export function getActiveTripAirports(state, activeTrip, focusedHub = null) {
 export function getHubQuickStatus(code, state) {
   const profile = getAirportProfile(code);
   const st = state.airportStates?.[code] || {};
-  const risk = st.risk || profile.defaultRisk || 'LOW';
   const faa = st.faa || null;
   const wx = st.wx || null;
+  const commercialFaa = getCommercialFaaEvents(faa);
+  const hadOnlyGaFaa = Array.isArray(faa?.events) && faa.events.length > 0 && commercialFaa.length === 0;
+  const risk = (hadOnlyGaFaa && !st.manualRiskOverride)
+    ? (wx?.risk || profile.defaultRisk || 'LOW')
+    : (st.risk || profile.defaultRisk || 'LOW');
 
   let tag = 'OK';
-  if (faa?.events?.length) {
+  if (commercialFaa.length > 0) {
     tag = faa.shortTag || 'FAA';
   } else if (wx?.shortTag && wx.shortTag !== 'OK') {
     tag = wx.shortTag;
@@ -40,8 +45,8 @@ export function getHubQuickStatus(code, state) {
     code,
     risk,
     tag,
-    hasFaa: Boolean(faa?.events?.length),
-    tooltip: faa?.events?.[0]?.detail || wx?.plainSummary || `${code} — ${riskLabelPlain(risk)} disruption risk`
+    hasFaa: commercialFaa.length > 0,
+    tooltip: commercialFaa[0]?.detail || wx?.plainSummary || `${code} — ${riskLabelPlain(risk)} disruption risk`
   };
 }
 
@@ -166,17 +171,21 @@ export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime
   const cardsHtml = codes.map((code) => {
     const profile = getAirportProfile(code);
     const saved = state.airportStates[code] || {};
-    const risk = saved.risk || profile.defaultRisk || 'LOW';
     const wx = saved.wx || null;
     const faa = saved.faa || null;
+    const commercialFaa = getCommercialFaaEvents(faa);
+    const hadOnlyGaFaa = Array.isArray(faa?.events) && faa.events.length > 0 && commercialFaa.length === 0;
+    const risk = (hadOnlyGaFaa && !saved.manualRiskOverride)
+      ? (wx?.risk || profile.defaultRisk || 'LOW')
+      : (saved.risk || profile.defaultRisk || 'LOW');
     const wxCat = wx?.fltCat || saved.wxCat || '';
     const metar = wx?.rawOb || saved.metar || '';
     const taf = wx?.rawTaf || '';
     const userNote = saved.note || '';
     const isFocused = feedRuntime.focusedHub === code;
 
-    const plainRiskText = wx?.plainSummary || (faa?.events?.[0]?.detail
-      ? `${riskLabelPlain(risk)} — FAA ${faa.events[0].detail}`
+    const plainRiskText = wx?.plainSummary || (commercialFaa[0]?.detail
+      ? `${riskLabelPlain(risk)} — FAA ${commercialFaa[0].detail}`
       : `${riskLabelPlain(risk)} — No active weather or FAA disruptions loaded`);
 
     const spreadVal = wx?.spreadC ?? (wx?.tempC !== null && wx?.tempC !== undefined && wx?.dewpointC !== null && wx?.dewpointC !== undefined
@@ -218,10 +227,10 @@ export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime
         </div>
 
         <!-- FAA NAS STATUS BANNER -->
-        ${faa?.events?.length ? `
+        ${commercialFaa.length ? `
           <div class="faa-alert-box faa-alert-box--${faa.severity || 'MOD'}">
             <div class="faa-alert-box__title">FAA NAS ACTIVE (${escapeHtml(faa.shortTag)})</div>
-            ${faa.events.map((ev) => `<div>• ${escapeHtml(ev.detail)}</div>`).join('')}
+            ${commercialFaa.map((ev) => `<div>• ${escapeHtml(ev.detail)}</div>`).join('')}
           </div>
         ` : `
           <div class="faa-normal-row">
