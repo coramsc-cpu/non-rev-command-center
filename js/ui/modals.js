@@ -763,7 +763,29 @@ function bindTripPortfolioDelegation(dialog) {
           }, 4000);
         }
       }
+      return;
     }
+
+    // Click anywhere on a trip card (outside inputs/buttons) to select & open that trip
+    if (e.target?.closest?.('button, input, select, textarea, label, a')) return;
+    const cardEl = e.target?.closest?.('[data-select-trip-card]');
+    if (cardEl && cardEl.dataset.selectTripCard) {
+      handlers.onSelectTrip(cardEl.dataset.selectTripCard);
+      portfolioShowNewForm = false;
+      dialog.close();
+    }
+  });
+
+  dialog.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const cardEl = e.target?.closest?.('[data-select-trip-card]');
+    if (!cardEl || e.target !== cardEl) return;
+    e.preventDefault();
+    const handlers = portfolioHandlersRef;
+    if (!handlers) return;
+    handlers.onSelectTrip(cardEl.dataset.selectTripCard);
+    portfolioShowNewForm = false;
+    dialog.close();
   });
 
   dialog.addEventListener('change', (e) => {
@@ -805,6 +827,32 @@ function bindTripPortfolioDelegation(dialog) {
   });
 }
 
+function formatPortfolioCalendarBadge(isoDate, returnIso = '') {
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) {
+    return { month: 'FLEX', day: '—', sub: '' };
+  }
+  const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+  const [, m, d] = isoDate.split('-').map(Number);
+  let sub = '';
+  if (returnIso && /^\d{4}-\d{2}-\d{2}$/.test(returnIso)) {
+    const [, rm, rd] = returnIso.split('-').map(Number);
+    sub = `⇄ ${months[(rm || 1) - 1]} ${rd}`;
+  }
+  return { month: months[(m || 1) - 1] || '—', day: String(d).padStart(2, '0'), sub };
+}
+
+function deriveTripRouteHeadline(trip, ev) {
+  const legs = Array.isArray(trip?.legs) ? trip.legs : [];
+  if (legs.length === 0) return `${trip?.homeBase || 'SEA'} • No flights yet`;
+  const first = legs[0];
+  if (trip.tripType === 'roundtrip' && first.origin && first.dest) {
+    return `${first.origin} ⇄ ${first.dest}`;
+  }
+  if (ev?.bestBranch?.path) return ev.bestBranch.path;
+  if (ev?.primaryBranch?.path) return ev.primaryBranch.path;
+  return first.origin && first.dest ? `${first.origin} → ${first.dest}` : `${trip.homeBase || 'SEA'}`;
+}
+
 function renderTripPortfolioContents(state, filterStatus = 'ALL') {
   const listEl = document.getElementById('trip-manager-list');
   const summaryEl = document.getElementById('trip-portfolio-summary');
@@ -821,81 +869,154 @@ function renderTripPortfolioContents(state, filterStatus = 'ALL') {
       : sorted;
 
   if (summaryEl) {
-    summaryEl.innerHTML = `
-      <div class="chip-row" role="group" aria-label="Filter portfolio by status">
-        <button type="button" class="filter-chip ${filterStatus === 'ALL' ? 'is-active' : ''}" data-portfolio-filter="ALL">
-          All Trips (${sorted.length})
-        </button>
-        <button type="button" class="filter-chip ${filterStatus === 'firm' ? 'is-active' : ''}" data-portfolio-filter="firm">
-          Firm / Listed (${firmCount})
-        </button>
-        <button type="button" class="filter-chip ${filterStatus === 'loose' ? 'is-active' : ''}" data-portfolio-filter="loose">
-          Loose / Watchlist (${looseCount})
-        </button>
+    const quickJumpHtml = sorted.length >= 2 ? `
+      <div class="portfolio-quick-jump" aria-label="Quick switch trips">
+        <span class="portfolio-quick-jump__lbl">QUICK JUMP:</span>
+        <div class="portfolio-quick-jump__pills">
+          ${sorted.map((t) => {
+            const active = t.id === state.activeTripId;
+            const dt = normalizeDateISO(t.startDate || t.date);
+            const cal = formatPortfolioCalendarBadge(dt);
+            return `
+              <button
+                type="button"
+                class="quick-trip-pill ${active ? 'is-current' : ''} ${t.status === 'loose' ? 'is-loose' : ''}"
+                data-trip-action="select"
+                data-trip-id="${escapeHtml(t.id)}"
+                title="Click to switch directly to ${escapeHtml(t.name)}"
+              >
+                <span class="quick-trip-pill__dot" aria-hidden="true"></span>
+                <span class="quick-trip-pill__name">${escapeHtml(t.name)}</span>
+                <span class="quick-trip-pill__date mono">${escapeHtml(cal.month)} ${escapeHtml(cal.day)}</span>
+              </button>
+            `;
+          }).join('')}
+        </div>
       </div>
-      <span class="muted mono" style="font-size:11px;">Sorted chronologically by Start Date</span>
+    ` : '';
+
+    summaryEl.innerHTML = `
+      <div class="portfolio-summary__row">
+        <div class="chip-row" role="group" aria-label="Filter portfolio by status">
+          <button type="button" class="filter-chip ${filterStatus === 'ALL' ? 'is-active' : ''}" data-portfolio-filter="ALL">
+            All Trips (${sorted.length})
+          </button>
+          <button type="button" class="filter-chip ${filterStatus === 'firm' ? 'is-active' : ''}" data-portfolio-filter="firm">
+            Firm / Listed (${firmCount})
+          </button>
+          <button type="button" class="filter-chip ${filterStatus === 'loose' ? 'is-active' : ''}" data-portfolio-filter="loose">
+            Loose / Watchlist (${looseCount})
+          </button>
+        </div>
+        <span class="muted mono" style="font-size:11px;">Click any trip card or Switch to open</span>
+      </div>
+      ${quickJumpHtml}
     `;
   }
 
-  listEl.innerHTML = visibleTrips.map((trip) => {
+  listEl.innerHTML = visibleTrips.map((trip, idx) => {
     const isCurrent = trip.id === state.activeTripId;
     const isLoose = trip.status === 'loose';
     const normalizedDate = normalizeDateISO(trip.startDate || trip.date);
+    const normalizedRet = trip.tripType === 'roundtrip' ? normalizeDateISO(trip.returnDate) : '';
+    const cal = formatPortfolioCalendarBadge(normalizedDate, normalizedRet);
     const ev = evaluateTripBranches(trip, state.airportStates);
     const vCls = verdictClass(ev.overallVerdict);
-    const bestLabel = ev.bestBranch ? `Plan ${ev.bestBranch.planSlot}: ${ev.bestBranch.path}` : 'No legs';
+    const bestLabel = ev.bestBranch ? `Plan ${ev.bestBranch.planSlot}: ${ev.bestBranch.path}` : 'No legs yet';
+    const routeHeadline = deriveTripRouteHeadline(trip, ev);
     const typeMeta = getTripTypeMeta(trip.tripType);
+    const accentCls = isCurrent
+      ? 'portfolio-card--active'
+      : isLoose
+        ? 'portfolio-card--loose'
+        : `portfolio-card--${vCls}`;
 
     return `
-      <article class="portfolio-card ${isCurrent ? 'is-current' : ''}">
-        <div class="portfolio-card__top">
-          <div class="portfolio-card__title-group">
-            <strong class="portfolio-card__name">${escapeHtml(trip.name)}</strong>
-            <div class="trip-card__badges">
-              ${isCurrent ? '<span class="badge badge--cyan">ACTIVE</span>' : ''}
-              <span class="trip-status-pill ${isLoose ? 'trip-status-pill--loose' : 'trip-status-pill--firm'}">
-                ${isLoose ? 'LOOSE' : 'FIRM'}
-              </span>
-              <button
-                type="button"
-                class="trip-type-pill ${typeMeta.cls}"
-                data-trip-action="cycle-type"
-                data-trip-id="${escapeHtml(trip.id)}"
-                title="Click to cycle Trip Structure (Direct 1-Way / Multi-Leg / Round-Trip)"
-              >
-                ${escapeHtml(typeMeta.label)}
-              </button>
-              <span class="badge badge--${vCls}" title="Strongest branch survivability (${escapeHtml(bestLabel)})">
-                ${ev.overallVerdict === 'AWAITING' ? 'AWAITING LOADS' : `${ev.overallVerdict} ${ev.overallScore}%`}
-              </span>
-            </div>
+      <article
+        class="portfolio-card ${accentCls} ${isCurrent ? 'is-current' : ''}"
+        data-select-trip-card="${escapeHtml(trip.id)}"
+        tabindex="0"
+        role="button"
+        aria-label="Open trip ${escapeHtml(trip.name)}"
+      >
+        <div class="portfolio-card__main">
+          <div class="portfolio-cal-tile ${isCurrent ? 'is-current' : ''}" aria-hidden="true">
+            <span class="portfolio-cal-tile__idx">#${idx + 1}</span>
+            <span class="portfolio-cal-tile__mon">${escapeHtml(cal.month)}</span>
+            <span class="portfolio-cal-tile__day">${escapeHtml(cal.day)}</span>
+            ${cal.sub ? `<span class="portfolio-cal-tile__sub">${escapeHtml(cal.sub)}</span>` : ''}
           </div>
 
-          <div class="portfolio-card__meta">
-            <label class="sr-only" for="tm-date-${escapeHtml(trip.id)}">Start date for ${escapeHtml(trip.name)}</label>
-            <input
-              id="tm-date-${escapeHtml(trip.id)}"
-              type="date"
-              class="input input--mono input--date trip-row__date-input"
-              value="${escapeHtml(normalizedDate)}"
-              data-trip-date-id="${escapeHtml(trip.id)}"
-              title="Click to pick trip start date"
-            />
-            <span class="muted mono" style="font-size:11px;">
-              Party ${Number(trip.partySize) || 1} • Base ${escapeHtml(trip.homeBase || 'SEA')} • ${trip.legs.length} leg(s)
-              ${trip.targetWindow ? `• ${escapeHtml(trip.targetWindow)}` : ''}
-            </span>
+          <div class="portfolio-card__top">
+            <div class="portfolio-card__title-group">
+              <div class="portfolio-card__heading">
+                <button
+                  type="button"
+                  class="portfolio-card__name-btn"
+                  data-trip-action="select"
+                  data-trip-id="${escapeHtml(trip.id)}"
+                  title="Open ${escapeHtml(trip.name)}"
+                >
+                  <span class="portfolio-card__radio ${isCurrent ? 'is-checked' : ''}" aria-hidden="true"></span>
+                  <strong class="portfolio-card__name">${escapeHtml(trip.name)}</strong>
+                  <span class="portfolio-card__open-hint">${isCurrent ? 'OPEN' : 'Open →'}</span>
+                </button>
+                <div class="portfolio-card__corridor mono">${escapeHtml(routeHeadline)}</div>
+              </div>
+
+              <div class="trip-card__badges">
+                ${isCurrent ? '<span class="badge badge--cyan badge--glow-cyan">● ACTIVE TRIP</span>' : ''}
+                <span class="trip-status-pill ${isLoose ? 'trip-status-pill--loose' : 'trip-status-pill--firm'}">
+                  ${isLoose ? 'WATCHLIST' : 'FIRM'}
+                </span>
+                <button
+                  type="button"
+                  class="trip-type-pill ${typeMeta.cls}"
+                  data-trip-action="cycle-type"
+                  data-trip-id="${escapeHtml(trip.id)}"
+                  title="Click to cycle Trip Structure (Direct 1-Way / Multi-Leg / Round-Trip)"
+                >
+                  ${escapeHtml(typeMeta.label)}
+                </button>
+                <span class="badge badge--${vCls}" title="Strongest branch survivability (${escapeHtml(bestLabel)})">
+                  ${ev.overallVerdict === 'AWAITING' ? 'AWAITING LOADS' : `${ev.overallVerdict} ${ev.overallScore}%`}
+                </span>
+              </div>
+            </div>
+
+            <div class="portfolio-card__meta">
+              <label class="sr-only" for="tm-date-${escapeHtml(trip.id)}">Start date for ${escapeHtml(trip.name)}</label>
+              <input
+                id="tm-date-${escapeHtml(trip.id)}"
+                type="date"
+                class="input input--mono input--date trip-row__date-input"
+                value="${escapeHtml(normalizedDate)}"
+                data-trip-date-id="${escapeHtml(trip.id)}"
+                title="Click to pick trip start date"
+              />
+              <span class="portfolio-meta-chip mono">Party ${Number(trip.partySize) || 1}</span>
+              <span class="portfolio-meta-chip mono">Base ${escapeHtml(trip.homeBase || 'SEA')}</span>
+              <span class="portfolio-meta-chip mono">${trip.legs.length} leg${trip.legs.length === 1 ? '' : 's'}</span>
+              ${trip.targetWindow ? `<span class="portfolio-meta-chip">${escapeHtml(trip.targetWindow)}</span>` : ''}
+            </div>
+            <div class="portfolio-card__path">Best path: <strong>${escapeHtml(bestLabel)}</strong></div>
           </div>
-          <div class="muted" style="font-size:11.5px;">Best path: ${escapeHtml(bestLabel)}</div>
         </div>
 
-        <div class="portfolio-card__actions">
-          ${!isCurrent ? `<button type="button" class="btn btn--primary btn--sm" data-trip-action="select" data-trip-id="${trip.id}">Switch</button>` : ''}
-          <button type="button" class="btn btn--subtle btn--sm" data-trip-action="toggle-status" data-trip-id="${trip.id}">
-            ${isLoose ? 'Mark Firm' : 'Mark Loose'}
-          </button>
-          <button type="button" class="btn btn--subtle btn--sm" data-trip-action="duplicate" data-trip-id="${trip.id}">Duplicate</button>
-          <button type="button" class="btn btn--danger-ghost btn--sm" data-trip-action="delete" data-trip-id="${trip.id}" title="Delete this trip (click twice to confirm)">Delete</button>
+        <div class="portfolio-card__footer">
+          <div class="portfolio-card__select-zone">
+            ${isCurrent
+              ? `<button type="button" class="btn btn--subtle btn--sm portfolio-current-btn" data-trip-action="select" data-trip-id="${trip.id}">✓ Currently Open</button>`
+              : `<button type="button" class="btn btn--primary btn--sm portfolio-switch-btn" data-trip-action="select" data-trip-id="${trip.id}">Switch →</button>`
+            }
+          </div>
+          <div class="portfolio-card__actions">
+            <button type="button" class="btn btn--subtle btn--xs" data-trip-action="toggle-status" data-trip-id="${trip.id}">
+              ${isLoose ? 'Mark Firm' : 'Mark Loose'}
+            </button>
+            <button type="button" class="btn btn--subtle btn--xs" data-trip-action="duplicate" data-trip-id="${trip.id}">Duplicate</button>
+            <button type="button" class="btn btn--danger-ghost btn--xs" data-trip-action="delete" data-trip-id="${trip.id}" title="Delete this trip (click twice to confirm)">Delete</button>
+          </div>
         </div>
       </article>
     `;

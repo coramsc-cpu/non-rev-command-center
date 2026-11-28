@@ -57,8 +57,14 @@
         <button id="btn-new-trip" class="btn btn--sm btn--accent" type="button" title="Create a new non-rev trip with your first flight leg">
           + New Trip
         </button>
-        <button id="btn-trip-manager" class="btn btn--sm btn--subtle" type="button" title="Open Trip Portfolio & delete/manage trips">
-          All Trips (<span id="trip-count-badge">0</span>)
+        <button id="btn-trip-manager" class="btn btn--sm btn--trips-switcher" type="button" title="Switch between trips, manage Firm & Watchlist portfolio, or delete trips">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="5" rx="1.5"/>
+            <rect x="3" y="11" width="18" height="5" rx="1.5"/>
+            <path d="M7 20h10"/>
+          </svg>
+          <span>All Trips</span>
+          <span id="trip-count-badge" class="trips-count-badge">0</span>
         </button>
         <button id="btn-delete-active-trip" class="btn btn--sm btn--danger-ghost btn--icon-compact" type="button" title="Delete current trip (click twice to confirm)" aria-label="Delete active trip">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

@@ -53,13 +53,16 @@ export function renderHubRippleStrip(container, state, feedRuntime, handlers) {
   const statuses = RIPPLE_HUBS.map((code) => getHubQuickStatus(code, state));
   const meltdowns = statuses.filter((s) => s.risk === 'HIGH');
   const elevated = statuses.filter((s) => s.risk === 'MOD');
+  const isMobileCollapsed = Boolean(feedRuntime.rippleMobileCollapsed);
 
-  let rippleBadge = `<span class="badge badge--go">NAS / HUBS NOMINAL</span>`;
+  let rippleBadge = `<span class="badge badge--go ripple-status-badge">NAS NOMINAL</span>`;
   if (meltdowns.length > 0) {
-    rippleBadge = `<span class="badge badge--nogo">⚠ RIPPLE ALERT: ${meltdowns.map((m) => m.code).join(', ')}</span>`;
+    rippleBadge = `<span class="badge badge--nogo ripple-status-badge">⚠ RIPPLE: ${meltdowns.map((m) => m.code).join(', ')}</span>`;
   } else if (elevated.length > 0) {
-    rippleBadge = `<span class="badge badge--caution">WATCH: ${elevated.map((m) => m.code).join(', ')}</span>`;
+    rippleBadge = `<span class="badge badge--caution ripple-status-badge">WATCH: ${elevated.map((m) => m.code).join(', ')}</span>`;
   }
+
+  container.classList.toggle('is-mobile-collapsed', isMobileCollapsed);
 
   container.innerHTML = `
     <div class="ripple-bar__meta">
@@ -81,11 +84,21 @@ export function renderHubRippleStrip(container, state, feedRuntime, handlers) {
       `).join('')}
     </div>
     <div class="ripple-bar__right">
-      <span class="muted mono" style="font-size:10.5px;">
-        ${feedRuntime.loading ? 'Updating feeds...' : feedRuntime.lastFetchedAt ? `WX/FAA ${formatSyncTimestamp(feedRuntime.lastFetchedAt)}` : 'Tap Refresh for live WX/FAA'}
+      <span class="ripple-bar__ts muted mono">
+        ${feedRuntime.loading ? 'Updating...' : feedRuntime.lastFetchedAt ? `WX ${formatSyncTimestamp(feedRuntime.lastFetchedAt)}` : 'Tap Refresh'}
       </span>
-      <button type="button" class="btn btn--ghost btn--xs" data-action="ripple-refresh" ${feedRuntime.loading ? 'disabled' : ''}>
-        ↻ Refresh
+      <button type="button" class="btn btn--ghost btn--xs ripple-refresh-btn" data-action="ripple-refresh" ${feedRuntime.loading ? 'disabled' : ''} title="Refresh live FAA NAS & aviation weather">
+        <span aria-hidden="true">↻</span>
+        <span class="ripple-refresh-btn__lbl">Refresh</span>
+      </button>
+      <button
+        type="button"
+        class="btn btn--ghost btn--xs ripple-toggle-btn"
+        data-action="toggle-ripple-mobile"
+        aria-expanded="${String(!isMobileCollapsed)}"
+        title="${isMobileCollapsed ? 'Show hub status strip' : 'Collapse hub status strip'}"
+      >
+        ${isMobileCollapsed ? 'Hubs ▾' : 'Hide ▴'}
       </button>
     </div>
   `;
@@ -94,6 +107,10 @@ export function renderHubRippleStrip(container, state, feedRuntime, handlers) {
     btn.addEventListener('click', () => handlers.onSelectRippleHub(btn.dataset.rippleHub));
   });
   container.querySelector('[data-action="ripple-refresh"]')?.addEventListener('click', handlers.onRefreshFeeds);
+  container.querySelector('[data-action="toggle-ripple-mobile"]')?.addEventListener('click', () => {
+    feedRuntime.rippleMobileCollapsed = !feedRuntime.rippleMobileCollapsed;
+    renderHubRippleStrip(container, state, feedRuntime, handlers);
+  });
 }
 
 function formatMetric(val, unit = '') {
