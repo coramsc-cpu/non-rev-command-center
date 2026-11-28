@@ -322,59 +322,6 @@
   color: var(--text-secondary);
 }
 
-/* Preset Template Chips */
-.preset-group-label {
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  margin-top: 2px;
-}
-
-.preset-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 7px;
-}
-
-.preset-btn {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  padding: 9px 10px;
-  min-height: 54px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-  text-align: left;
-  transition: border-color 0.15s, background 0.15s;
-}
-
-.preset-btn:hover {
-  border-color: var(--cyan-border);
-  background: var(--bg-surface-hover);
-}
-
-.preset-btn--wide {
-  grid-column: 1 / -1;
-  border-color: rgba(56, 189, 248, 0.3);
-  background: linear-gradient(135deg, rgba(19, 29, 51, 0.95), rgba(14, 34, 56, 0.95));
-}
-
-.preset-btn__route {
-  font-family: var(--font-mono);
-  font-size: 12.5px;
-  font-weight: 700;
-  color: var(--text-primary);
-}
-
-.preset-btn__meta {
-  font-size: 11px;
-  color: var(--text-secondary);
-}
-
 /* Form grids */
 .form-grid {
   display: grid;

@@ -1,6 +1,6 @@
 /**
- * Clean, zero-placeholder Trip & Corridor Shortcut definitions.
- * Zero hardcoded sample flights, fake schedules, or fake seat/standby numbers.
+ * Clean, zero-placeholder Trip factories & legacy sample-trip detection helpers.
+ * Zero hardcoded sample flights, fake schedules, corridor presets, or fake seat/standby numbers.
  */
 
 import { createDefaultChecklist } from './zedCarriers.js';
@@ -16,22 +16,6 @@ export function makeId(prefix = 'id') {
   idSeq += 1;
   return `${prefix}-${Date.now().toString(36)}-${idSeq.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
-
-/**
- * Corridor Search Shortcuts: populate Origin & Dest into Auto-Build Routes
- * and run a live AeroDataBox schedule query — never inserting hardcoded flights.
- */
-export const CORRIDOR_SHORTCUTS = [
-  { id: 'corr-dtw', origin: 'SEA', dest: 'DTW', label: 'SEA → DTW', meta: 'Detroit Metro' },
-  { id: 'corr-phx', origin: 'SEA', dest: 'PHX', label: 'SEA → PHX', meta: 'Phoenix Sky Harbor' },
-  { id: 'corr-tpa', origin: 'SEA', dest: 'TPA', label: 'SEA → TPA', meta: 'Tampa Intl' },
-  { id: 'corr-hnd', origin: 'SEA', dest: 'HND', label: 'SEA → HND', meta: 'Tokyo Haneda' },
-  { id: 'corr-nrt', origin: 'SEA', dest: 'NRT', label: 'SEA → NRT', meta: 'Tokyo Narita' },
-  { id: 'corr-pae-phx', origin: 'PAE', dest: 'PHX', label: 'PAE → PHX', meta: 'Paine Field → PHX' }
-];
-
-// Kept empty so no module ever injects static template legs
-export const ROUTE_PRESETS = [];
 
 // Signatures of legacy hardcoded sample flights from earlier builds (for Purge Sample Trips)
 export const LEGACY_SAMPLE_FLIGHT_CODES = new Set([

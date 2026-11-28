@@ -1,10 +1,9 @@
 /**
  * Left / Top Panel: Trip & Leg Builder
- * Home Base selector (SEA primary / PAE secondary), quick-load presets, trip settings, and quick leg builder.
+ * Auto-Build Routes discovery, Home Base selector (SEA primary / PAE secondary), trip settings, and quick leg builder.
  */
 
 import { HOME_BASES } from '../data/airports.js';
-import { CORRIDOR_SHORTCUTS } from '../data/presets.js';
 import { PLAN_SLOTS, PRIORITY_OPTIONS } from '../data/zedCarriers.js';
 import { normalizeDateISO } from './datePicker.js';
 import { normalizeStandbyPosition, normalizeNullableCount } from '../engine/scoring.js';
@@ -161,28 +160,6 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
               <span class="base-card__tag">${base.code === 'SEA' ? 'PRIMARY' : 'ALT'}</span>
             </span>
             <span class="base-card__name">${escapeHtml(base.name)}</span>
-          </button>
-        `).join('')}
-      </div>
-    </section>
-
-    <!-- CORRIDOR SEARCH SHORTCUTS (LIVE AERODATABOX QUERY ONLY) -->
-    <section class="section-card" aria-label="Corridor search shortcuts">
-      <h3 class="section-card__title">
-        <span>Corridor Search Shortcuts</span>
-        <span class="mono muted">LIVE QUERY</span>
-      </h3>
-      <div class="preset-grid">
-        ${CORRIDOR_SHORTCUTS.map((c) => `
-          <button
-            type="button"
-            class="preset-btn"
-            data-action="corridor-shortcut"
-            data-origin="${escapeHtml(c.origin)}"
-            data-dest="${escapeHtml(c.dest)}"
-          >
-            <span class="preset-btn__route">${escapeHtml(c.label)}</span>
-            <span class="preset-btn__meta">${escapeHtml(c.meta)}</span>
           </button>
         `).join('')}
       </div>
@@ -351,21 +328,6 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
   // Wire home base buttons
   container.querySelectorAll('[data-action="select-base"]').forEach((btn) => {
     btn.addEventListener('click', () => handlers.onSelectBase(btn.dataset.base));
-  });
-
-  // Wire corridor search shortcuts (populate Auto-Build Routes & query live AeroDataBox)
-  container.querySelectorAll('[data-action="corridor-shortcut"]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const origin = btn.dataset.origin;
-      const dest = btn.dataset.dest;
-      const dateInput = container.querySelector('#rf-date');
-      const filterSelect = container.querySelector('#rf-filter');
-      const depDate = normalizeDateISO(dateInput?.value) || defaultDiscDate;
-      const carrierFilter = filterSelect?.value || defaultDiscFilter;
-      if (handlers.onDiscoverRoutes) {
-        handlers.onDiscoverRoutes({ origin, dest, depDate, carrierFilter });
-      }
-    });
   });
 
   // Wire full leg modal trigger
