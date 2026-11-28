@@ -27,6 +27,22 @@ function formatLegDateChip(leg, tripDate) {
   return `<span class="leg-date-chip" title="Departure date">${escapeHtml(depD)}</span>`;
 }
 
+function renderStandbyPosPill(leg, ev) {
+  if (ev.standbyPosition === null || ev.standbyPosition === undefined) return '';
+  const pos = ev.standbyPosition;
+  const totalStby = Number(leg.standby) || 0;
+  const posLabel = totalStby > 0 ? `Pos #${pos}/${totalStby}` : `Pos #${pos}`;
+  const cushion = ev.cushion;
+  const bufferLabel = cushion < 0
+    ? `${Math.abs(cushion)} short`
+    : cushion === 0
+      ? '0 buffer'
+      : `+${cushion} buffer`;
+  const cls = cushion < 0 ? 'nogo' : cushion <= 1 ? 'marginal' : 'go';
+  const title = `Checked-in standby position #${pos} (${ev.totalOpen} open vs ${ev.seatsNeeded} seats needed for party)`;
+  return `<span class="pos-pill pos-pill--${cls}" title="${escapeHtml(title)}">${escapeHtml(posLabel)} • ${escapeHtml(bufferLabel)}</span>`;
+}
+
 function formatStatusLabel(status) {
   const map = {
     SCHEDULED: 'ON TIME',
@@ -244,6 +260,7 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId) {
                         <span class="leg-route-pair">${escapeHtml(leg.origin)} → ${escapeHtml(leg.dest)}</span>
                         ${formatLegDateChip(leg, trip.date)}
                         <span class="leg-times">${escapeHtml(leg.dep)}–${escapeHtml(leg.arr)}</span>
+                        ${renderStandbyPosPill(leg, ev)}
                         <span class="ratio-pill" title="Seat-to-standby demand ratio">Ratio ${ev.ratio.toFixed(2)}x (${marginSign})</span>
                         ${isBottleneck ? '<span class="badge badge--caution">BOTTLENECK</span>' : ''}
                         ${leg.isLastFlightOut ? '<span class="badge badge--nogo">LAST FLIGHT OUT</span>' : ''}
@@ -352,6 +369,21 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId) {
                         />
                       </label>
 
+                      <label class="calc-field calc-field--num">
+                        <span class="calc-field__lbl">My Stby Pos</span>
+                        <input
+                          type="number"
+                          min="1"
+                          step="1"
+                          class="inline-num inline-num--pos"
+                          value="${leg.standbyPosition ?? ''}"
+                          placeholder="Optional"
+                          data-inline-leg="${leg.id}"
+                          data-inline-field="standbyPosition"
+                          aria-label="Current standby list position"
+                        />
+                      </label>
+
                       <label class="calc-field calc-field--prio">
                         <span class="calc-field__lbl">Priority / Boarding Code</span>
                         <select
@@ -445,7 +477,8 @@ function renderTableView(branches, airportStates) {
                   ${leg.openJ} / ${leg.openW} / <strong>${leg.openY}</strong>
                 </td>
                 <td data-label="Stby / Ratio" class="mono">
-                  ${leg.standby} stby • <strong>${ev.ratio.toFixed(2)}x</strong>
+                  <div>${leg.standby} stby • <strong>${ev.ratio.toFixed(2)}x</strong></div>
+                  ${renderStandbyPosPill(leg, ev)}
                 </td>
                 <td data-label="Flags">
                   ${leg.isLastFlightOut ? '<span class="badge badge--nogo">LFO</span> ' : ''}

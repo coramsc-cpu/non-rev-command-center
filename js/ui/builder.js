@@ -7,6 +7,7 @@ import { HOME_BASES } from '../data/airports.js';
 import { ROUTE_PRESETS } from '../data/presets.js';
 import { PLAN_SLOTS, PRIORITY_OPTIONS } from '../data/zedCarriers.js';
 import { normalizeDateISO } from './datePicker.js';
+import { normalizeStandbyPosition } from '../engine/scoring.js';
 
 export function escapeHtml(str) {
   return String(str ?? '')
@@ -169,13 +170,19 @@ export function renderBuilderPanel(container, state, activeTrip, handlers) {
               ${PRIORITY_OPTIONS.map((p) => `<option value="${p.value}">${escapeHtml(p.label)}</option>`).join('')}
             </select>
           </div>
-          <div class="field">
-            <label class="field__label" for="ql-openY">Open Main Y</label>
-            <input id="ql-openY" name="openY" class="input input--mono" type="number" min="0" max="400" value="18" />
-          </div>
-          <div class="field">
-            <label class="field__label" for="ql-standby">Standbys</label>
-            <input id="ql-standby" name="standby" class="input input--mono" type="number" min="0" max="200" value="4" />
+          <div class="quick-load-row">
+            <div class="field">
+              <label class="field__label" for="ql-openY">Open Main Y</label>
+              <input id="ql-openY" name="openY" class="input input--mono" type="number" min="0" max="400" value="18" />
+            </div>
+            <div class="field">
+              <label class="field__label" for="ql-standby">Standbys</label>
+              <input id="ql-standby" name="standby" class="input input--mono" type="number" min="0" max="200" value="4" />
+            </div>
+            <div class="field">
+              <label class="field__label" for="ql-standby-pos">My Stby Pos</label>
+              <input id="ql-standby-pos" name="standbyPosition" class="input input--mono" type="number" min="1" step="1" placeholder="Optional" />
+            </div>
           </div>
           <div class="field field--full">
             <button type="submit" class="btn btn--primary" style="width:100%;">+ Add Leg to Route Tree</button>
@@ -271,6 +278,7 @@ export function renderBuilderPanel(container, state, activeTrip, handlers) {
         openW: 2,
         openY: Math.max(0, Number(fd.get('openY')) || 0),
         standby: Math.max(0, Number(fd.get('standby')) || 0),
+        standbyPosition: normalizeStandbyPosition(fd.get('standbyPosition')),
         connectMin: Number(fd.get('seq')) > 1 ? (isIntl ? 165 : 105) : null,
         terminalNote: '',
         isLastFlightOut: false,

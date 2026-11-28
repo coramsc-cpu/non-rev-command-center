@@ -61,6 +61,7 @@ export const ROUTE_PRESETS = [
             openW: 6,
             openY: 21,
             standby: 11,
+            standbyPosition: null,
             connectMin: null,
             terminalNote: 'SEA S-Gates (Underground Train) → HND Terminal 3',
             isLastFlightOut: true,
@@ -914,6 +915,7 @@ export function createBlankTrip(homeBase = 'SEA') {
         openW: 4,
         openY: 18,
         standby: 4,
+        standbyPosition: null,
         connectMin: null,
         terminalNote: `${homeBase} → PHX Terminal 3`,
         isLastFlightOut: false,
@@ -922,6 +924,19 @@ export function createBlankTrip(homeBase = 'SEA') {
         notes: 'Edit inline or add Plan B/C/D fallback branches.'
       }
     ]
+  };
+}
+
+// Ensure every preset leg explicitly includes standbyPosition: null by default
+for (const preset of ROUTE_PRESETS) {
+  const origBuild = preset.build;
+  preset.build = (homeBase = 'SEA') => {
+    const trip = origBuild(homeBase);
+    trip.legs = (trip.legs || []).map((leg) => ({
+      standbyPosition: null,
+      ...leg
+    }));
+    return trip;
   };
 }
 

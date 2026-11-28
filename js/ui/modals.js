@@ -124,6 +124,7 @@ export function openLegModal({
   document.getElementById('leg-open-w').value = leg?.openW ?? 4;
   document.getElementById('leg-open-y').value = leg?.openY ?? 18;
   document.getElementById('leg-standby').value = leg?.standby ?? 4;
+  document.getElementById('leg-standby-pos').value = leg?.standbyPosition ?? '';
   document.getElementById('leg-connect-min').value = leg?.connectMin ?? '';
   document.getElementById('leg-status').value = leg?.status || 'SCHEDULED';
   document.getElementById('leg-terminal-note').value = leg?.terminalNote || '';

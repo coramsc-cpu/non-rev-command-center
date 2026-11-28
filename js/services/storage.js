@@ -6,6 +6,7 @@
 import { getInitialTrips, makeId } from '../data/presets.js';
 import { createDefaultChecklist, createDefaultZedCarriers } from '../data/zedCarriers.js';
 import { normalizeDateISO } from '../ui/datePicker.js';
+import { normalizeStandbyPosition } from '../engine/scoring.js';
 
 const STATE_KEY = 'nrfcc_state_v1';
 const SYNC_CFG_KEY = 'nrfcc_sync_config_v1';
@@ -50,6 +51,7 @@ function normalizeTrip(trip) {
       branch: branchName,
       depDate,
       arrDate,
+      standbyPosition: normalizeStandbyPosition(leg.standbyPosition),
       priorityCode: leg.priorityCode || inferPriorityCode(leg.passType),
       terminalNote: leg.terminalNote || '',
       isLastFlightOut: Boolean(leg.isLastFlightOut),

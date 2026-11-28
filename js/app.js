@@ -6,6 +6,7 @@
 import { RIPPLE_HUBS } from './data/airports.js';
 import { ROUTE_PRESETS, createBlankTrip, makeId } from './data/presets.js';
 import { PLAN_SLOTS, getPriorityMeta } from './data/zedCarriers.js';
+import { normalizeStandbyPosition } from './engine/scoring.js';
 import {
   createDefaultState,
   loadState,
@@ -405,6 +406,8 @@ function renderAll() {
 
         if (['openJ', 'openW', 'openY', 'standby'].includes(field)) {
           leg[field] = Math.max(0, Number(rawValue) || 0);
+        } else if (field === 'standbyPosition') {
+          leg.standbyPosition = normalizeStandbyPosition(rawValue);
         } else if (field === 'connectMin') {
           leg.connectMin = String(rawValue).trim() === '' ? null : Math.max(0, Number(rawValue));
         } else if (field === 'flight') {
@@ -897,6 +900,7 @@ function wireEvents() {
       openW: Math.max(0, Number(document.getElementById('leg-open-w').value) || 0),
       openY: Math.max(0, Number(document.getElementById('leg-open-y').value) || 0),
       standby: Math.max(0, Number(document.getElementById('leg-standby').value) || 0),
+      standbyPosition: normalizeStandbyPosition(document.getElementById('leg-standby-pos').value),
       connectMin: connRaw === '' ? null : Math.max(0, Number(connRaw)),
       status: document.getElementById('leg-status').value,
       terminalNote: document.getElementById('leg-terminal-note').value.trim(),

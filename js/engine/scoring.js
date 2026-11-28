@@ -21,6 +21,16 @@ export function getLegTotalOpen(leg) {
   return (Number(leg.openJ) || 0) + (Number(leg.openW) || 0) + (Number(leg.openY) || 0);
 }
 
+/**
+ * Normalize optional standby list position to a positive integer (>= 1) or null.
+ */
+export function normalizeStandbyPosition(val) {
+  if (val === null || val === undefined || val === '') return null;
+  const parsed = parseInt(String(val).trim(), 10);
+  if (Number.isNaN(parsed) || parsed < 1) return null;
+  return parsed;
+}
+
 export function isLegInternational(leg) {
   if (typeof leg.isInternational === 'boolean') return leg.isInternational;
   const o = (leg.origin || '').toUpperCase();
@@ -90,6 +100,9 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
   const ratio = Number((totalOpen / Math.max(1, demand)).toFixed(2));
   const netMargin = totalOpen - demand;
   const priorityMeta = getPriorityMeta(leg.priorityCode);
+  const standbyPosition = normalizeStandbyPosition(leg.standbyPosition);
+  const seatsNeeded = standbyPosition !== null ? standbyPosition + party - 1 : null;
+  const cushion = seatsNeeded !== null ? totalOpen - seatsNeeded : null;
   const reasons = [];
 
   const connCheck = Number(leg.seq) > 1 || prevLeg
@@ -97,43 +110,104 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
     : { layoverMin: null, minRequired: MIN_CONN_DOMESTIC_MIN, isIntl: isLegInternational(leg), status: 'NONE', warning: null };
 
   if (leg.status === 'CANCELED') {
-    return { verdict: 'NO-GO', score: 0, ratio, netMargin, totalOpen, priorityMeta, connCheck, reasons: ['Flight canceled / scrubbed'] };
+    return {
+      verdict: 'NO-GO',
+      score: 0,
+      ratio,
+      netMargin,
+      totalOpen,
+      standbyPosition,
+      seatsNeeded,
+      cushion,
+      priorityMeta,
+      connCheck,
+      reasons: ['Flight canceled / scrubbed']
+    };
   }
 
   if (leg.status === 'CLEARED') {
-    return { verdict: 'GO', score: 99, ratio, netMargin, totalOpen, priorityMeta, connCheck, reasons: ['Seat already cleared'] };
+    return {
+      verdict: 'GO',
+      score: 99,
+      ratio,
+      netMargin,
+      totalOpen,
+      standbyPosition,
+      seatsNeeded,
+      cushion,
+      priorityMeta,
+      connCheck,
+      reasons: ['Seat already cleared']
+    };
   }
 
-  const effectiveRatio = ratio * priorityMeta.weight;
   let score = 50;
 
-  if (totalOpen < party) {
-    score = 12;
-    reasons.push(`Only ${totalOpen} open seat(s) for party of ${party}`);
-  } else if (effectiveRatio >= 2.4 && netMargin >= 10) {
-    score = 92;
-    reasons.push(`Strong ratio ${ratio}x (+${netMargin} net)`);
-  } else if (effectiveRatio >= 1.6 && netMargin >= 5) {
-    score = 81;
-    reasons.push(`Healthy ratio ${ratio}x (+${netMargin} net)`);
-  } else if (effectiveRatio >= 1.15 && netMargin >= 1) {
-    score = 68;
-    reasons.push(`Moderate ratio ${ratio}x (+${netMargin} net)`);
-  } else if (effectiveRatio >= 0.85) {
-    score = 52;
-    reasons.push(`Tight ratio ${ratio}x (${totalOpen} open / ${standby} stby)`);
+  if (standbyPosition !== null) {
+    // Checked-in actual standby list position calculation
+    if (cushion < 0) {
+      const short = Math.abs(cushion);
+      score = Math.max(8, 34 - short * 6);
+      reasons.push(`Pos #${standbyPosition} — ${short} seat${short === 1 ? '' : 's'} short (${totalOpen} open vs ${seatsNeeded} needed)`);
+    } else if (cushion === 0) {
+      score = 56;
+      reasons.push(`Pos #${standbyPosition} — exact cutoff (0 seat buffer)`);
+    } else if (cushion === 1) {
+      score = 64;
+      reasons.push(`Pos #${standbyPosition} — tight (+1 seat buffer)`);
+    } else if (cushion <= 4) {
+      score = 78;
+      reasons.push(`Pos #${standbyPosition} — solid clearance (+${cushion} seat buffer)`);
+    } else if (cushion <= 10) {
+      score = 88;
+      reasons.push(`Pos #${standbyPosition} — comfortable (+${cushion} seat buffer)`);
+    } else {
+      score = 95;
+      reasons.push(`Pos #${standbyPosition} — wide cushion (+${cushion} seat buffer)`);
+    }
   } else {
-    score = 30;
-    reasons.push(`Oversubscribed ${ratio}x (${totalOpen} open / ${standby} stby)`);
-  }
+    // Existing pre-check-in Open Seats vs Total Standbys & Priority/Boarding Code calculation
+    const effectiveRatio = ratio * priorityMeta.weight;
 
-  if (priorityMeta.tier === 'ZED' && ratio < 1.8) {
-    score -= 6;
-    reasons.push(`${priorityMeta.label} boards behind primary metal`);
+    if (totalOpen < party) {
+      score = 12;
+      reasons.push(`Only ${totalOpen} open seat(s) for party of ${party}`);
+    } else if (effectiveRatio >= 2.4 && netMargin >= 10) {
+      score = 92;
+      reasons.push(`Strong ratio ${ratio}x (+${netMargin} net)`);
+    } else if (effectiveRatio >= 1.6 && netMargin >= 5) {
+      score = 81;
+      reasons.push(`Healthy ratio ${ratio}x (+${netMargin} net)`);
+    } else if (effectiveRatio >= 1.15 && netMargin >= 1) {
+      score = 68;
+      reasons.push(`Moderate ratio ${ratio}x (+${netMargin} net)`);
+    } else if (effectiveRatio >= 0.85) {
+      score = 52;
+      reasons.push(`Tight ratio ${ratio}x (${totalOpen} open / ${standby} stby)`);
+    } else {
+      score = 30;
+      reasons.push(`Oversubscribed ${ratio}x (${totalOpen} open / ${standby} stby)`);
+    }
+
+    if (priorityMeta.tier === 'ZED' && ratio < 1.8) {
+      score -= 6;
+      reasons.push(`${priorityMeta.label} boards behind primary metal`);
+    }
   }
 
   if (leg.isLastFlightOut) {
-    if (netMargin < 4 || ratio < 1.3) {
+    if (standbyPosition !== null) {
+      if (cushion <= 1) {
+        score -= 14;
+        reasons.push('LAST FLIGHT OUT — high overnight stranding risk');
+      } else if (cushion < 6) {
+        score -= 7;
+        reasons.push('Last Flight Out — no same-day backup on this route');
+      } else {
+        score -= 3;
+        reasons.push('Last Flight Out flagged');
+      }
+    } else if (netMargin < 4 || ratio < 1.3) {
       score -= 14;
       reasons.push('LAST FLIGHT OUT — high overnight stranding risk');
     } else if (netMargin < 12) {
@@ -199,9 +273,19 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
   score = Math.max(0, Math.min(100, Math.round(score)));
 
   let verdict = 'GO';
-  if (score < 45 || totalOpen < party || connCheck.status === 'CRITICAL' || activeGroundStop) {
+  if (
+    score < 45 ||
+    totalOpen < party ||
+    connCheck.status === 'CRITICAL' ||
+    activeGroundStop ||
+    (standbyPosition !== null && cushion < 0)
+  ) {
     verdict = 'NO-GO';
-  } else if (score < 72 || connCheck.status === 'WARN') {
+  } else if (
+    score < 72 ||
+    connCheck.status === 'WARN' ||
+    (standbyPosition !== null && (cushion === 0 || cushion === 1))
+  ) {
     verdict = 'MARGINAL';
   }
 
@@ -211,6 +295,9 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
     ratio,
     netMargin,
     totalOpen,
+    standbyPosition,
+    seatsNeeded,
+    cushion,
     priorityMeta,
     connCheck,
     reasons
