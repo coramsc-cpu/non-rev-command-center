@@ -57,7 +57,7 @@ import {
   renderHubRippleStrip,
   renderAirportRiskPanel
 } from './ui/airportRisk.js';
-import { renderZedDrawer, getChecklistProgress } from './ui/zedDrawer.js';
+import { renderZedDrawer } from './ui/zedDrawer.js';
 import {
   showToast,
   wireModalClosers,
@@ -295,12 +295,9 @@ function renderTripSelector() {
 }
 
 function renderHeaderChecklistBadge() {
-  const badge = document.getElementById('header-checklist-badge');
+  const badge = document.getElementById('header-zed-badge');
   if (!badge) return;
-  const activeTrip = getActiveTrip();
-  const { done, total } = getChecklistProgress(activeTrip);
-  badge.textContent = `${done}/${total}`;
-  badge.className = `badge ${total > 0 && done === total ? 'badge--go' : 'badge--cyan'}`;
+  badge.textContent = String((state.zedCarriers || []).length);
 }
 
 function renderSyncBar() {
@@ -354,7 +351,6 @@ function renderDrawer() {
     state,
     activeTrip,
     {
-      tab: uiState.drawerTab,
       search: uiState.drawerSearch,
       showForm: uiState.drawerShowForm,
       editingCarrierId: uiState.drawerEditingCarrierId
@@ -362,36 +358,6 @@ function renderDrawer() {
     {
       onClose() {
         setDrawerOpen(false);
-      },
-      onSwitchTab(tab) {
-        uiState.drawerTab = tab;
-        uiState.drawerShowForm = false;
-        uiState.drawerEditingCarrierId = null;
-        renderDrawer();
-      },
-      onToggleChecklistItem(itemId, checked) {
-        const trip = getActiveTrip();
-        const item = trip?.checklist?.find((i) => i.id === itemId);
-        if (!item) return;
-        item.done = checked;
-        commitState({ rerender: false });
-        renderDrawer();
-      },
-      onAddChecklistItem(text) {
-        const trip = getActiveTrip();
-        if (!trip) return;
-        if (!Array.isArray(trip.checklist)) trip.checklist = [];
-        trip.checklist.push({ id: makeId('chk'), text, done: false });
-        commitState({ rerender: false });
-        renderDrawer();
-        showToast('Added checklist action item.', 'go');
-      },
-      onDeleteChecklistItem(itemId) {
-        const trip = getActiveTrip();
-        if (!trip?.checklist) return;
-        trip.checklist = trip.checklist.filter((i) => i.id !== itemId);
-        commitState({ rerender: false });
-        renderDrawer();
       },
       onSearchCarriers(query) {
         uiState.drawerSearch = query;

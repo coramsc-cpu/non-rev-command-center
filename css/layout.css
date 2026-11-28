@@ -423,7 +423,7 @@
   }
 
   /* Compact header utility pills on Row 1 — zero extra row between All Trips and Standby Engine */
-  .sync-cluster #btn-open-zed-drawer > span:first-child,
+  .sync-cluster #header-zed-badge,
   .sync-cluster .sync-time,
   .sync-cluster .sync-actions .btn-label {
     display: none;

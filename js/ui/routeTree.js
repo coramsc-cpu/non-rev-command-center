@@ -1220,7 +1220,7 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
             <span>Ratio Key</span>
           </button>
           <button type="button" class="btn btn--subtle btn--sm" data-action="open-zed-drawer">
-            ZED &amp; List
+            ZED Partners
           </button>
         </div>
       </div>
