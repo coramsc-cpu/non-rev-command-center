@@ -162,6 +162,7 @@ export function createDefaultState() {
     trips,
     zedCarriers: createDefaultZedCarriers(),
     learnedSchedules: seedLearnedSchedulesFromPresets(),
+    rapidApiKey: '',
     airportStates: {
       SFO: {
         risk: 'MOD',
@@ -198,6 +199,7 @@ export function loadState() {
         ? parsed.zedCarriers
         : createDefaultZedCarriers(),
       learnedSchedules: mergedSchedules,
+      rapidApiKey: typeof parsed.rapidApiKey === 'string' ? parsed.rapidApiKey.trim() : '',
       airportStates: parsed.airportStates && typeof parsed.airportStates === 'object' ? parsed.airportStates : {},
       updatedAt: parsed.updatedAt || new Date().toISOString()
     };
@@ -258,6 +260,7 @@ export function saveState(state) {
     trips: normalizedTrips,
     zedCarriers: state.zedCarriers || createDefaultZedCarriers(),
     learnedSchedules: state.learnedSchedules || seedLearnedSchedulesFromPresets(),
+    rapidApiKey: typeof state.rapidApiKey === 'string' ? state.rapidApiKey.trim() : '',
     airportStates: cleanAirportStates,
     updatedAt: state.updatedAt || new Date().toISOString()
   };
@@ -312,6 +315,7 @@ export function saveFeedConfig(config) {
 
 export function loadScheduleApiConfig() {
   const defaults = {
+    rapidApiKey: '',
     provider: 'airlabs', // 'airlabs' | 'aviationstack'
     apiKey: ''
   };
@@ -353,6 +357,7 @@ export function validateImportedPayload(data) {
       ? data.zedCarriers
       : createDefaultZedCarriers(),
     learnedSchedules: mergedSchedules,
+    rapidApiKey: typeof data.rapidApiKey === 'string' ? data.rapidApiKey.trim() : '',
     airportStates: data.airportStates && typeof data.airportStates === 'object' ? data.airportStates : {},
     updatedAt: data.updatedAt || new Date().toISOString()
   };

@@ -562,32 +562,42 @@
     </form>
   </dialog>
 
-  <!-- MODAL: FLIGHT SCHEDULE API SETTINGS -->
+  <!-- MODAL: FLIGHT SCHEDULE & ROUTE DISCOVERY API SETTINGS -->
   <dialog id="modal-schedule-api" class="modal" aria-labelledby="modal-schedule-api-title">
     <form class="modal__card" id="schedule-api-form">
       <div class="modal__header">
         <div>
-          <h3 id="modal-schedule-api-title" class="modal__title">Flight Schedule Lookup API</h3>
-          <p class="modal__subtitle">Optional live lookup via AirLabs or AviationStack (falls back automatically to your learned flight history).</p>
+          <h3 id="modal-schedule-api-title" class="modal__title">AeroDataBox RapidAPI &amp; Schedule Settings</h3>
+          <p class="modal__subtitle">Power automatic Origin → Dest route discovery and single-flight schedule auto-fill.</p>
         </div>
         <button type="button" class="btn btn--ghost btn--icon modal-close" data-close-modal="modal-schedule-api" aria-label="Close">✕</button>
       </div>
       <div class="modal__body">
         <div class="info-banner">
-          <strong>Zero-Config Works Out of the Box:</strong> Even without an API key, every preset flight and every leg you save is cached locally (and synced in your Gist) for instant auto-fill. Add a free-tier <strong>AirLabs</strong> or <strong>AviationStack</strong> API key below to look up any live flight worldwide via <code>/api/proxy?url=</code>. Your API key stays strictly in this browser's <code>localStorage</code> and is never uploaded to Gist.
+          <strong>AeroDataBox (RapidAPI Free Tier):</strong> Enter your <code>X-RapidAPI-Key</code> for <code>aerodatabox.p.rapidapi.com</code> to unlock live Origin → Dest nonstop &amp; 1-stop route discovery and exact Flight # lookups via <code>/api/proxy?url=</code>. Saved in <code>localStorage</code> and synced in your private GitHub Gist so desktop &amp; mobile stay configured automatically.
         </div>
         <div class="form-grid">
           <div class="field field--full">
-            <label class="field__label" for="sched-provider">Live Schedule Provider</label>
+            <label class="field__label" for="sched-rapidapi-key">RapidAPI Key (<code>X-RapidAPI-Key</code> for AeroDataBox)</label>
+            <div class="input-with-action">
+              <input id="sched-rapidapi-key" class="input input--mono" type="password" autocomplete="off" placeholder="Paste your RapidAPI key for aerodatabox.p.rapidapi.com" />
+              <button id="btn-toggle-rapid-key" class="btn btn--subtle btn--sm" type="button">Show</button>
+            </div>
+          </div>
+
+          <div class="divider field--full"></div>
+
+          <div class="field field--full">
+            <label class="field__label" for="sched-provider">Secondary Schedule Fallback Provider <span class="muted">(optional)</span></label>
             <select id="sched-provider" class="input-select">
-              <option value="airlabs">AirLabs (Free tier HTTPS • recommended)</option>
+              <option value="airlabs">AirLabs (Free tier HTTPS)</option>
               <option value="aviationstack">AviationStack (Free tier)</option>
             </select>
           </div>
           <div class="field field--full">
-            <label class="field__label" for="sched-api-key">API Key <span class="muted">(optional — leave blank for learned cache only)</span></label>
+            <label class="field__label" for="sched-api-key">Secondary API Key <span class="muted">(optional — localStorage only)</span></label>
             <div class="input-with-action">
-              <input id="sched-api-key" class="input input--mono" type="password" autocomplete="off" placeholder="Paste AirLabs or AviationStack API key" />
+              <input id="sched-api-key" class="input input--mono" type="password" autocomplete="off" placeholder="Optional AirLabs or AviationStack API key" />
               <button id="btn-toggle-sched-key" class="btn btn--subtle btn--sm" type="button">Show</button>
             </div>
           </div>
@@ -595,7 +605,7 @@
         <div id="sched-modal-status" class="sync-diagnostic"></div>
       </div>
       <div class="modal__footer modal__footer--spread">
-        <button id="btn-sched-clear" class="btn btn--danger-ghost" type="button">Clear API Key</button>
+        <button id="btn-sched-clear" class="btn btn--danger-ghost" type="button">Clear API Keys</button>
         <div class="btn-row">
           <button type="button" class="btn btn--subtle" data-close-modal="modal-schedule-api">Cancel</button>
           <button type="submit" class="btn btn--primary">Save Schedule API</button>

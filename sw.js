@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'nrfcc-v1.9.0';
+const CACHE_VERSION = 'nrfcc-v2.0.0';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -18,6 +18,7 @@ const STATIC_ASSETS = [
   './js/services/gistSync.js',
   './js/services/faaNas.js',
   './js/services/flightSchedule.js',
+  './js/services/routeFinder.js',
   './js/services/weather.js',
   './js/ui/clock.js',
   './js/ui/datePicker.js',
@@ -63,6 +64,7 @@ self.addEventListener('fetch', (event) => {
     url.hostname.includes('open-meteo.com') ||
     url.hostname.includes('airlabs.co') ||
     url.hostname.includes('aviationstack.com') ||
+    url.hostname.includes('rapidapi.com') ||
     url.origin !== self.location.origin
   ) {
     event.respondWith(

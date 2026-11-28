@@ -2606,3 +2606,81 @@ input[type="date"]:hover::-webkit-calendar-picker-indicator {
   padding: 0 14px;
   font-weight: 700;
 }
+
+/* ===== AUTO-BUILD ROUTES DISCOVERY PANEL ===== */
+.section-card--discover {
+  border-color: var(--cyan-border);
+  background: linear-gradient(180deg, rgba(14, 34, 56, 0.42), rgba(15, 23, 42, 0.96));
+}
+
+.rf-results {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.rf-group-title {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--cyan);
+  margin-top: 4px;
+}
+
+.rf-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  cursor: pointer;
+  transition: border-color 0.14s, background 0.14s;
+}
+
+.rf-option:hover {
+  border-color: var(--cyan-border);
+  background: var(--bg-surface);
+}
+
+.rf-checkbox {
+  width: 17px;
+  height: 17px;
+  margin-top: 2px;
+  accent-color: var(--go);
+  flex-shrink: 0;
+}
+
+.rf-option__body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+
+.rf-option__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+.rf-option__meta {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.rf-apply-bar {
+  position: sticky;
+  bottom: 0;
+  padding-top: 6px;
+  background: linear-gradient(180deg, transparent, var(--bg-panel-alt) 25%);
+}

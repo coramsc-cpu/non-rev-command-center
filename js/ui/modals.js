@@ -72,6 +72,14 @@ export function openScheduleApiModal(scheduleApiConfig, learnedCount = 0) {
   const dialog = document.getElementById('modal-schedule-api');
   if (!dialog) return;
 
+  const rapidInput = document.getElementById('sched-rapidapi-key');
+  if (rapidInput) {
+    rapidInput.value = scheduleApiConfig?.rapidApiKey || '';
+    rapidInput.type = 'password';
+  }
+  const toggleRapid = document.getElementById('btn-toggle-rapid-key');
+  if (toggleRapid) toggleRapid.textContent = 'Show';
+
   document.getElementById('sched-provider').value = scheduleApiConfig?.provider || 'airlabs';
   document.getElementById('sched-api-key').value = scheduleApiConfig?.apiKey || '';
   document.getElementById('sched-api-key').type = 'password';
@@ -80,11 +88,13 @@ export function openScheduleApiModal(scheduleApiConfig, learnedCount = 0) {
 
   const statusBox = document.getElementById('sched-modal-status');
   if (statusBox) {
-    const hasKey = Boolean(scheduleApiConfig?.apiKey?.trim());
-    const providerLabel = scheduleApiConfig?.provider === 'aviationstack' ? 'AviationStack' : 'AirLabs';
-    statusBox.textContent = hasKey
-      ? `LIVE API: ${providerLabel} key configured (via /api/proxy) • ${learnedCount} flight(s) in learned schedule cache.`
-      : `MODE: Zero-config learned schedule cache active (${learnedCount} flight(s) cached). Add an optional key for live lookup.`;
+    const hasRapid = Boolean(scheduleApiConfig?.rapidApiKey?.trim());
+    const hasAlt = Boolean(scheduleApiConfig?.apiKey?.trim());
+    const parts = [];
+    parts.push(hasRapid ? 'AeroDataBox RapidAPI: READY (synced via Gist)' : 'AeroDataBox RapidAPI: not set');
+    if (hasAlt) parts.push(`Fallback: ${scheduleApiConfig.provider === 'aviationstack' ? 'AviationStack' : 'AirLabs'}`);
+    parts.push(`${learnedCount} flight(s) in learned cache`);
+    statusBox.textContent = parts.join(' • ');
   }
 
   dialog.showModal();

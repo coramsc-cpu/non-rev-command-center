@@ -11,12 +11,14 @@ const ALLOWED_HOSTS = new Set([
   'aviationweather.gov',
   'api.open-meteo.com',
   'airlabs.co',
-  'api.aviationstack.com'
+  'api.aviationstack.com',
+  'aerodatabox.p.rapidapi.com'
 ]);
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, OPTIONS'
+  'Access-Control-Allow-Methods': 'GET, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, X-RapidAPI-Key, X-RapidAPI-Host'
 };
 
 function jsonResponse(body, status = 200, cacheSeconds = 0) {
@@ -289,11 +291,25 @@ export async function onRequestGet(context) {
   }
 
   try {
+    const upstreamHeaders = {
+      'User-Agent': 'NonRevFlightCommandCenter/2.0 (CloudflarePages)',
+      Accept: 'application/json, application/xml, text/xml, text/plain, */*'
+    };
+
+    // Forward RapidAPI auth headers cleanly for AeroDataBox requests
+    const rapidKey = context.request.headers.get('X-RapidAPI-Key');
+    const rapidHost = context.request.headers.get('X-RapidAPI-Host');
+    if (rapidKey) {
+      upstreamHeaders['X-RapidAPI-Key'] = rapidKey;
+    }
+    if (parsedTarget.hostname === 'aerodatabox.p.rapidapi.com') {
+      upstreamHeaders['X-RapidAPI-Host'] = rapidHost || 'aerodatabox.p.rapidapi.com';
+    } else if (rapidHost) {
+      upstreamHeaders['X-RapidAPI-Host'] = rapidHost;
+    }
+
     const upstream = await fetch(parsedTarget.toString(), {
-      headers: {
-        'User-Agent': 'NonRevFlightCommandCenter/1.9 (CloudflarePages)',
-        Accept: 'application/json, application/xml, text/xml, text/plain, */*'
-      }
+      headers: upstreamHeaders
     });
 
     const body = await upstream.text();
@@ -304,7 +320,7 @@ export async function onRequestGet(context) {
       headers: {
         'Content-Type': contentType,
         ...CORS_HEADERS,
-        'Cache-Control': 'public, max-age=60'
+        'Cache-Control': parsedTarget.hostname === 'aerodatabox.p.rapidapi.com' ? 'private, max-age=120' : 'public, max-age=60'
       }
     });
   } catch (err) {

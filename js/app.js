@@ -34,6 +34,10 @@ import {
   recordLearnedSchedule,
   normalizeFlightCode
 } from './services/flightSchedule.js';
+import {
+  discoverRouteOptions,
+  buildPlanLegsFromDiscovery
+} from './services/routeFinder.js';
 import { fetchCombinedAviationWeather } from './services/weather.js';
 import { startAviationClock } from './ui/clock.js';
 import { initGlobalDatePickers, normalizeDateISO } from './ui/datePicker.js';
@@ -63,6 +67,26 @@ let state = loadState();
 let syncConfig = loadSyncConfig();
 let feedConfig = loadFeedConfig();
 let scheduleApiConfig = loadScheduleApiConfig();
+
+// Keep RapidAPI key synchronized between Gist-synced state and local scheduleApiConfig
+if (state.rapidApiKey && !scheduleApiConfig.rapidApiKey) {
+  scheduleApiConfig.rapidApiKey = state.rapidApiKey;
+  saveScheduleApiConfig(scheduleApiConfig);
+} else if (scheduleApiConfig.rapidApiKey && !state.rapidApiKey) {
+  state.rapidApiKey = scheduleApiConfig.rapidApiKey;
+}
+
+const discoveryState = {
+  loading: false,
+  origin: state.homeBase || 'SEA',
+  dest: '',
+  depDate: '',
+  carrierFilter: 'oneworld_zed',
+  statusMessage: '',
+  statusKind: 'idle',
+  needsKey: false,
+  result: null
+};
 let syncRuntimeState = isSyncConfigured(syncConfig)
   ? (syncConfig.dirty ? 'dirty' : 'synced')
   : 'local';
@@ -359,6 +383,15 @@ function renderAll() {
 
   if (builderEl) {
     renderBuilderPanel(builderEl, state, activeTrip, {
+      onDiscoverRoutes(params) {
+        handleDiscoverRoutes(params);
+      },
+      onApplyDiscoveredRoutes(selectedIds) {
+        handleApplyDiscoveredRoutes(selectedIds);
+      },
+      onOpenScheduleApi() {
+        openScheduleApiModal(scheduleApiConfig, Object.keys(state.learnedSchedules || {}).length);
+      },
       onSelectBase(baseCode) {
         state.homeBase = baseCode;
         if (activeTrip) activeTrip.homeBase = baseCode;
@@ -412,7 +445,7 @@ function renderAll() {
       onOpenAddLegModal() {
         openAddLeg();
       }
-    });
+    }, discoveryState);
   }
 
   if (boardEl) {
@@ -601,6 +634,69 @@ function renderAll() {
   if (uiState.drawerOpen) {
     renderDrawer();
   }
+}
+
+async function handleDiscoverRoutes({ origin, dest, depDate, carrierFilter }) {
+  discoveryState.origin = origin;
+  discoveryState.dest = dest;
+  discoveryState.depDate = depDate;
+  discoveryState.carrierFilter = carrierFilter;
+  discoveryState.loading = true;
+  discoveryState.needsKey = false;
+  discoveryState.statusKind = 'busy';
+  discoveryState.statusMessage = `Scanning AeroDataBox departures from ${origin} & arrivals into ${dest} for ${depDate}...`;
+  discoveryState.result = null;
+  renderAll();
+
+  const res = await discoverRouteOptions(origin, dest, depDate, carrierFilter, {
+    rapidApiKey: scheduleApiConfig.rapidApiKey || state.rapidApiKey || '',
+    feedConfig
+  });
+
+  discoveryState.loading = false;
+  if (!res.ok) {
+    discoveryState.statusKind = 'miss';
+    discoveryState.statusMessage = res.error || 'Route discovery failed.';
+    discoveryState.needsKey = Boolean(res.needsKey);
+    renderAll();
+    return;
+  }
+
+  discoveryState.result = res;
+  discoveryState.statusKind = 'ok';
+  discoveryState.statusMessage = `✓ Found ${res.direct.length} nonstop & ${res.oneStops.length} 1-stop option(s) (${res.origin} → ${res.dest})`;
+  renderAll();
+}
+
+function handleApplyDiscoveredRoutes(selectedIds = []) {
+  const trip = getActiveTrip();
+  const res = discoveryState.result;
+  if (!trip || !res?.ok) return;
+
+  const allOptions = [...(res.direct || []), ...(res.oneStops || [])];
+  const selected = selectedIds.length
+    ? allOptions.filter((o) => selectedIds.includes(o.id))
+    : allOptions.slice(0, 4);
+
+  if (!selected.length) {
+    showToast('Select at least one nonstop or 1-stop route option first.', 'caution');
+    return;
+  }
+
+  const { legs, primaryBranch } = buildPlanLegsFromDiscovery(selected);
+  trip.legs = legs;
+  trip.primaryBranch = primaryBranch;
+  trip.startDate = res.depDate;
+  trip.date = res.depDate;
+  if (!state.learnedSchedules) state.learnedSchedules = {};
+  for (const leg of legs) {
+    recordLearnedSchedule(state.learnedSchedules, leg);
+  }
+
+  uiState.boardView = 'table';
+  commitState();
+  switchMobilePanel('board');
+  showToast(`Loaded ${Math.min(4, selected.length)} route plan(s) into Plans A–D (enter Open/Stby counts in Load Table).`, 'go');
 }
 
 async function handleScheduleLookup(flight, depDate) {
@@ -802,6 +898,10 @@ async function handlePullSync({ silent = false } = {}) {
   try {
     const result = await pullFromGist(syncConfig);
     state = result.payload;
+    if (state.rapidApiKey) {
+      scheduleApiConfig.rapidApiKey = state.rapidApiKey;
+      saveScheduleApiConfig(scheduleApiConfig);
+    }
     saveState(state);
     syncConfig.lastSyncedAt = result.syncedAt;
     syncConfig.lastSyncAction = 'PULL';
@@ -891,9 +991,17 @@ function wireEvents() {
     openFeedSettingsModal(feedConfig, feedRuntime);
   });
 
-  // Schedule API Settings Modal
+  // Schedule API & RapidAPI Settings Modal
   document.getElementById('btn-schedule-api')?.addEventListener('click', () => {
     openScheduleApiModal(scheduleApiConfig, Object.keys(state.learnedSchedules || {}).length);
+  });
+
+  document.getElementById('btn-toggle-rapid-key')?.addEventListener('click', () => {
+    const keyInput = document.getElementById('sched-rapidapi-key');
+    const toggleBtn = document.getElementById('btn-toggle-rapid-key');
+    const showing = keyInput.type === 'text';
+    keyInput.type = showing ? 'password' : 'text';
+    toggleBtn.textContent = showing ? 'Show' : 'Hide';
   });
 
   document.getElementById('btn-toggle-sched-key')?.addEventListener('click', () => {
@@ -905,28 +1013,36 @@ function wireEvents() {
   });
 
   document.getElementById('btn-sched-clear')?.addEventListener('click', () => {
-    scheduleApiConfig = { ...scheduleApiConfig, apiKey: '' };
+    scheduleApiConfig = { ...scheduleApiConfig, rapidApiKey: '', apiKey: '' };
     saveScheduleApiConfig(scheduleApiConfig);
+    state.rapidApiKey = '';
+    commitState({ rerender: true });
+    const rapidEl = document.getElementById('sched-rapidapi-key');
+    if (rapidEl) rapidEl.value = '';
     document.getElementById('sched-api-key').value = '';
     const statusBox = document.getElementById('sched-modal-status');
     if (statusBox) {
-      statusBox.textContent = `MODE: Zero-config learned schedule cache active (${Object.keys(state.learnedSchedules || {}).length} flight(s) cached).`;
+      statusBox.textContent = `AeroDataBox RapidAPI: not set • ${Object.keys(state.learnedSchedules || {}).length} flight(s) in learned cache`;
     }
-    showToast('Cleared Schedule API key from localStorage.', 'caution');
+    showToast('Cleared Schedule & RapidAPI keys.', 'caution');
   });
 
   document.getElementById('schedule-api-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
+    const rapidApiKey = (document.getElementById('sched-rapidapi-key')?.value || '').trim();
     scheduleApiConfig = {
+      rapidApiKey,
       provider: document.getElementById('sched-provider').value === 'aviationstack' ? 'aviationstack' : 'airlabs',
       apiKey: document.getElementById('sched-api-key').value.trim()
     };
     saveScheduleApiConfig(scheduleApiConfig);
+    state.rapidApiKey = rapidApiKey;
+    commitState();
     document.getElementById('modal-schedule-api')?.close();
     showToast(
-      scheduleApiConfig.apiKey
-        ? `Saved ${scheduleApiConfig.provider === 'aviationstack' ? 'AviationStack' : 'AirLabs'} schedule API key locally.`
-        : 'Using zero-config learned schedule cache.',
+      rapidApiKey
+        ? 'Saved AeroDataBox RapidAPI key (synced with Gist).'
+        : 'Schedule API settings saved.',
       'go'
     );
   });

@@ -11,6 +11,8 @@ import { ROUTE_PRESETS } from '../data/presets.js';
 import { buildFeedUrl } from './faaNas.js';
 import { normalizeDateISO } from '../ui/datePicker.js';
 
+const AERODATABOX_HOST = 'aerodatabox.p.rapidapi.com';
+const AERODATABOX_FLIGHT_URL = `https://${AERODATABOX_HOST}/flights/number`;
 const AIRLABS_SCHEDULES_URL = 'https://airlabs.co/api/v9/schedules';
 const AIRLABS_FLIGHT_URL = 'https://airlabs.co/api/v9/flight';
 const AVIATIONSTACK_FLIGHTS_URL = 'https://api.aviationstack.com/v1/flights';
@@ -267,6 +269,82 @@ function getProxyBaseUrl(feedConfig = {}) {
 }
 
 /**
+ * Parse AeroDataBox GET /flights/number/{flight}/{date} JSON response.
+ */
+export function parseAeroDataBoxFlight(data, fallbackFlightDisplay = '') {
+  const list = Array.isArray(data) ? data : (data ? [data] : []);
+  const item = list.find((f) => f?.departure && f?.arrival) || list[0];
+  if (!item || !item.departure || !item.arrival) return null;
+
+  const depLocalStr = item.departure.scheduledTime?.local || item.departure.scheduledTimeLocal || item.departure.revisedTime?.local || '';
+  const arrLocalStr = item.arrival.scheduledTime?.local || item.arrival.scheduledTimeLocal || item.arrival.revisedTime?.local || '';
+  const dep = extractHHMM(depLocalStr);
+  const arr = extractHHMM(arrLocalStr);
+  if (!dep || !arr) return null;
+
+  const origin = String(item.departure.airport?.iata || '').toUpperCase();
+  const dest = String(item.arrival.airport?.iata || '').toUpperCase();
+  const depDatePart = extractDatePart(depLocalStr);
+  const arrDatePart = extractDatePart(arrLocalStr);
+  const apiDiff = diffDaysISO(depDatePart, arrDatePart);
+  const dayOffset = apiDiff !== null ? apiDiff : inferDayOffset({ origin, dest, dep, arr });
+  const aircraft = String(item.aircraft?.model || item.aircraft?.iata || '').trim();
+  const flightDisplay = item.number ? normalizeFlightCode(item.number).display : fallbackFlightDisplay;
+
+  return {
+    flight: flightDisplay || fallbackFlightDisplay,
+    origin,
+    dest,
+    dep,
+    arr,
+    dayOffset,
+    aircraft
+  };
+}
+
+/**
+ * Tier 0 (Primary): Query AeroDataBox RapidAPI for exact flight number + date.
+ * Uses Cloudflare proxy (/api/proxy?url=...) with direct browser fetch fallback.
+ */
+async function fetchAeroDataBoxFlight(normFlight, depDate, scheduleApiConfig, feedConfig) {
+  const rapidKey = (scheduleApiConfig?.rapidApiKey || '').trim();
+  if (!rapidKey) return { ok: false, skipped: true };
+
+  const queryDate = normalizeDateISO(depDate) || new Date().toISOString().slice(0, 10);
+  const targetUrl = `${AERODATABOX_FLIGHT_URL}/${encodeURIComponent(normFlight.compact)}/${encodeURIComponent(queryDate)}?withAircraftImage=false&withLocation=false`;
+  const proxyCfg = {
+    useProxy: true,
+    proxyUrl: feedConfig?.proxyUrl || '/api/proxy?url='
+  };
+
+  const candidates = [buildFeedUrl(targetUrl, proxyCfg), targetUrl];
+  const headers = {
+    'X-RapidAPI-Key': rapidKey,
+    'X-RapidAPI-Host': AERODATABOX_HOST,
+    Accept: 'application/json'
+  };
+
+  for (const url of candidates) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const res = await fetch(url, { signal: controller.signal, headers, cache: 'no-store' });
+      clearTimeout(timer);
+      if (!res.ok) continue;
+      const json = await res.json();
+      const parsed = parseAeroDataBoxFlight(json, normFlight.display);
+      if (parsed) {
+        return { ok: true, provider: 'aerodatabox', schedule: parsed };
+      }
+    } catch {
+      clearTimeout(timer);
+    }
+  }
+
+  return { ok: false, error: 'AeroDataBox lookup unavailable or flight not found' };
+}
+
+/**
  * Tier A: Configured AirLabs or AviationStack API via Cloudflare Proxy.
  */
 async function fetchLiveScheduleApi(normFlight, depDate, scheduleApiConfig, feedConfig) {
@@ -420,6 +498,29 @@ export async function lookupFlightSchedule(arg1, arg2, arg3) {
   }
 
   const normalizedDepDate = normalizeDateISO(depDate);
+
+  // Tier 0 (Primary): AeroDataBox RapidAPI when X-RapidAPI-Key is configured
+  const adb = await fetchAeroDataBoxFlight(norm, normalizedDepDate, scheduleApiConfig, feedConfig);
+  if (adb.ok && adb.schedule) {
+    const arrDate = normalizedDepDate ? addDaysISO(normalizedDepDate, adb.schedule.dayOffset) : '';
+    const resolved = {
+      ...adb.schedule,
+      flight: norm.display,
+      carrier: norm.carrier,
+      compact: norm.compact,
+      depDate: normalizedDepDate,
+      arrDate,
+      source: 'aerodatabox'
+    };
+    recordLearnedSchedule(learnedSchedules, resolved);
+    return {
+      found: true,
+      source: 'aerodatabox',
+      learnedUpdated: true,
+      message: formatScheduleSuccessSummary(resolved),
+      schedule: resolved
+    };
+  }
 
   // Tier A: Configured Live Schedule API (AirLabs / AviationStack)
   const live = await fetchLiveScheduleApi(norm, normalizedDepDate, scheduleApiConfig, feedConfig);
