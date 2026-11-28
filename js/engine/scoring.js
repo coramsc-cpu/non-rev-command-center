@@ -1,0 +1,349 @@
+/**
+ * Non-Rev Standby & ZED Decision Engine
+ * Calculates per-leg GO / MARGINAL / NO-GO confidence, seat-to-standby ratio,
+ * priority boarding weight, "Last Flight Out" stranding risk, minimum connection buffers
+ * (< 90m domestic, < 150m / 2.5h international), FAA NAS delays/stops, and Trip Bottleneck Score.
+ */
+
+import { getAirportProfile } from '../data/airports.js';
+import { getPriorityMeta } from '../data/zedCarriers.js';
+
+export const MIN_CONN_DOMESTIC_MIN = 90;
+export const MIN_CONN_INTL_MIN = 150; // 2.5 hours
+
+const KNOWN_DOMESTIC_US = new Set([
+  'SEA', 'PAE', 'DTW', 'PHX', 'TPA', 'SRQ', 'SFO', 'LAX', 'HNL',
+  'ATL', 'ORD', 'DFW', 'DEN', 'JFK', 'EWR', 'LAS', 'MCO', 'MIA',
+  'MSP', 'SLC', 'PDX', 'SAN', 'BOS', 'IAD', 'DCA', 'CLT', 'ANC', 'OGG', 'KOA', 'LIH'
+]);
+
+export function getLegTotalOpen(leg) {
+  return (Number(leg.openJ) || 0) + (Number(leg.openW) || 0) + (Number(leg.openY) || 0);
+}
+
+export function isLegInternational(leg) {
+  if (typeof leg.isInternational === 'boolean') return leg.isInternational;
+  const o = (leg.origin || '').toUpperCase();
+  const d = (leg.dest || '').toUpperCase();
+  if (!o || !d) return false;
+  return !KNOWN_DOMESTIC_US.has(o) || !KNOWN_DOMESTIC_US.has(d);
+}
+
+export function resolveLayoverMinutes(prevLeg, leg) {
+  if (leg.connectMin !== null && leg.connectMin !== '' && !Number.isNaN(Number(leg.connectMin))) {
+    return Number(leg.connectMin);
+  }
+  if (!prevLeg?.arr || !leg?.dep) return null;
+  const [ah, am] = prevLeg.arr.split(':').map(Number);
+  const [dh, dm] = leg.dep.split(':').map(Number);
+  if ([ah, am, dh, dm].some(Number.isNaN)) return null;
+  let diff = (dh * 60 + dm) - (ah * 60 + am);
+  if (diff < 0) diff += 24 * 60;
+  return diff;
+}
+
+export function evaluateConnectionBuffer(prevLeg, leg) {
+  const layoverMin = resolveLayoverMinutes(prevLeg, leg);
+  const isIntl = isLegInternational(leg) || (prevLeg ? isLegInternational(prevLeg) : false);
+  const minRequired = isIntl ? MIN_CONN_INTL_MIN : MIN_CONN_DOMESTIC_MIN;
+
+  if (layoverMin === null) {
+    return { layoverMin: null, minRequired, isIntl, status: 'UNKNOWN', warning: null };
+  }
+
+  if (layoverMin < Math.round(minRequired * 0.65)) {
+    return {
+      layoverMin,
+      minRequired,
+      isIntl,
+      status: 'CRITICAL',
+      warning: `Critical ${isIntl ? 'Intl' : 'Dom'} layover (${formatDuration(layoverMin)} < ${formatDuration(minRequired)} min)`
+    };
+  }
+  if (layoverMin < minRequired) {
+    return {
+      layoverMin,
+      minRequired,
+      isIntl,
+      status: 'WARN',
+      warning: `Below ${isIntl ? '2.5h Intl' : '90m Dom'} buffer (${formatDuration(layoverMin)})`
+    };
+  }
+  return { layoverMin, minRequired, isIntl, status: 'OK', warning: null };
+}
+
+export function formatDuration(mins) {
+  if (mins === null || mins === undefined || Number.isNaN(Number(mins))) return '--';
+  const total = Math.max(0, Math.round(Number(mins)));
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  if (h === 0) return `${m}m`;
+  if (m === 0) return `${h}h`;
+  return `${h}h ${m}m`;
+}
+
+export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = null } = {}) {
+  const totalOpen = getLegTotalOpen(leg);
+  const standby = Math.max(0, Number(leg.standby) || 0);
+  const party = Math.max(1, Number(partySize) || 1);
+  const demand = standby + party;
+  const ratio = Number((totalOpen / Math.max(1, demand)).toFixed(2));
+  const netMargin = totalOpen - demand;
+  const priorityMeta = getPriorityMeta(leg.priorityCode);
+  const reasons = [];
+
+  const connCheck = Number(leg.seq) > 1 || prevLeg
+    ? evaluateConnectionBuffer(prevLeg, leg)
+    : { layoverMin: null, minRequired: MIN_CONN_DOMESTIC_MIN, isIntl: isLegInternational(leg), status: 'NONE', warning: null };
+
+  if (leg.status === 'CANCELED') {
+    return { verdict: 'NO-GO', score: 0, ratio, netMargin, totalOpen, priorityMeta, connCheck, reasons: ['Flight canceled / scrubbed'] };
+  }
+
+  if (leg.status === 'CLEARED') {
+    return { verdict: 'GO', score: 99, ratio, netMargin, totalOpen, priorityMeta, connCheck, reasons: ['Seat already cleared'] };
+  }
+
+  const effectiveRatio = ratio * priorityMeta.weight;
+  let score = 50;
+
+  if (totalOpen < party) {
+    score = 12;
+    reasons.push(`Only ${totalOpen} open seat(s) for party of ${party}`);
+  } else if (effectiveRatio >= 2.4 && netMargin >= 10) {
+    score = 92;
+    reasons.push(`Strong ratio ${ratio}x (+${netMargin} net)`);
+  } else if (effectiveRatio >= 1.6 && netMargin >= 5) {
+    score = 81;
+    reasons.push(`Healthy ratio ${ratio}x (+${netMargin} net)`);
+  } else if (effectiveRatio >= 1.15 && netMargin >= 1) {
+    score = 68;
+    reasons.push(`Moderate ratio ${ratio}x (+${netMargin} net)`);
+  } else if (effectiveRatio >= 0.85) {
+    score = 52;
+    reasons.push(`Tight ratio ${ratio}x (${totalOpen} open / ${standby} stby)`);
+  } else {
+    score = 30;
+    reasons.push(`Oversubscribed ${ratio}x (${totalOpen} open / ${standby} stby)`);
+  }
+
+  if (priorityMeta.tier === 'ZED' && ratio < 1.8) {
+    score -= 6;
+    reasons.push(`${priorityMeta.label} boards behind primary metal`);
+  }
+
+  if (leg.isLastFlightOut) {
+    if (netMargin < 4 || ratio < 1.3) {
+      score -= 14;
+      reasons.push('LAST FLIGHT OUT — high overnight stranding risk');
+    } else if (netMargin < 12) {
+      score -= 7;
+      reasons.push('Last Flight Out — no same-day backup on this route');
+    } else {
+      score -= 3;
+      reasons.push('Last Flight Out flagged');
+    }
+  }
+
+  if (connCheck.status === 'CRITICAL') {
+    score -= 26;
+    reasons.push(connCheck.warning);
+  } else if (connCheck.status === 'WARN') {
+    score -= 13;
+    reasons.push(connCheck.warning);
+  }
+
+  if (leg.status === 'WEIGHT_RESTR') {
+    score -= 20;
+    reasons.push('Payload / weight restriction flagged');
+  } else if (leg.status === 'DELAYED') {
+    score -= 10;
+    reasons.push('Flight delayed');
+  } else if (leg.status === 'LISTED') {
+    score += 3;
+  }
+
+  // Airport, Weather & Active FAA NAS Impact
+  const origCode = (leg.origin || '').toUpperCase();
+  const destCode = (leg.dest || '').toUpperCase();
+  const origState = airportStates[origCode] || {};
+  const destState = airportStates[destCode] || {};
+  const origRisk = origState.risk || getAirportProfile(origCode).defaultRisk;
+  const destRisk = destState.risk || getAirportProfile(destCode).defaultRisk;
+
+  let activeGroundStop = false;
+
+  for (const [code, st, isOrig] of [[origCode, origState, true], [destCode, destState, false]]) {
+    if (st.faa?.events?.length) {
+      const gs = st.faa.events.find((e) => e.type === 'GS' || e.type === 'CLSD');
+      if (gs) {
+        activeGroundStop = true;
+        score -= 22;
+        reasons.push(`${code} FAA ${gs.detail}`);
+      } else {
+        score -= 9;
+        reasons.push(`${code} FAA ${st.faa.shortTag}`);
+      }
+    } else {
+      const risk = isOrig ? origRisk : destRisk;
+      if (risk === 'HIGH') {
+        score -= isOrig ? 16 : 14;
+        reasons.push(`${code} HIGH disruption risk`);
+      } else if (risk === 'MOD') {
+        score -= isOrig ? 6 : 5;
+        reasons.push(`${code} MOD WX/ops watch`);
+      }
+    }
+  }
+
+  score = Math.max(0, Math.min(100, Math.round(score)));
+
+  let verdict = 'GO';
+  if (score < 45 || totalOpen < party || connCheck.status === 'CRITICAL' || activeGroundStop) {
+    verdict = 'NO-GO';
+  } else if (score < 72 || connCheck.status === 'WARN') {
+    verdict = 'MARGINAL';
+  }
+
+  return {
+    verdict,
+    score,
+    ratio,
+    netMargin,
+    totalOpen,
+    priorityMeta,
+    connCheck,
+    reasons
+  };
+}
+
+export function evaluateTripBranches(trip, airportStates = {}) {
+  const branchMap = new Map();
+  const legs = trip?.legs || [];
+
+  for (const leg of legs) {
+    const name = (leg.branch || 'Plan A: Primary Metal').trim();
+    const slot = ['A', 'B', 'C', 'D'].includes(leg.planSlot) ? leg.planSlot : 'A';
+    if (!branchMap.has(name)) {
+      branchMap.set(name, { slot, legs: [] });
+    }
+    branchMap.get(name).legs.push(leg);
+  }
+
+  const branches = [];
+  for (const [name, group] of branchMap.entries()) {
+    const sortedLegs = [...group.legs].sort(
+      (a, b) => (Number(a.seq) || 1) - (Number(b.seq) || 1) || (a.dep || '').localeCompare(b.dep || '')
+    );
+
+    const scoredLegs = sortedLegs.map((leg, idx) => ({
+      leg,
+      eval: evaluateLeg(leg, {
+        partySize: trip.partySize,
+        airportStates,
+        prevLeg: idx > 0 ? sortedLegs[idx - 1] : null
+      })
+    }));
+
+    const bottleneckItem = scoredLegs.length
+      ? [...scoredLegs].sort((a, b) => a.eval.score - b.eval.score)[0]
+      : null;
+
+    const minScore = bottleneckItem ? bottleneckItem.eval.score : 0;
+    const avgScore = scoredLegs.length
+      ? Math.round(scoredLegs.reduce((acc, s) => acc + s.eval.score, 0) / scoredLegs.length)
+      : 0;
+
+    const chainPenalty = sortedLegs.length > 1 ? (sortedLegs.length - 1) * 4 : 0;
+    const branchScore = Math.max(0, Math.min(100, Math.round(minScore * 0.82 + avgScore * 0.18 - chainPenalty)));
+
+    let verdict = 'GO';
+    if (scoredLegs.some((s) => s.eval.verdict === 'NO-GO') || branchScore < 45) {
+      verdict = 'NO-GO';
+    } else if (scoredLegs.some((s) => s.eval.verdict === 'MARGINAL') || branchScore < 72) {
+      verdict = 'MARGINAL';
+    }
+
+    const pathNodes = [];
+    for (const l of sortedLegs) {
+      const o = (l.origin || '').toUpperCase();
+      const d = (l.dest || '').toUpperCase();
+      if (pathNodes.length === 0 && o) pathNodes.push(o);
+      if (d) pathNodes.push(d);
+    }
+
+    const hasLastFlightOut = sortedLegs.some((l) => Boolean(l.isLastFlightOut));
+    const connWarnings = scoredLegs
+      .filter((s) => s.eval.connCheck.status === 'WARN' || s.eval.connCheck.status === 'CRITICAL')
+      .map((s) => s.eval.connCheck.warning);
+
+    branches.push({
+      name,
+      planSlot: group.slot,
+      isPrimary: trip.primaryBranch === name || group.slot === 'A',
+      legs: scoredLegs,
+      bottleneck: bottleneckItem,
+      score: branchScore,
+      verdict,
+      path: pathNodes.join(' → '),
+      minMargin: scoredLegs.length ? Math.min(...scoredLegs.map((s) => s.eval.netMargin)) : 0,
+      hasLastFlightOut,
+      connWarnings
+    });
+  }
+
+  const slotRank = { A: 0, B: 1, C: 2, D: 3 };
+  branches.sort((a, b) => {
+    const rDiff = (slotRank[a.planSlot] ?? 9) - (slotRank[b.planSlot] ?? 9);
+    if (rDiff !== 0) return rDiff;
+    return b.score - a.score;
+  });
+
+  const bestBranch = branches.length
+    ? [...branches].sort((a, b) => b.score - a.score)[0]
+    : null;
+
+  const primaryBranchObj = branches.find((b) => b.planSlot === 'A') || branches[0] || null;
+  const activeBottleneck = primaryBranchObj?.bottleneck || bestBranch?.bottleneck || null;
+
+  const goCount = branches.filter((b) => b.verdict === 'GO').length;
+  const marginalCount = branches.filter((b) => b.verdict === 'MARGINAL').length;
+  const nogoCount = branches.filter((b) => b.verdict === 'NO-GO').length;
+
+  let overallVerdict = 'NO-GO';
+  let overallScore = 0;
+  let summary = 'Add at least one flight leg to evaluate GO / MARGINAL / NO-GO survivability.';
+
+  if (bestBranch) {
+    overallScore = bestBranch.score;
+    overallVerdict = bestBranch.verdict;
+
+    if (overallVerdict === 'GO') {
+      summary = `Strongest path: Plan ${bestBranch.planSlot} (${bestBranch.path}, ${bestBranch.score}%). ${goCount} GO branch${goCount === 1 ? '' : 'es'} ready.`;
+    } else if (overallVerdict === 'MARGINAL') {
+      summary = `Marginal clearance — keep backup listing active. Top branch: Plan ${bestBranch.planSlot} (${bestBranch.path}, ${bestBranch.score}%).`;
+    } else {
+      summary = `High bump risk across all ${branches.length} plan branches. Activate Plan C/D ZED or co-terminal escape hatch.`;
+    }
+  }
+
+  return {
+    branches,
+    bestBranch,
+    primaryBranch: primaryBranchObj,
+    bottleneck: activeBottleneck,
+    bottleneckScore: primaryBranchObj ? primaryBranchObj.score : overallScore,
+    overallVerdict,
+    overallScore,
+    goCount,
+    marginalCount,
+    nogoCount,
+    summary
+  };
+}
+
+export function verdictClass(verdict) {
+  if (verdict === 'GO') return 'go';
+  if (verdict === 'MARGINAL' || verdict === 'CAUTION') return 'caution';
+  return 'nogo';
+}

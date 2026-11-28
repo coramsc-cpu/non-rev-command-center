@@ -1,0 +1,974 @@
+/**
+ * Non-Rev Flight Command Center — Main Application Controller
+ * Pure modular vanilla ES Modules for static Cloudflare Pages deployment.
+ */
+
+import { RIPPLE_HUBS } from './data/airports.js';
+import { ROUTE_PRESETS, createBlankTrip, makeId } from './data/presets.js';
+import { PLAN_SLOTS, getPriorityMeta } from './data/zedCarriers.js';
+import {
+  createDefaultState,
+  loadState,
+  saveState,
+  loadSyncConfig,
+  saveSyncConfig,
+  loadFeedConfig,
+  saveFeedConfig,
+  validateImportedPayload
+} from './services/storage.js';
+import {
+  isSyncConfigured,
+  createPrivateGist,
+  pushToGist,
+  pullFromGist,
+  formatSyncTimestamp
+} from './services/gistSync.js';
+import { fetchFaaNasStatus } from './services/faaNas.js';
+import { fetchCombinedAviationWeather } from './services/weather.js';
+import { startAviationClock } from './ui/clock.js';
+import { renderBuilderPanel } from './ui/builder.js';
+import { renderRouteBoard } from './ui/routeTree.js';
+import {
+  getActiveTripAirports,
+  renderHubRippleStrip,
+  renderAirportRiskPanel
+} from './ui/airportRisk.js';
+import { renderZedDrawer, getChecklistProgress } from './ui/zedDrawer.js';
+import {
+  showToast,
+  wireModalClosers,
+  openSyncModal,
+  openFeedSettingsModal,
+  updateSyncModalDiagnostic,
+  openLegModal,
+  openTripManagerModal
+} from './ui/modals.js';
+
+// ===== APPLICATION STATE =====
+let state = loadState();
+let syncConfig = loadSyncConfig();
+let feedConfig = loadFeedConfig();
+let syncRuntimeState = isSyncConfigured(syncConfig)
+  ? (syncConfig.dirty ? 'dirty' : 'synced')
+  : 'local';
+
+const feedRuntime = {
+  loading: false,
+  lastFetchedAt: feedConfig.lastFetchedAt || null,
+  sources: [],
+  faaOk: false,
+  faaNotice: '',
+  focusedHub: null
+};
+
+const uiState = {
+  boardView: 'tree',     // 'tree' | 'table'
+  boardFilter: 'ALL',    // 'ALL' | 'GO' | 'PRIMARY'
+  mobilePanel: 'board',  // 'builder' | 'board' | 'risk'
+  drawerOpen: false,
+  drawerTab: 'checklist', // 'checklist' | 'carriers'
+  drawerSearch: '',
+  drawerShowForm: false,
+  drawerEditingCarrierId: null
+};
+
+let autoSyncTimer = null;
+let deferredInstallPrompt = null;
+
+function getActiveTrip() {
+  return state.trips.find((t) => t.id === state.activeTripId) || state.trips[0] || null;
+}
+
+// ===== STATE MUTATION & PERSISTENCE =====
+function commitState({ markDirty = true, rerender = true } = {}) {
+  state.updatedAt = new Date().toISOString();
+  saveState(state);
+
+  if (markDirty && isSyncConfigured(syncConfig)) {
+    syncConfig.dirty = true;
+    saveSyncConfig(syncConfig);
+    syncRuntimeState = 'dirty';
+    scheduleAutoSync();
+  }
+
+  if (rerender) {
+    renderAll();
+  } else {
+    renderSyncBar();
+    renderHeaderChecklistBadge();
+  }
+}
+
+function scheduleAutoSync() {
+  if (!syncConfig.autoSync || !isSyncConfigured(syncConfig)) return;
+  if (autoSyncTimer) clearTimeout(autoSyncTimer);
+  autoSyncTimer = setTimeout(() => {
+    handlePushSync({ silent: true });
+  }, 3000);
+}
+
+// ===== RENDER PIPELINE =====
+function renderTripSelector() {
+  const select = document.getElementById('active-trip-select');
+  if (!select) return;
+  select.innerHTML = '';
+  for (const trip of state.trips) {
+    const opt = document.createElement('option');
+    opt.value = trip.id;
+    opt.textContent = trip.name;
+    if (trip.id === state.activeTripId) opt.selected = true;
+    select.appendChild(opt);
+  }
+}
+
+function renderHeaderChecklistBadge() {
+  const badge = document.getElementById('header-checklist-badge');
+  if (!badge) return;
+  const activeTrip = getActiveTrip();
+  const { done, total } = getChecklistProgress(activeTrip);
+  badge.textContent = `${done}/${total}`;
+  badge.className = `badge ${total > 0 && done === total ? 'badge--go' : 'badge--cyan'}`;
+}
+
+function renderSyncBar() {
+  const dot = document.getElementById('sync-dot');
+  const label = document.getElementById('sync-state-label');
+  const timeEl = document.getElementById('sync-timestamp');
+
+  if (!dot || !label || !timeEl) return;
+
+  dot.className = 'sync-dot';
+  if (!isSyncConfigured(syncConfig)) {
+    dot.classList.add('sync-dot--local');
+    label.textContent = 'LOCAL CACHE';
+    timeEl.textContent = 'Configure Gist Sync';
+    return;
+  }
+
+  if (syncRuntimeState === 'syncing') {
+    dot.classList.add('sync-dot--syncing');
+    label.textContent = 'SYNCING...';
+    timeEl.textContent = 'GitHub Gist API';
+  } else if (syncRuntimeState === 'error') {
+    dot.classList.add('sync-dot--error');
+    label.textContent = 'SYNC ERROR';
+    timeEl.textContent = formatSyncTimestamp(syncConfig.lastSyncedAt);
+  } else if (syncConfig.dirty) {
+    dot.classList.add('sync-dot--dirty');
+    label.textContent = syncConfig.autoSync ? 'AUTO-SYNC QUEUED' : 'UNPUSHED EDITS';
+    timeEl.textContent = `Last: ${formatSyncTimestamp(syncConfig.lastSyncedAt)}`;
+  } else {
+    dot.classList.add('sync-dot--synced');
+    label.textContent = syncConfig.autoSync ? 'GIST AUTO-SYNC' : 'GIST SYNCED';
+    timeEl.textContent = formatSyncTimestamp(syncConfig.lastSyncedAt);
+  }
+}
+
+function renderDrawer() {
+  const drawerEl = document.getElementById('zed-drawer');
+  const backdropEl = document.getElementById('zed-drawer-backdrop');
+  if (!drawerEl || !backdropEl) return;
+
+  drawerEl.classList.toggle('is-open', uiState.drawerOpen);
+  drawerEl.setAttribute('aria-hidden', String(!uiState.drawerOpen));
+  backdropEl.classList.toggle('hidden', !uiState.drawerOpen);
+
+  if (!uiState.drawerOpen) return;
+
+  const activeTrip = getActiveTrip();
+  renderZedDrawer(
+    drawerEl,
+    state,
+    activeTrip,
+    {
+      tab: uiState.drawerTab,
+      search: uiState.drawerSearch,
+      showForm: uiState.drawerShowForm,
+      editingCarrierId: uiState.drawerEditingCarrierId
+    },
+    {
+      onClose() {
+        setDrawerOpen(false);
+      },
+      onSwitchTab(tab) {
+        uiState.drawerTab = tab;
+        uiState.drawerShowForm = false;
+        uiState.drawerEditingCarrierId = null;
+        renderDrawer();
+      },
+      onToggleChecklistItem(itemId, checked) {
+        const trip = getActiveTrip();
+        const item = trip?.checklist?.find((i) => i.id === itemId);
+        if (!item) return;
+        item.done = checked;
+        commitState({ rerender: false });
+        renderDrawer();
+      },
+      onAddChecklistItem(text) {
+        const trip = getActiveTrip();
+        if (!trip) return;
+        if (!Array.isArray(trip.checklist)) trip.checklist = [];
+        trip.checklist.push({ id: makeId('chk'), text, done: false });
+        commitState({ rerender: false });
+        renderDrawer();
+        showToast('Added checklist action item.', 'go');
+      },
+      onDeleteChecklistItem(itemId) {
+        const trip = getActiveTrip();
+        if (!trip?.checklist) return;
+        trip.checklist = trip.checklist.filter((i) => i.id !== itemId);
+        commitState({ rerender: false });
+        renderDrawer();
+      },
+      onSearchCarriers(query) {
+        uiState.drawerSearch = query;
+        renderDrawer();
+        const input = drawerEl.querySelector('#zed-search-input');
+        if (input) {
+          input.focus();
+          input.setSelectionRange(query.length, query.length);
+        }
+      },
+      onToggleCarrierForm() {
+        uiState.drawerShowForm = !uiState.drawerShowForm;
+        uiState.drawerEditingCarrierId = null;
+        renderDrawer();
+      },
+      onEditCarrier(id) {
+        uiState.drawerShowForm = true;
+        uiState.drawerEditingCarrierId = id;
+        renderDrawer();
+      },
+      onDeleteCarrier(id) {
+        state.zedCarriers = (state.zedCarriers || []).filter((c) => c.id !== id);
+        commitState({ rerender: false });
+        renderDrawer();
+        showToast('Removed ZED carrier note.', 'caution');
+      },
+      onSaveCarrier(carrierData) {
+        if (!carrierData.code || !carrierData.name) return;
+        if (!Array.isArray(state.zedCarriers)) state.zedCarriers = [];
+        if (carrierData.id) {
+          const idx = state.zedCarriers.findIndex((c) => c.id === carrierData.id);
+          if (idx !== -1) state.zedCarriers[idx] = carrierData;
+        } else {
+          state.zedCarriers.unshift({ ...carrierData, id: makeId('zed') });
+        }
+        uiState.drawerShowForm = false;
+        uiState.drawerEditingCarrierId = null;
+        commitState({ rerender: false });
+        renderDrawer();
+        showToast(`Saved ZED partner ${carrierData.code}.`, 'go');
+      }
+    }
+  );
+}
+
+function setDrawerOpen(open, tab = null) {
+  uiState.drawerOpen = open;
+  if (tab) uiState.drawerTab = tab;
+  renderDrawer();
+}
+
+function renderAll() {
+  const activeTrip = getActiveTrip();
+  renderTripSelector();
+  renderHeaderChecklistBadge();
+  renderSyncBar();
+
+  const rippleEl = document.getElementById('hub-ripple-bar');
+  if (rippleEl) {
+    renderHubRippleStrip(rippleEl, state, feedRuntime, {
+      onSelectRippleHub(hubCode) {
+        feedRuntime.focusedHub = hubCode;
+        switchMobilePanel('risk');
+        renderAll();
+        const card = document.getElementById(`airport-card-${hubCode}`);
+        if (card) card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      },
+      onRefreshFeeds() {
+        handleRefreshFeeds({ silent: false });
+      }
+    });
+  }
+
+  const builderEl = document.getElementById('builder-content');
+  const boardEl = document.getElementById('board-content');
+  const riskEl = document.getElementById('risk-content');
+
+  if (builderEl) {
+    renderBuilderPanel(builderEl, state, activeTrip, {
+      onSelectBase(baseCode) {
+        state.homeBase = baseCode;
+        if (activeTrip) activeTrip.homeBase = baseCode;
+        commitState();
+        showToast(`Home base switched to ${baseCode}.`, 'go');
+      },
+      onLoadPreset(presetId) {
+        const preset = ROUTE_PRESETS.find((p) => p.id === presetId);
+        if (!preset) return;
+        const newTrip = preset.build(state.homeBase);
+        state.trips.unshift(newTrip);
+        state.activeTripId = newTrip.id;
+        commitState();
+        switchMobilePanel('board');
+        showToast(`Loaded Plan A–D template: ${newTrip.name}`, 'go');
+      },
+      onUpdateTripField(field, value) {
+        const trip = getActiveTrip();
+        if (!trip) return;
+        if (trip[field] === value) return;
+        trip[field] = value;
+        commitState();
+      },
+      onQuickAddLeg(legData) {
+        const trip = getActiveTrip();
+        if (!trip) return;
+        if (!legData.dest) {
+          showToast('Enter a destination IATA code.', 'caution');
+          return;
+        }
+        trip.legs.push({ id: makeId('leg'), ...legData });
+        commitState();
+        switchMobilePanel('board');
+        showToast(`Added ${legData.flight} to Plan ${legData.planSlot}`, 'go');
+      },
+      onOpenAddLegModal() {
+        openAddLeg();
+      }
+    });
+  }
+
+  if (boardEl) {
+    renderRouteBoard(boardEl, state, activeTrip, uiState, {
+      onChangeFilter(filter) {
+        uiState.boardFilter = filter;
+        renderAll();
+      },
+      onAddPlanSlot(slotCode) {
+        const slotMeta = PLAN_SLOTS.find((s) => s.code === slotCode);
+        const branchName = slotMeta ? slotMeta.defaultName : `Plan ${slotCode}`;
+        openAddLeg(branchName, slotCode, 1);
+      },
+      onPromoteToPlanA(branchName) {
+        const trip = getActiveTrip();
+        if (!trip) return;
+        const targetLeg = trip.legs.find((l) => l.branch === branchName);
+        if (!targetLeg) return;
+        const oldSlot = targetLeg.planSlot || 'B';
+        for (const leg of trip.legs) {
+          if (leg.branch === branchName) {
+            leg.planSlot = 'A';
+          } else if (leg.planSlot === 'A') {
+            leg.planSlot = oldSlot === 'A' ? 'B' : oldSlot;
+          }
+        }
+        trip.primaryBranch = branchName;
+        commitState();
+        showToast(`Promoted "${branchName}" to Plan A.`, 'go');
+      },
+      onOpenAddLegModal(branchName, slotCode) {
+        const trip = getActiveTrip();
+        const existingInBranch = (trip?.legs || []).filter((l) => l.branch === branchName);
+        const nextSeq = Math.min(3, existingInBranch.length + 1);
+        const lastLeg = existingInBranch[existingInBranch.length - 1];
+        openAddLeg(branchName, slotCode || lastLeg?.planSlot || 'A', nextSeq, lastLeg?.dest || state.homeBase);
+      },
+      onOpenEditLegModal(legId) {
+        const trip = getActiveTrip();
+        const leg = trip?.legs.find((l) => l.id === legId);
+        if (!leg) return;
+        const branches = [...new Set(trip.legs.map((l) => l.branch).filter(Boolean))];
+        openLegModal({ leg, existingBranches: branches });
+      },
+      onOpenZedDrawer() {
+        setDrawerOpen(true);
+      },
+      onToggleLastFlightOut(legId) {
+        const trip = getActiveTrip();
+        const leg = trip?.legs.find((l) => l.id === legId);
+        if (!leg) return;
+        leg.isLastFlightOut = !leg.isLastFlightOut;
+        commitState();
+        showToast(
+          leg.isLastFlightOut
+            ? `${leg.flight} flagged as Last Flight Out (stranding risk)`
+            : `${leg.flight} Last Flight Out flag cleared`,
+          leg.isLastFlightOut ? 'caution' : 'go'
+        );
+      },
+      onUpdateLegInline(legId, field, rawValue) {
+        const trip = getActiveTrip();
+        const leg = trip?.legs.find((l) => l.id === legId);
+        if (!leg) return;
+
+        if (['openJ', 'openW', 'openY', 'standby'].includes(field)) {
+          leg[field] = Math.max(0, Number(rawValue) || 0);
+        } else if (field === 'connectMin') {
+          leg.connectMin = String(rawValue).trim() === '' ? null : Math.max(0, Number(rawValue));
+        } else if (field === 'flight') {
+          const clean = String(rawValue || '').trim().toUpperCase();
+          if (clean) {
+            leg.flight = clean;
+            const carrier = clean.split(/\s+/)[0].replace(/[^A-Z0-9]/g, '').slice(0, 3);
+            if (carrier) leg.carrier = carrier;
+          }
+        } else if (field === 'aircraft') {
+          leg.aircraft = String(rawValue || '').trim().toUpperCase();
+        } else if (field === 'priorityCode') {
+          leg.priorityCode = rawValue;
+          leg.passType = getPriorityMeta(rawValue).label;
+        }
+        commitState();
+      },
+      onStepLegField(legId, field, delta) {
+        const trip = getActiveTrip();
+        const leg = trip?.legs.find((l) => l.id === legId);
+        if (!leg) return;
+        leg[field] = Math.max(0, (Number(leg[field]) || 0) + delta);
+        commitState();
+      }
+    });
+  }
+
+  if (riskEl) {
+    renderAirportRiskPanel(riskEl, state, activeTrip, feedRuntime, {
+      onOpenFeedSettings() {
+        openFeedSettingsModal(feedConfig, feedRuntime);
+      },
+      onSetAirportRisk(code, riskLevel) {
+        state.airportStates[code] = {
+          ...(state.airportStates[code] || {}),
+          risk: riskLevel,
+          manualRiskOverride: riskLevel
+        };
+        commitState();
+        showToast(`${code} disruption risk set to ${riskLevel}`, riskLevel === 'HIGH' ? 'nogo' : riskLevel === 'MOD' ? 'caution' : 'go');
+      },
+      onSetAirportNote(code, note) {
+        const prev = state.airportStates[code]?.note || '';
+        if (prev === note) return;
+        state.airportStates[code] = {
+          ...(state.airportStates[code] || {}),
+          note
+        };
+        commitState({ rerender: false });
+      }
+    });
+  }
+
+  if (uiState.drawerOpen) {
+    renderDrawer();
+  }
+}
+
+function openAddLeg(branchName = null, slotCode = 'A', seq = 1, originOverride = null) {
+  const trip = getActiveTrip();
+  if (!trip) return;
+  const branches = [...new Set(trip.legs.map((l) => l.branch).filter(Boolean))];
+  openLegModal({
+    leg: null,
+    defaultBranch: branchName || branches[0] || 'Plan A: Primary Metal',
+    defaultSlot: slotCode || 'A',
+    defaultSeq: seq || 1,
+    defaultOrigin: originOverride || state.homeBase,
+    existingBranches: branches
+  });
+}
+
+// ===== LIVE FAA NAS + AVIATION WEATHER (METAR/TAF + OPEN-METEO) =====
+async function handleRefreshFeeds({ silent = false } = {}) {
+  const btn = document.getElementById('btn-refresh-wx');
+  const activeTrip = getActiveTrip();
+  const tripCodes = getActiveTripAirports(state, activeTrip, feedRuntime.focusedHub);
+  const allCodes = [...new Set([...RIPPLE_HUBS, ...tripCodes])];
+
+  feedRuntime.loading = true;
+  if (btn) btn.disabled = true;
+  renderAll();
+  if (!silent) showToast(`Fetching live FAA NAS + WX for ${allCodes.length} airports...`);
+
+  // 1. Fetch FAA NAS Status first (or in parallel, then merge)
+  const faaRes = await fetchFaaNasStatus(feedConfig);
+  feedRuntime.faaOk = faaRes.ok;
+  feedRuntime.faaNotice = faaRes.ok ? '' : (faaRes.error || '');
+
+  // 2. Fetch combined AviationWeather.gov METAR/TAF + Open-Meteo
+  const wxRes = await fetchCombinedAviationWeather(allCodes, {
+    feedConfig,
+    faaByAirport: faaRes.byAirport || {}
+  });
+
+  const activeSources = [];
+  if (faaRes.ok) activeSources.push(faaRes.viaProxy ? 'FAA NAS (Proxy)' : 'FAA NAS');
+  if (wxRes.sources?.length) activeSources.push(...wxRes.sources);
+
+  feedRuntime.loading = false;
+  feedRuntime.sources = activeSources;
+  if (btn) btn.disabled = false;
+
+  if (!faaRes.ok && !wxRes.ok) {
+    renderAll();
+    if (!silent) showToast('Live feeds unavailable (offline or blocked). Manual risk controls remain active.', 'caution');
+    return;
+  }
+
+  // Merge FAA + WX data into state.airportStates (preserving user notes & manual overrides)
+  for (const code of allCodes) {
+    const prev = state.airportStates[code] || {};
+    const faaEntry = faaRes.ok ? (faaRes.byAirport[code] || null) : (prev.faa || null);
+    const wxEntry = wxRes.results[code] || null;
+    const computedRisk = wxEntry?.risk || faaEntry?.severity || prev.risk || 'LOW';
+
+    state.airportStates[code] = {
+      ...prev,
+      faa: faaEntry,
+      wx: wxEntry || prev.wx || null,
+      metar: wxEntry?.rawOb || prev.metar || '',
+      wxCat: wxEntry?.fltCat || prev.wxCat || '',
+      risk: prev.manualRiskOverride || computedRisk
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  feedRuntime.lastFetchedAt = nowIso;
+  feedConfig.lastFetchedAt = nowIso;
+  saveFeedConfig(feedConfig);
+
+  commitState({ markDirty: false });
+
+  if (!silent) {
+    const faaCount = Object.keys(faaRes.byAirport || {}).length;
+    showToast(
+      `Updated ${Object.keys(wxRes.results).length} stations (${activeSources.join(' + ')})${faaRes.ok ? ` • ${faaCount} FAA NAS alert(s)` : ''}`,
+      'go'
+    );
+  }
+}
+
+// ===== GITHUB GIST TWO-WAY SYNC HANDLERS =====
+async function handlePushSync({ silent = false } = {}) {
+  if (!isSyncConfigured(syncConfig)) {
+    openSyncModal(syncConfig);
+    if (!silent) showToast('Configure GitHub PAT & Gist ID to sync.', 'caution');
+    return;
+  }
+
+  syncRuntimeState = 'syncing';
+  renderSyncBar();
+  updateSyncModalDiagnostic(syncConfig, 'Pushing trips, route trees, checklists & ZED notes to GitHub Gist...');
+
+  try {
+    const payload = saveState(state);
+    const result = await pushToGist(syncConfig, payload);
+    syncConfig.lastSyncedAt = result.syncedAt;
+    syncConfig.lastSyncAction = 'PUSH';
+    syncConfig.dirty = false;
+    saveSyncConfig(syncConfig);
+    syncRuntimeState = 'synced';
+    renderSyncBar();
+    updateSyncModalDiagnostic(syncConfig);
+    if (!silent) showToast(`Pushed to Gist at ${formatSyncTimestamp(result.syncedAt)}`, 'go');
+  } catch (err) {
+    syncRuntimeState = 'error';
+    renderSyncBar();
+    updateSyncModalDiagnostic(syncConfig, `ERROR: ${err.message}`);
+    if (!silent) showToast(err.message, 'nogo');
+  }
+}
+
+async function handlePullSync({ silent = false } = {}) {
+  if (!syncConfig.gistId?.trim()) {
+    openSyncModal(syncConfig);
+    if (!silent) showToast('Enter a Gist ID to pull remote state.', 'caution');
+    return;
+  }
+
+  syncRuntimeState = 'syncing';
+  renderSyncBar();
+  updateSyncModalDiagnostic(syncConfig, 'Pulling remote trip plans from GitHub Gist...');
+
+  try {
+    const result = await pullFromGist(syncConfig);
+    state = result.payload;
+    saveState(state);
+    syncConfig.lastSyncedAt = result.syncedAt;
+    syncConfig.lastSyncAction = 'PULL';
+    syncConfig.dirty = false;
+    saveSyncConfig(syncConfig);
+    syncRuntimeState = 'synced';
+    renderAll();
+    updateSyncModalDiagnostic(syncConfig);
+    if (!silent) showToast(`Pulled ${state.trips.length} trip(s) from GitHub Gist`, 'go');
+  } catch (err) {
+    syncRuntimeState = 'error';
+    renderSyncBar();
+    updateSyncModalDiagnostic(syncConfig, `ERROR: ${err.message}`);
+    if (!silent) showToast(err.message, 'nogo');
+  }
+}
+
+async function handleCreateGist() {
+  const pat = document.getElementById('gist-pat').value.trim();
+  const filename = document.getElementById('gist-filename').value.trim() || 'nonrev-command-center.json';
+
+  if (!pat) {
+    showToast('Paste your GitHub Personal Access Token first.', 'caution');
+    return;
+  }
+
+  syncRuntimeState = 'syncing';
+  renderSyncBar();
+  updateSyncModalDiagnostic(syncConfig, 'Creating new secret GitHub Gist...');
+
+  try {
+    const payload = saveState(state);
+    const created = await createPrivateGist({ pat, filename }, payload);
+    syncConfig = {
+      ...syncConfig,
+      pat,
+      gistId: created.gistId,
+      filename,
+      autoSync: document.getElementById('gist-autosync').checked,
+      lastSyncedAt: created.syncedAt,
+      lastSyncAction: 'CREATE+PUSH',
+      dirty: false
+    };
+    saveSyncConfig(syncConfig);
+    document.getElementById('gist-id').value = created.gistId;
+    syncRuntimeState = 'synced';
+    renderSyncBar();
+    updateSyncModalDiagnostic(syncConfig, `Created private Gist ${created.gistId}! Copy this Gist ID to your mobile device.`);
+    showToast(`Private Gist created: ${created.gistId.slice(0, 10)}…`, 'go');
+  } catch (err) {
+    syncRuntimeState = 'error';
+    renderSyncBar();
+    updateSyncModalDiagnostic(syncConfig, `ERROR: ${err.message}`);
+    showToast(err.message, 'nogo');
+  }
+}
+
+// ===== MOBILE PANEL SWITCHING =====
+function switchMobilePanel(panel) {
+  uiState.mobilePanel = panel;
+  const grid = document.querySelector('.cockpit-grid');
+  if (grid) grid.dataset.activeMobilePanel = panel;
+  document.querySelectorAll('.mobile-nav__btn').forEach((btn) => {
+    btn.classList.toggle('is-active', btn.dataset.panel === panel);
+  });
+}
+
+// ===== EVENT WIRING =====
+function wireEvents() {
+  wireModalClosers();
+
+  // ZED & Checklist Drawer Triggers
+  document.getElementById('btn-open-zed-drawer')?.addEventListener('click', () => {
+    setDrawerOpen(!uiState.drawerOpen);
+  });
+  document.getElementById('zed-drawer-backdrop')?.addEventListener('click', () => {
+    setDrawerOpen(false);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && uiState.drawerOpen) {
+      setDrawerOpen(false);
+    }
+  });
+
+  // Live Feeds & Proxy Settings Modal
+  document.getElementById('btn-feed-settings')?.addEventListener('click', () => {
+    openFeedSettingsModal(feedConfig, feedRuntime);
+  });
+
+  const saveFeedFormInputs = () => {
+    feedConfig = {
+      ...feedConfig,
+      useProxy: document.getElementById('feed-use-proxy').checked,
+      proxyUrl: document.getElementById('feed-proxy-url').value.trim() || '/api/proxy?url=',
+      autoFetchOnLoad: document.getElementById('feed-autofetch').checked
+    };
+    saveFeedConfig(feedConfig);
+  };
+
+  document.getElementById('feed-settings-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    saveFeedFormInputs();
+    document.getElementById('modal-feeds')?.close();
+    showToast('Live feed & proxy settings saved.', 'go');
+  });
+
+  document.getElementById('btn-feed-test-refresh')?.addEventListener('click', () => {
+    saveFeedFormInputs();
+    document.getElementById('modal-feeds')?.close();
+    handleRefreshFeeds({ silent: false });
+  });
+
+  // Active Trip Selector
+  document.getElementById('active-trip-select')?.addEventListener('change', (e) => {
+    state.activeTripId = e.target.value;
+    commitState({ markDirty: false });
+  });
+
+  // New Blank Trip
+  document.getElementById('btn-new-trip')?.addEventListener('click', () => {
+    const trip = createBlankTrip(state.homeBase);
+    state.trips.unshift(trip);
+    state.activeTripId = trip.id;
+    commitState();
+    showToast(`Created "${trip.name}"`, 'go');
+  });
+
+  // Trip Manager Modal
+  const tripManagerHandlers = {
+    getState: () => state,
+    onSelectTrip(id) {
+      state.activeTripId = id;
+      commitState({ markDirty: false });
+    },
+    onDuplicateTrip(id) {
+      const orig = state.trips.find((t) => t.id === id);
+      if (!orig) return;
+      const clone = JSON.parse(JSON.stringify(orig));
+      clone.id = makeId('trip');
+      clone.name = `${orig.name} (Copy)`;
+      clone.legs = clone.legs.map((l) => ({ ...l, id: makeId('leg') }));
+      clone.checklist = (clone.checklist || []).map((c) => ({ ...c, id: makeId('chk') }));
+      state.trips.unshift(clone);
+      state.activeTripId = clone.id;
+      commitState();
+      showToast(`Duplicated "${orig.name}"`, 'go');
+    },
+    onDeleteTrip(id) {
+      if (state.trips.length <= 1) return;
+      state.trips = state.trips.filter((t) => t.id !== id);
+      if (state.activeTripId === id) state.activeTripId = state.trips[0].id;
+      commitState();
+      showToast('Trip removed.', 'caution');
+    }
+  };
+
+  document.getElementById('btn-trip-manager')?.addEventListener('click', () => {
+    openTripManagerModal(state, tripManagerHandlers);
+  });
+
+  // JSON Export / Import / Reset
+  document.getElementById('btn-export-json')?.addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify(saveState(state), null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `nonrev-command-center-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Exported JSON snapshot.', 'go');
+  });
+
+  document.getElementById('input-import-json')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const validated = validateImportedPayload(JSON.parse(text));
+      state = validated;
+      commitState();
+      openTripManagerModal(state, tripManagerHandlers);
+      showToast(`Imported ${state.trips.length} trip(s).`, 'go');
+    } catch (err) {
+      showToast(`Import failed: ${err.message}`, 'nogo');
+    } finally {
+      e.target.value = '';
+    }
+  });
+
+  document.getElementById('btn-reset-demo')?.addEventListener('click', () => {
+    if (!confirm('Reset all trips to default SEA/PAE domestic & Tokyo Plan A-D presets?')) return;
+    state = createDefaultState();
+    commitState();
+    openTripManagerModal(state, tripManagerHandlers);
+    showToast('Restored default presets.', 'go');
+  });
+
+  // Board View Switcher
+  document.querySelectorAll('[data-view]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      uiState.boardView = btn.dataset.view;
+      document.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('is-active', b === btn));
+      renderAll();
+    });
+  });
+
+  document.getElementById('btn-add-leg-top')?.addEventListener('click', () => openAddLeg());
+
+  // Sync Controls
+  document.getElementById('btn-sync-status')?.addEventListener('click', () => openSyncModal(syncConfig));
+  document.getElementById('btn-sync-push')?.addEventListener('click', () => handlePushSync());
+  document.getElementById('btn-sync-pull')?.addEventListener('click', () => handlePullSync());
+  document.getElementById('btn-modal-push')?.addEventListener('click', () => {
+    saveSyncFormInputs();
+    handlePushSync();
+  });
+  document.getElementById('btn-modal-pull')?.addEventListener('click', () => {
+    saveSyncFormInputs();
+    handlePullSync();
+  });
+  document.getElementById('btn-gist-create')?.addEventListener('click', () => handleCreateGist());
+
+  document.getElementById('btn-toggle-pat')?.addEventListener('click', () => {
+    const patInput = document.getElementById('gist-pat');
+    const toggleBtn = document.getElementById('btn-toggle-pat');
+    const showing = patInput.type === 'text';
+    patInput.type = showing ? 'password' : 'text';
+    toggleBtn.textContent = showing ? 'Show' : 'Hide';
+  });
+
+  document.getElementById('btn-gist-clear')?.addEventListener('click', () => {
+    syncConfig = {
+      ...syncConfig,
+      pat: '',
+      gistId: '',
+      autoSync: false,
+      dirty: false
+    };
+    saveSyncConfig(syncConfig);
+    document.getElementById('gist-pat').value = '';
+    document.getElementById('gist-id').value = '';
+    document.getElementById('gist-autosync').checked = false;
+    syncRuntimeState = 'local';
+    renderSyncBar();
+    updateSyncModalDiagnostic(syncConfig);
+    showToast('Cleared GitHub credentials from localStorage.', 'caution');
+  });
+
+  document.getElementById('sync-settings-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    saveSyncFormInputs();
+    document.getElementById('modal-sync')?.close();
+    showToast('Sync settings saved locally.', 'go');
+  });
+
+  // Leg Editor Modal Save / Delete
+  document.getElementById('leg-editor-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const trip = getActiveTrip();
+    if (!trip) return;
+
+    const existingId = document.getElementById('leg-id').value;
+    const connRaw = document.getElementById('leg-connect-min').value.trim();
+    const priorityCode = document.getElementById('leg-priority-code').value;
+    const planSlot = document.getElementById('leg-plan-slot').value || 'A';
+
+    const legObj = {
+      id: existingId || makeId('leg'),
+      planSlot,
+      branch: document.getElementById('leg-branch').value.trim() || `Plan ${planSlot}`,
+      seq: Number(document.getElementById('leg-seq').value) || 1,
+      carrier: document.getElementById('leg-carrier').value.trim().toUpperCase() || 'AS',
+      flight: document.getElementById('leg-flight').value.trim().toUpperCase(),
+      origin: document.getElementById('leg-origin').value.trim().toUpperCase(),
+      dest: document.getElementById('leg-dest').value.trim().toUpperCase(),
+      dep: document.getElementById('leg-dep').value,
+      arr: document.getElementById('leg-arr').value,
+      aircraft: document.getElementById('leg-aircraft').value.trim().toUpperCase(),
+      priorityCode,
+      passType: getPriorityMeta(priorityCode).label,
+      openJ: Math.max(0, Number(document.getElementById('leg-open-j').value) || 0),
+      openW: Math.max(0, Number(document.getElementById('leg-open-w').value) || 0),
+      openY: Math.max(0, Number(document.getElementById('leg-open-y').value) || 0),
+      standby: Math.max(0, Number(document.getElementById('leg-standby').value) || 0),
+      connectMin: connRaw === '' ? null : Math.max(0, Number(connRaw)),
+      status: document.getElementById('leg-status').value,
+      terminalNote: document.getElementById('leg-terminal-note').value.trim(),
+      isLastFlightOut: document.getElementById('leg-last-flight').checked,
+      isInternational: document.getElementById('leg-intl').checked,
+      notes: document.getElementById('leg-notes').value.trim()
+    };
+
+    if (existingId) {
+      const idx = trip.legs.findIndex((l) => l.id === existingId);
+      if (idx !== -1) trip.legs[idx] = legObj;
+    } else {
+      trip.legs.push(legObj);
+    }
+
+    commitState();
+    document.getElementById('modal-leg')?.close();
+    showToast(`${existingId ? 'Updated' : 'Added'} ${legObj.flight} (Plan ${planSlot})`, 'go');
+  });
+
+  document.getElementById('btn-leg-delete')?.addEventListener('click', () => {
+    const trip = getActiveTrip();
+    const legId = document.getElementById('leg-id').value;
+    if (!trip || !legId) return;
+    trip.legs = trip.legs.filter((l) => l.id !== legId);
+    commitState();
+    document.getElementById('modal-leg')?.close();
+    showToast('Flight leg deleted.', 'caution');
+  });
+
+  // Live WX + FAA Refresh
+  document.getElementById('btn-refresh-wx')?.addEventListener('click', () => handleRefreshFeeds({ silent: false }));
+
+  // Mobile navigation buttons
+  document.querySelectorAll('.mobile-nav__btn').forEach((btn) => {
+    btn.addEventListener('click', () => switchMobilePanel(btn.dataset.panel));
+  });
+
+  // PWA Install Prompt
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    document.getElementById('btn-install-pwa')?.classList.remove('hidden');
+  });
+
+  document.getElementById('btn-install-pwa')?.addEventListener('click', async () => {
+    if (!deferredInstallPrompt) return;
+    deferredInstallPrompt.prompt();
+    await deferredInstallPrompt.userChoice;
+    deferredInstallPrompt = null;
+    document.getElementById('btn-install-pwa')?.classList.add('hidden');
+  });
+}
+
+function saveSyncFormInputs() {
+  syncConfig = {
+    ...syncConfig,
+    pat: document.getElementById('gist-pat').value.trim(),
+    gistId: document.getElementById('gist-id').value.trim(),
+    filename: document.getElementById('gist-filename').value.trim() || 'nonrev-command-center.json',
+    autoSync: document.getElementById('gist-autosync').checked
+  };
+  saveSyncConfig(syncConfig);
+  syncRuntimeState = isSyncConfigured(syncConfig)
+    ? (syncConfig.dirty ? 'dirty' : 'synced')
+    : 'local';
+  renderSyncBar();
+  updateSyncModalDiagnostic(syncConfig);
+}
+
+// ===== SERVICE WORKER & BOOTSTRAP =====
+function registerServiceWorker() {
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch((err) => {
+        console.warn('[PWA] Service Worker registration skipped:', err);
+      });
+    });
+  }
+}
+
+function init() {
+  startAviationClock();
+  wireEvents();
+  renderAll();
+  registerServiceWorker();
+
+  if (syncConfig.autoSync && isSyncConfigured(syncConfig) && !syncConfig.dirty) {
+    handlePullSync({ silent: true });
+  }
+
+  if (feedConfig.autoFetchOnLoad) {
+    handleRefreshFeeds({ silent: true });
+  }
+}
+
+init();

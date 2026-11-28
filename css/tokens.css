@@ -1,0 +1,155 @@
+:root {
+  /* Aviation Dark-Mode Cockpit Palette */
+  --bg-canvas: #060a12;
+  --bg-panel: #0b1220;
+  --bg-panel-alt: #0f172a;
+  --bg-surface: #131d33;
+  --bg-surface-hover: #192642;
+  --bg-input: #080d18;
+
+  /* Borders & Hairlines */
+  --border-subtle: rgba(148, 163, 184, 0.14);
+  --border-default: rgba(148, 163, 184, 0.24);
+  --border-strong: rgba(56, 189, 248, 0.42);
+
+  /* Typography Colors */
+  --text-primary: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+
+  /* Aviation Instrument Accents */
+  --cyan: #38bdf8;
+  --cyan-dim: rgba(56, 189, 248, 0.14);
+  --cyan-border: rgba(56, 189, 248, 0.36);
+
+  --go: #10b981;
+  --go-bright: #34d399;
+  --go-dim: rgba(16, 185, 129, 0.15);
+  --go-border: rgba(16, 185, 129, 0.4);
+
+  --caution: #f59e0b;
+  --caution-bright: #fbbf24;
+  --caution-dim: rgba(245, 158, 11, 0.15);
+  --caution-border: rgba(245, 158, 11, 0.42);
+
+  --nogo: #ef4444;
+  --nogo-bright: #f87171;
+  --nogo-dim: rgba(239, 68, 68, 0.15);
+  --nogo-border: rgba(239, 68, 68, 0.42);
+
+  --purple: #a78bfa;
+  --purple-dim: rgba(167, 139, 250, 0.15);
+
+  /* Typography */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: 'JetBrains Mono', 'SFMono-Regular', Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+
+  /* Radii */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  /* Shadows */
+  --shadow-panel: 0 8px 24px rgba(0, 0, 0, 0.38);
+  --shadow-modal: 0 24px 60px rgba(0, 0, 0, 0.72);
+
+  /* Spacing & Touch Targets */
+  --touch-min: 44px;
+  --status-bar-height: 60px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  min-height: 100dvh;
+  background-image:
+    radial-gradient(circle at 15% 0%, rgba(56, 189, 248, 0.06), transparent 40%),
+    radial-gradient(circle at 85% 0%, rgba(16, 185, 129, 0.05), transparent 36%);
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+code {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  background: rgba(15, 23, 42, 0.9);
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  color: var(--cyan);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.muted {
+  color: var(--text-secondary);
+}
+
+.block {
+  display: block;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom dark scrollbars for cockpit panels */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: var(--bg-canvas);
+}
+::-webkit-scrollbar-thumb {
+  background: #1e293b;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #334155;
+}

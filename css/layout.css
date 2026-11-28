@@ -1,0 +1,327 @@
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+}
+
+/* ===== TOP STATUS BAR ===== */
+.status-bar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 8px 16px;
+  min-height: var(--status-bar-height);
+  background: rgba(9, 15, 28, 0.92);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--border-default);
+}
+
+.status-bar__brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.brand-emblem {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(16, 185, 129, 0.18));
+  border: 1px solid var(--cyan-border);
+  color: var(--cyan);
+  flex-shrink: 0;
+}
+
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.brand-title {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--text-primary);
+}
+
+.brand-sub {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  color: var(--cyan);
+}
+
+/* Dual Clock */
+.clock-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+}
+
+.clock-readout {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.clock-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.clock-readout--utc .clock-value {
+  color: var(--cyan);
+}
+
+.clock-readout--local .clock-value {
+  color: var(--text-primary);
+}
+
+.clock-value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.clock-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--border-default);
+}
+
+/* Active Trip Bar */
+.trip-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 220px;
+  max-width: 340px;
+}
+
+.trip-select {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+}
+
+/* Sync Cluster */
+.sync-cluster {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sync-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* ===== MOBILE NAVIGATION TABS ===== */
+.mobile-nav {
+  display: none;
+  position: sticky;
+  top: var(--status-bar-height);
+  z-index: 35;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-default);
+  padding: 6px 10px;
+  gap: 6px;
+}
+
+.mobile-nav__btn {
+  flex: 1;
+  min-height: var(--touch-min);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.mobile-nav__btn.is-active {
+  background: var(--cyan-dim);
+  border-color: var(--cyan-border);
+  color: var(--cyan);
+}
+
+/* ===== 3-PANEL COCKPIT GRID ===== */
+.cockpit-grid {
+  display: grid;
+  grid-template-columns: 340px minmax(0, 1fr) 330px;
+  gap: 12px;
+  padding: 12px 14px 18px;
+  flex: 1;
+  align-items: start;
+}
+
+.cockpit-panel {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-panel);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  background: linear-gradient(180deg, rgba(19, 29, 51, 0.9), rgba(11, 18, 32, 0.95));
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.panel-header--board {
+  flex-wrap: wrap;
+}
+
+.panel-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  color: var(--text-primary);
+}
+
+.panel-subtitle {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.panel-body {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.board-header-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Wide desktop screens: independent scrolling panels for full-cockpit feel */
+@media (min-width: 1280px) {
+  .cockpit-grid {
+    grid-template-columns: 350px minmax(0, 1fr) 360px;
+    height: calc(100dvh - var(--status-bar-height) - 46px);
+    overflow: hidden;
+  }
+
+  .cockpit-panel {
+    height: 100%;
+  }
+
+  .panel-body {
+    overflow-y: auto;
+    flex: 1;
+  }
+}
+
+/* Tablet / Medium Laptop (860px - 1279px): 2-column top + full-width bottom */
+@media (max-width: 1279px) and (min-width: 860px) {
+  .cockpit-grid {
+    grid-template-columns: 330px minmax(0, 1fr);
+  }
+
+  .cockpit-panel--risk {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Narrow / Mobile Viewports (< 860px) */
+@media (max-width: 859px) {
+  .status-bar {
+    padding: 8px 10px;
+    gap: 8px;
+    position: relative;
+  }
+
+  .brand-sub {
+    display: none;
+  }
+
+  .brand-title {
+    font-size: 12px;
+  }
+
+  .clock-cluster {
+    order: 2;
+    padding: 4px 8px;
+    gap: 7px;
+  }
+
+  .clock-value {
+    font-size: 11.5px;
+  }
+
+  .trip-bar {
+    order: 3;
+    flex: 1 1 100%;
+    max-width: none;
+  }
+
+  .sync-cluster {
+    order: 4;
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .mobile-nav {
+    display: flex;
+    top: 0;
+  }
+
+  .cockpit-grid {
+    display: block;
+    padding: 10px 10px 24px;
+  }
+
+  .cockpit-panel {
+    display: none;
+    border-radius: var(--radius-md);
+  }
+
+  .cockpit-grid[data-active-mobile-panel="builder"] .cockpit-panel--builder,
+  .cockpit-grid[data-active-mobile-panel="board"] .cockpit-panel--board,
+  .cockpit-grid[data-active-mobile-panel="risk"] .cockpit-panel--risk {
+    display: flex;
+  }
+
+  .panel-body {
+    padding: 12px;
+  }
+}
