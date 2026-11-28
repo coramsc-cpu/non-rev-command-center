@@ -604,14 +604,17 @@ function renderAll() {
 }
 
 async function handleScheduleLookup(flight, depDate) {
-  return lookupFlightSchedule({
-    flight,
-    depDate,
-    learnedSchedules: state.learnedSchedules || {},
+  if (!state.learnedSchedules) state.learnedSchedules = {};
+  const result = await lookupFlightSchedule(flight, depDate, {
+    learnedSchedules: state.learnedSchedules,
     trips: state.trips || [],
     scheduleApiConfig,
     feedConfig
   });
+  if (result?.found && result.learnedUpdated) {
+    commitState({ rerender: false });
+  }
+  return result;
 }
 
 async function runLegModalLookup({ overwrite = false } = {}) {
@@ -633,7 +636,7 @@ async function runLegModalLookup({ overwrite = false } = {}) {
   if (!flightVal) {
     if (overwrite && statusEl) {
       statusEl.className = 'lookup-status lookup-status--miss';
-      statusEl.textContent = 'Enter a Flight # first (e.g. AS 622 or DL 167)';
+      statusEl.textContent = 'Enter a Flight # first (e.g. AS 313, AS 622, or DL 167)';
     }
     return;
   }
@@ -641,7 +644,7 @@ async function runLegModalLookup({ overwrite = false } = {}) {
 
   if (statusEl) {
     statusEl.className = 'lookup-status lookup-status--busy';
-    statusEl.textContent = 'Looking up schedule...';
+    statusEl.textContent = `Looking up ${flightVal.toUpperCase()}...`;
   }
   if (btn) btn.disabled = true;
 
@@ -658,7 +661,7 @@ async function runLegModalLookup({ overwrite = false } = {}) {
     if (arrDateInput && s.arrDate) arrDateInput.value = s.arrDate;
     if (originInput && s.origin && (overwrite || !originInput.value.trim())) originInput.value = s.origin;
     if (destInput && s.dest && (overwrite || !destInput.value.trim())) destInput.value = s.dest;
-    if (aircraftInput && s.aircraft && (overwrite || !aircraftInput.value.trim())) aircraftInput.value = s.aircraft;
+    if (aircraftInput && (overwrite || !aircraftInput.value.trim())) aircraftInput.value = s.aircraft || '';
     if (statusEl) {
       statusEl.className = 'lookup-status lookup-status--ok';
       statusEl.textContent = result.message;

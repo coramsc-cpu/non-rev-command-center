@@ -275,30 +275,41 @@
           </div>
 
           <div class="field">
-            <label class="field__label" for="leg-carrier">Carrier</label>
-            <input id="leg-carrier" class="input input--mono" type="text" required maxlength="6" placeholder="AS / DL / JL / NH / UA" />
+            <label class="field__label" for="leg-flight">1. Flight Number</label>
+            <input id="leg-flight" class="input input--mono" type="text" required placeholder="e.g. AS 313, AS 622, DL 167" />
           </div>
           <div class="field">
-            <label class="field__label" for="leg-flight">Flight Number</label>
-            <div class="input-with-action">
-              <input id="leg-flight" class="input input--mono" type="text" required placeholder="e.g. DL 167 or AS 622" />
-              <button id="btn-leg-lookup" class="btn btn--subtle btn--sm lookup-btn" type="button" title="Auto-fill schedule times, arrival date, route, and aircraft">⚡ Lookup</button>
+            <label class="field__label" for="leg-carrier">Carrier</label>
+            <input id="leg-carrier" class="input input--mono" type="text" required maxlength="6" placeholder="Auto (AS / DL / JL)" />
+          </div>
+
+          <div class="field field--full">
+            <label class="field__label" for="leg-dep-date">2. Dep Date &amp; Schedule Lookup</label>
+            <div class="lookup-date-row">
+              <input id="leg-dep-date" class="input input--mono input--date" type="date" />
+              <button id="btn-leg-lookup" class="btn btn--primary btn--sm lookup-btn" type="button" title="Look up schedule times, arrival date, route, and aircraft">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7"/>
+                  <path d="M21 21l-4.35-4.35"/>
+                </svg>
+                <span>Lookup</span>
+              </button>
             </div>
             <div id="leg-lookup-status" class="lookup-status" aria-live="polite"></div>
           </div>
 
           <div class="field">
             <label class="field__label" for="leg-origin">Origin (IATA)</label>
-            <input id="leg-origin" class="input input--mono" type="text" required maxlength="4" placeholder="SEA" />
+            <input id="leg-origin" class="input input--mono" type="text" required maxlength="4" placeholder="Auto (SEA)" />
           </div>
           <div class="field">
             <label class="field__label" for="leg-dest">Destination (IATA)</label>
-            <input id="leg-dest" class="input input--mono" type="text" required maxlength="4" placeholder="HND" />
+            <input id="leg-dest" class="input input--mono" type="text" required maxlength="4" placeholder="Auto (DTW / HND)" />
           </div>
 
           <div class="field">
-            <label class="field__label" for="leg-dep-date">Dep Date</label>
-            <input id="leg-dep-date" class="input input--mono input--date" type="date" />
+            <label class="field__label" for="leg-aircraft">Aircraft Type</label>
+            <input id="leg-aircraft" class="input input--mono" type="text" placeholder="Auto (B739 / A339)" />
           </div>
           <div class="field">
             <label class="field__label" for="leg-arr-date">Arr Date</label>
@@ -314,11 +325,7 @@
             <input id="leg-arr" class="input input--mono" type="time" required />
           </div>
 
-          <div class="field">
-            <label class="field__label" for="leg-aircraft">Aircraft Type</label>
-            <input id="leg-aircraft" class="input input--mono" type="text" placeholder="e.g. B789, A339, B739, E75L" />
-          </div>
-          <div class="field">
+          <div class="field field--full">
             <label class="field__label" for="leg-priority-code">Priority / Boarding Code</label>
             <select id="leg-priority-code" class="input-select">
               <option value="EMP_METAL_HIGH">Employee/Spouse Metal (S2/SA1)</option>

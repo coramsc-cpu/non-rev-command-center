@@ -2592,3 +2592,17 @@ input[type="date"]:hover::-webkit-calendar-picker-indicator {
     justify-content: flex-end;
   }
 }
+
+/* ===== TOP-TO-BOTTOM SCHEDULE LOOKUP DATE + BUTTON ROW ===== */
+.lookup-date-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.lookup-date-row .lookup-btn {
+  min-height: var(--touch-min);
+  padding: 0 14px;
+  font-weight: 700;
+}

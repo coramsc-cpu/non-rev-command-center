@@ -144,32 +144,39 @@ export function renderBuilderPanel(container, state, activeTrip, handlers) {
             <input id="ql-branch" name="branch" class="input" type="text" required value="${escapeHtml(defaultBranch)}" placeholder="e.g. Plan B: Alternate Gateway (via SFO)" />
           </div>
           <div class="field field--full">
-            <label class="field__label" for="ql-flight">Flight #</label>
-            <div class="input-with-action">
-              <input id="ql-flight" name="flight" class="input input--mono" type="text" required placeholder="e.g. AS 622 or DL 167" />
-              <button id="btn-ql-lookup" class="btn btn--subtle btn--sm lookup-btn" type="button" title="Auto-fill departure/arrival times, date rollover, route, and aircraft">⚡ Lookup</button>
+            <label class="field__label" for="ql-flight">1. Flight #</label>
+            <input id="ql-flight" name="flight" class="input input--mono" type="text" required placeholder="e.g. AS 313, AS 622, DL 167" />
+          </div>
+          <div class="field field--full">
+            <label class="field__label" for="ql-dep-date">2. Dep Date &amp; Schedule Lookup</label>
+            <div class="lookup-date-row">
+              <input id="ql-dep-date" name="depDate" class="input input--mono input--date" type="date" value="${escapeHtml(normalizeDateISO(activeTrip.startDate || activeTrip.date))}" />
+              <button id="btn-ql-lookup" class="btn btn--primary btn--sm lookup-btn" type="button" title="Look up departure/arrival times, date rollover, route, and aircraft">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7"/>
+                  <path d="M21 21l-4.35-4.35"/>
+                </svg>
+                <span>Lookup</span>
+              </button>
             </div>
             <div id="ql-lookup-status" class="lookup-status" aria-live="polite"></div>
           </div>
-          <div class="field">
-            <label class="field__label" for="ql-aircraft">Aircraft</label>
-            <input id="ql-aircraft" name="aircraft" class="input input--mono" type="text" placeholder="Auto or B739" />
-          </div>
+
           <div class="field">
             <label class="field__label" for="ql-origin">Origin</label>
-            <input id="ql-origin" name="origin" class="input input--mono" type="text" required maxlength="4" value="${escapeHtml(state.homeBase)}" />
-          </div>
-          <div class="field field--full">
-            <label class="field__label" for="ql-dest">Dest</label>
-            <input id="ql-dest" name="dest" class="input input--mono" type="text" required maxlength="4" placeholder="Auto or HND" />
+            <input id="ql-origin" name="origin" class="input input--mono" type="text" required maxlength="4" placeholder="Auto (${escapeHtml(state.homeBase)})" />
           </div>
           <div class="field">
-            <label class="field__label" for="ql-dep-date">Dep Date</label>
-            <input id="ql-dep-date" name="depDate" class="input input--mono input--date" type="date" value="${escapeHtml(normalizeDateISO(activeTrip.date))}" />
+            <label class="field__label" for="ql-dest">Dest</label>
+            <input id="ql-dest" name="dest" class="input input--mono" type="text" required maxlength="4" placeholder="Auto (DTW / HND)" />
+          </div>
+          <div class="field">
+            <label class="field__label" for="ql-aircraft">Aircraft</label>
+            <input id="ql-aircraft" name="aircraft" class="input input--mono" type="text" placeholder="Auto (B739)" />
           </div>
           <div class="field">
             <label class="field__label" for="ql-arr-date">Arr Date</label>
-            <input id="ql-arr-date" name="arrDate" class="input input--mono input--date" type="date" value="${escapeHtml(normalizeDateISO(activeTrip.date))}" />
+            <input id="ql-arr-date" name="arrDate" class="input input--mono input--date" type="date" value="${escapeHtml(normalizeDateISO(activeTrip.startDate || activeTrip.date))}" />
           </div>
           <div class="field">
             <label class="field__label" for="ql-dep">Dep (LCL)</label>
@@ -286,7 +293,7 @@ export function renderBuilderPanel(container, state, activeTrip, handlers) {
 
     if (qlStatus) {
       qlStatus.className = 'lookup-status lookup-status--busy';
-      qlStatus.textContent = 'Looking up schedule...';
+      qlStatus.textContent = `Looking up ${flightVal.toUpperCase()}...`;
     }
     if (qlLookupBtn) qlLookupBtn.disabled = true;
 
@@ -301,7 +308,7 @@ export function renderBuilderPanel(container, state, activeTrip, handlers) {
       if (qlArrDate && s.arrDate) qlArrDate.value = s.arrDate;
       if (qlOrigin && s.origin && (overwrite || !qlOrigin.value.trim())) qlOrigin.value = s.origin;
       if (qlDest && s.dest && (overwrite || !qlDest.value.trim())) qlDest.value = s.dest;
-      if (qlAircraft && s.aircraft && (overwrite || !qlAircraft.value.trim())) qlAircraft.value = s.aircraft;
+      if (qlAircraft && (overwrite || !qlAircraft.value.trim())) qlAircraft.value = s.aircraft || '';
       if (qlStatus) {
         qlStatus.className = 'lookup-status lookup-status--ok';
         qlStatus.textContent = result.message;

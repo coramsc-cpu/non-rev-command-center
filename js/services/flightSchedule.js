@@ -1,8 +1,9 @@
 /**
  * Flight Schedule Lookup & Auto-Population Service
- * Two-tier pipeline:
- *   Tier A: Optional Live Schedule API (AirLabs or AviationStack) via Cloudflare Proxy (/api/proxy?url=)
- *   Tier B: Zero-Config Learned Schedule Cache (pre-seeded from presets + updated on every leg save/edit)
+ * Three-tier pipeline:
+ *   Tier A: Configured Live Schedule API (AirLabs / AviationStack) via Cloudflare Proxy (/api/proxy?url=)
+ *   Tier B: Zero-Key Public Schedule Resolver (/api/proxy?flight=AS313&date=YYYY-MM-DD)
+ *   Tier C: Zero-Config Learned Schedule Cache (pre-seeded from presets + updated on every successful lookup or leg save)
  * Handles same-day domestic flights, overnight red-eyes (+1 day), and International Date Line rollovers.
  */
 
@@ -11,9 +12,9 @@ import { buildFeedUrl } from './faaNas.js';
 import { normalizeDateISO } from '../ui/datePicker.js';
 
 const AIRLABS_SCHEDULES_URL = 'https://airlabs.co/api/v9/schedules';
+const AIRLABS_FLIGHT_URL = 'https://airlabs.co/api/v9/flight';
 const AVIATIONSTACK_FLIGHTS_URL = 'https://api.aviationstack.com/v1/flights';
 
-// East-Asia / Oceania hubs that cross the International Date Line westbound (+1 day) from North America / Hawaii
 const WEST_PACIFIC_DATELINE_AIRPORTS = new Set([
   'HND', 'NRT', 'KIX', 'NGO', 'FUK', 'CTS', 'OKA',
   'ICN', 'GMP', 'TPE', 'HKG', 'MFM', 'PVG', 'PEK', 'PKX', 'CAN',
@@ -28,20 +29,14 @@ const AMERICAS_PACIFIC_ORIGINS = new Set([
   'ATL', 'JFK', 'EWR', 'BOS', 'IAD', 'YYZ', 'YUL'
 ]);
 
-/**
- * Normalize flight codes: strip spaces/dashes, uppercase carrier + digits.
- * Example: "as 622" -> { compact: "AS622", display: "AS 622", carrier: "AS", number: "622" }
- */
 export function normalizeFlightCode(raw) {
   const cleaned = String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (!cleaned) {
     return { compact: '', display: '', carrier: '', number: '' };
   }
 
-  // Standard 2-char IATA carrier (e.g., AS, DL, B6, F9, 9E) + 1-4 digits
   let match = cleaned.match(/^([A-Z]{2}|[A-Z]\d|\d[A-Z])(\d{1,4})[A-Z]?$/);
   if (!match) {
-    // Fallback for 3-char ICAO carrier (e.g., ASA622, DAL167)
     match = cleaned.match(/^([A-Z]{3})(\d{1,4})[A-Z]?$/);
   }
   if (!match) {
@@ -49,7 +44,7 @@ export function normalizeFlightCode(raw) {
   }
 
   const carrier = match[1];
-  const number = String(parseInt(match[2], 10)); // strip leading zeros consistently (e.g., JL 001 -> JL 1)
+  const number = String(parseInt(match[2], 10));
   return {
     compact: `${carrier}${number}`,
     display: `${carrier} ${number}`,
@@ -58,9 +53,27 @@ export function normalizeFlightCode(raw) {
   };
 }
 
-/**
- * Add signed day offset (+0, +1, -1) to a YYYY-MM-DD date string safely in UTC.
- */
+export function formatTime12h(hhmm) {
+  if (!hhmm || !String(hhmm).includes(':')) return hhmm || '';
+  const [hRaw, mRaw] = String(hhmm).split(':');
+  const h = parseInt(hRaw, 10);
+  const m = String(parseInt(mRaw, 10)).padStart(2, '0');
+  if (Number.isNaN(h)) return hhmm;
+  const suffix = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:${m} ${suffix}`;
+}
+
+export function formatScheduleSuccessSummary(schedule) {
+  if (!schedule) return '✓ Schedule loaded';
+  const route = schedule.origin && schedule.dest ? `${schedule.origin} → ${schedule.dest}` : '';
+  const dep12 = formatTime12h(schedule.dep);
+  const arr12 = formatTime12h(schedule.arr);
+  const offsetTag = schedule.dayOffset > 0 ? ` (+${schedule.dayOffset}d)` : schedule.dayOffset < 0 ? ` (${schedule.dayOffset}d)` : '';
+  const timePart = dep12 && arr12 ? `${dep12} – ${arr12}${offsetTag}` : '';
+  return `✓ ${[schedule.flight, route, timePart].filter(Boolean).join(' • ')}`;
+}
+
 export function addDaysISO(dateISO, dayOffset = 0) {
   const norm = normalizeDateISO(dateISO);
   if (!norm) return '';
@@ -74,9 +87,6 @@ export function addDaysISO(dateISO, dayOffset = 0) {
   return `${yy}-${mm}-${dd}`;
 }
 
-/**
- * Compute exact integer day difference (arrDate - depDate).
- */
 export function diffDaysISO(depDateISO, arrDateISO) {
   const d1 = normalizeDateISO(depDateISO);
   const d2 = normalizeDateISO(arrDateISO);
@@ -95,13 +105,6 @@ function parseMinutesOfDay(hhmm) {
   return h * 60 + m;
 }
 
-/**
- * Infer arrival date offset (+0, +1, -1) from origin/dest geography and local dep/arr times.
- * Correctly detects:
- * - Westbound transpacific International Date Line crossings (e.g. SEA -> HND/NRT => +1 day)
- * - Eastbound transpacific crossings (e.g. HND/NRT -> SEA => +0 or -1 day)
- * - Overnight red-eyes where arrival local time is earlier than departure local time (+1 day)
- */
 export function inferDayOffset({ origin = '', dest = '', dep = '', arr = '', depDate = '', arrDate = '' } = {}) {
   const explicitDiff = diffDaysISO(depDate, arrDate);
   if (explicitDiff !== null && explicitDiff >= -1 && explicitDiff <= 2 && explicitDiff !== 0) {
@@ -113,12 +116,10 @@ export function inferDayOffset({ origin = '', dest = '', dep = '', arr = '', dep
   const depMin = parseMinutesOfDay(dep);
   const arrMin = parseMinutesOfDay(arr);
 
-  // Westbound across International Date Line (Americas/Hawaii -> Japan/Asia/Oceania): always +1 calendar day
   if (AMERICAS_PACIFIC_ORIGINS.has(orig) && WEST_PACIFIC_DATELINE_AIRPORTS.has(dst)) {
     return 1;
   }
 
-  // Eastbound across International Date Line (Japan/Asia -> Americas/Hawaii): typically arrives same calendar day (+0)
   if (WEST_PACIFIC_DATELINE_AIRPORTS.has(orig) && AMERICAS_PACIFIC_ORIGINS.has(dst)) {
     if (depMin !== null && arrMin !== null && depMin < 480 && arrMin > 1080) {
       return -1;
@@ -126,7 +127,6 @@ export function inferDayOffset({ origin = '', dest = '', dep = '', arr = '', dep
     return 0;
   }
 
-  // Standard overnight / red-eye rollover (arr local time earlier than dep local time)
   if (depMin !== null && arrMin !== null && arrMin < depMin) {
     return 1;
   }
@@ -134,9 +134,6 @@ export function inferDayOffset({ origin = '', dest = '', dep = '', arr = '', dep
   return 0;
 }
 
-/**
- * Pre-seed learnedSchedules dictionary from all built-in route presets.
- */
 export function seedLearnedSchedulesFromPresets() {
   const map = {};
   for (const preset of ROUTE_PRESETS) {
@@ -165,24 +162,17 @@ export function seedLearnedSchedulesFromPresets() {
   return map;
 }
 
-/**
- * Record/update a flight schedule entry whenever a user adds or edits a leg.
- */
 export function recordLearnedSchedule(learnedSchedules, leg) {
   if (!learnedSchedules || typeof learnedSchedules !== 'object' || !leg?.flight) return learnedSchedules;
   const norm = normalizeFlightCode(leg.flight);
   if (!norm.compact || !leg.dep || !leg.arr) return learnedSchedules;
 
   const explicitDiff = diffDaysISO(leg.depDate, leg.arrDate);
-  const dayOffset = explicitDiff !== null && explicitDiff >= -1 && explicitDiff <= 2
-    ? (explicitDiff === 0 ? inferDayOffset({ origin: leg.origin, dest: leg.dest, dep: leg.dep, arr: leg.arr }) : explicitDiff)
-    : inferDayOffset(leg);
-
-  // If user explicitly set same-day depDate & arrDate on a non-dateline flight, keep 0;
-  // if user explicitly set +1 or -1, honor explicitDiff verbatim.
-  const finalOffset = explicitDiff !== null && explicitDiff >= -1 && explicitDiff <= 2
-    ? explicitDiff
-    : dayOffset;
+  const dayOffset = typeof leg.dayOffset === 'number'
+    ? leg.dayOffset
+    : (explicitDiff !== null && explicitDiff >= -1 && explicitDiff <= 2
+      ? explicitDiff
+      : inferDayOffset(leg));
 
   learnedSchedules[norm.compact] = {
     flight: norm.display,
@@ -191,9 +181,9 @@ export function recordLearnedSchedule(learnedSchedules, leg) {
     dest: (leg.dest || '').trim().toUpperCase(),
     dep: leg.dep,
     arr: leg.arr,
-    dayOffset: finalOffset,
+    dayOffset,
     aircraft: (leg.aircraft || '').trim().toUpperCase(),
-    source: 'learned',
+    source: leg.source || 'learned',
     updatedAt: new Date().toISOString()
   };
 
@@ -212,9 +202,6 @@ function extractDatePart(dateTimeStr) {
   return m ? m[1] : '';
 }
 
-/**
- * Parse AirLabs or AviationStack schedule response into normalized schedule object.
- */
 export function parseLiveScheduleResponse(provider, data, fallbackFlightDisplay) {
   if (!data || typeof data !== 'object') return null;
 
@@ -230,9 +217,7 @@ export function parseLiveScheduleResponse(provider, data, fallbackFlightDisplay)
 
     const origin = (item.departure.iata || '').toUpperCase();
     const dest = (item.arrival.iata || '').toUpperCase();
-    const depDatePart = extractDatePart(depStr);
-    const arrDatePart = extractDatePart(arrStr);
-    const apiDiff = diffDaysISO(depDatePart, arrDatePart);
+    const apiDiff = diffDaysISO(extractDatePart(depStr), extractDatePart(arrStr));
     const dayOffset = apiDiff !== null ? apiDiff : inferDayOffset({ origin, dest, dep, arr });
     const aircraft = (item.aircraft?.iata || item.aircraft?.icao || '').toUpperCase();
 
@@ -247,7 +232,7 @@ export function parseLiveScheduleResponse(provider, data, fallbackFlightDisplay)
     };
   }
 
-  // Default: AirLabs (/v9/schedules)
+  // AirLabs (/v9/schedules or /v9/flight)
   const list = Array.isArray(data.response) ? data.response : (data.response ? [data.response] : []);
   const item = list[0];
   if (!item) return null;
@@ -260,9 +245,7 @@ export function parseLiveScheduleResponse(provider, data, fallbackFlightDisplay)
 
   const origin = (item.dep_iata || '').toUpperCase();
   const dest = (item.arr_iata || '').toUpperCase();
-  const depDatePart = extractDatePart(depStr);
-  const arrDatePart = extractDatePart(arrStr);
-  const apiDiff = diffDaysISO(depDatePart, arrDatePart);
+  const apiDiff = diffDaysISO(extractDatePart(depStr), extractDatePart(arrStr));
   const dayOffset = apiDiff !== null ? apiDiff : inferDayOffset({ origin, dest, dep, arr });
   const aircraft = (item.aircraft_icao || item.aircraft_iata || '').toUpperCase();
 
@@ -277,43 +260,54 @@ export function parseLiveScheduleResponse(provider, data, fallbackFlightDisplay)
   };
 }
 
+function getProxyBaseUrl(feedConfig = {}) {
+  const raw = (feedConfig?.proxyUrl || '/api/proxy?url=').trim();
+  const qIdx = raw.indexOf('?');
+  return qIdx !== -1 ? raw.slice(0, qIdx) : raw;
+}
+
 /**
- * Tier A: Query live schedule API via Cloudflare Proxy (or direct if proxy disabled).
+ * Tier A: Configured AirLabs or AviationStack API via Cloudflare Proxy.
  */
 async function fetchLiveScheduleApi(normFlight, depDate, scheduleApiConfig, feedConfig) {
   const apiKey = (scheduleApiConfig?.apiKey || '').trim();
   if (!apiKey) return { ok: false, skipped: true };
 
   const provider = scheduleApiConfig?.provider === 'aviationstack' ? 'aviationstack' : 'airlabs';
-  const targetUrl = provider === 'aviationstack'
-    ? `${AVIATIONSTACK_FLIGHTS_URL}?access_key=${encodeURIComponent(apiKey)}&flight_iata=${encodeURIComponent(normFlight.compact)}${depDate ? `&flight_date=${encodeURIComponent(depDate)}` : ''}`
-    : `${AIRLABS_SCHEDULES_URL}?api_key=${encodeURIComponent(apiKey)}&flight_iata=${encodeURIComponent(normFlight.compact)}`;
+  const targetUrls = provider === 'aviationstack'
+    ? [
+      `${AVIATIONSTACK_FLIGHTS_URL}?access_key=${encodeURIComponent(apiKey)}&flight_iata=${encodeURIComponent(normFlight.compact)}${depDate ? `&flight_date=${encodeURIComponent(depDate)}` : ''}`
+    ]
+    : [
+      `${AIRLABS_SCHEDULES_URL}?api_key=${encodeURIComponent(apiKey)}&flight_iata=${encodeURIComponent(normFlight.compact)}`,
+      `${AIRLABS_FLIGHT_URL}?api_key=${encodeURIComponent(apiKey)}&flight_iata=${encodeURIComponent(normFlight.compact)}`
+    ];
 
-  // Always prefer Cloudflare proxy if configured (defaulting to /api/proxy?url= when useProxy is enabled)
-  const proxyCfg = feedConfig?.useProxy
-    ? feedConfig
-    : { useProxy: true, proxyUrl: feedConfig?.proxyUrl || '/api/proxy?url=' };
+  const proxyCfg = {
+    useProxy: true,
+    proxyUrl: feedConfig?.proxyUrl || '/api/proxy?url='
+  };
 
-  const urlsToTry = [buildFeedUrl(targetUrl, proxyCfg)];
-  if (!feedConfig?.useProxy) {
-    urlsToTry.push(targetUrl);
-  }
+  for (const targetUrl of targetUrls) {
+    const candidates = [buildFeedUrl(targetUrl, proxyCfg)];
+    if (!feedConfig?.useProxy) candidates.push(targetUrl);
 
-  for (const url of urlsToTry) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 7000);
-    try {
-      const res = await fetch(url, { signal: controller.signal, cache: 'no-store' });
-      clearTimeout(timer);
-      if (!res.ok) continue;
-      const json = await res.json();
-      if (json?.error) continue;
-      const parsed = parseLiveScheduleResponse(provider, json, normFlight.display);
-      if (parsed) {
-        return { ok: true, provider, schedule: parsed };
+    for (const url of candidates) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7000);
+      try {
+        const res = await fetch(url, { signal: controller.signal, cache: 'no-store' });
+        clearTimeout(timer);
+        if (!res.ok) continue;
+        const json = await res.json();
+        if (json?.error) continue;
+        const parsed = parseLiveScheduleResponse(provider, json, normFlight.display);
+        if (parsed) {
+          return { ok: true, provider, schedule: parsed };
+        }
+      } catch {
+        clearTimeout(timer);
       }
-    } catch {
-      clearTimeout(timer);
     }
   }
 
@@ -321,15 +315,56 @@ async function fetchLiveScheduleApi(normFlight, depDate, scheduleApiConfig, feed
 }
 
 /**
- * Tier B: Lookup in learnedSchedules dictionary and existing saved trips.
+ * Tier B: Zero-Key Public Schedule Resolver via Cloudflare Pages Function (/api/proxy?flight=...&date=...).
+ */
+async function fetchPublicProxySchedule(normFlight, depDate, feedConfig) {
+  const base = getProxyBaseUrl(feedConfig);
+  const url = `${base}?flight=${encodeURIComponent(normFlight.compact)}${depDate ? `&date=${encodeURIComponent(depDate)}` : ''}`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7500);
+  try {
+    const res = await fetch(url, { signal: controller.signal, cache: 'no-store' });
+    clearTimeout(timer);
+    if (!res.ok) return { ok: false };
+    const data = await res.json();
+    if (!data?.found || !data.depTime || !data.arrTime) return { ok: false };
+
+    const origin = (data.origin || '').toUpperCase();
+    const dest = (data.dest || '').toUpperCase();
+    const dep = extractHHMM(data.depTime);
+    const arr = extractHHMM(data.arrTime);
+    const dayOffset = typeof data.dayOffset === 'number'
+      ? data.dayOffset
+      : inferDayOffset({ origin, dest, dep, arr });
+
+    return {
+      ok: true,
+      source: data.source || 'public',
+      schedule: {
+        flight: normFlight.display,
+        origin,
+        dest,
+        dep,
+        arr,
+        dayOffset,
+        aircraft: (data.aircraft || '').toUpperCase()
+      }
+    };
+  } catch {
+    clearTimeout(timer);
+    return { ok: false };
+  }
+}
+
+/**
+ * Tier C: Learned Schedule Cache, Saved Trips & Built-in Presets.
  */
 function lookupLearnedOrSavedTrips(normFlight, learnedSchedules = {}, trips = []) {
-  // 1. Direct match in learnedSchedules
   if (learnedSchedules && learnedSchedules[normFlight.compact]) {
     return learnedSchedules[normFlight.compact];
   }
 
-  // 2. Scan saved trips for matching flight number
   for (const trip of trips || []) {
     for (const leg of trip.legs || []) {
       const legNorm = normalizeFlightCode(leg.flight);
@@ -347,7 +382,6 @@ function lookupLearnedOrSavedTrips(normFlight, learnedSchedules = {}, trips = []
     }
   }
 
-  // 3. Fallback to built-in preset seeds
   const presetSeeds = seedLearnedSchedulesFromPresets();
   if (presetSeeds[normFlight.compact]) {
     return presetSeeds[normFlight.compact];
@@ -357,72 +391,113 @@ function lookupLearnedOrSavedTrips(normFlight, learnedSchedules = {}, trips = []
 }
 
 /**
- * Main two-tier schedule lookup entry point.
+ * Main 3-tier flight schedule lookup entry point.
+ * Supports both lookupFlightSchedule(flightNumber, depDate, options) and lookupFlightSchedule({ flight, depDate, ... }).
  */
-export async function lookupFlightSchedule({
-  flight,
-  depDate = '',
-  learnedSchedules = {},
-  trips = [],
-  scheduleApiConfig = {},
-  feedConfig = {}
-} = {}) {
+export async function lookupFlightSchedule(arg1, arg2, arg3) {
+  const opts = typeof arg1 === 'object' && arg1 !== null
+    ? arg1
+    : { flight: arg1, depDate: arg2 || '', ...(arg3 || {}) };
+
+  const {
+    flight,
+    depDate = '',
+    learnedSchedules = {},
+    trips = [],
+    scheduleApiConfig = {},
+    feedConfig = {},
+    skipPublicProxy = false
+  } = opts;
+
   const norm = normalizeFlightCode(flight);
   if (!norm.compact || !norm.number) {
     return {
       found: false,
       source: 'invalid',
-      message: 'Enter a valid flight # (e.g. AS 622 or DL 167)',
+      message: 'Enter a valid flight # (e.g. AS 313, AS 622, or DL 167)',
       schedule: null
     };
   }
 
   const normalizedDepDate = normalizeDateISO(depDate);
 
-  // Tier A: Try live schedule API if an API key is configured
+  // Tier A: Configured Live Schedule API (AirLabs / AviationStack)
   const live = await fetchLiveScheduleApi(norm, normalizedDepDate, scheduleApiConfig, feedConfig);
   if (live.ok && live.schedule) {
     const arrDate = normalizedDepDate ? addDaysISO(normalizedDepDate, live.schedule.dayOffset) : '';
+    const resolved = {
+      ...live.schedule,
+      flight: norm.display,
+      carrier: norm.carrier,
+      compact: norm.compact,
+      depDate: normalizedDepDate,
+      arrDate,
+      source: 'live'
+    };
+    recordLearnedSchedule(learnedSchedules, resolved);
     return {
       found: true,
       source: 'live',
-      message: `✓ Filled from live schedule (${live.provider === 'aviationstack' ? 'AviationStack' : 'AirLabs'})`,
-      schedule: {
-        ...live.schedule,
-        compact: norm.compact,
-        depDate: normalizedDepDate,
-        arrDate
-      }
+      learnedUpdated: true,
+      message: formatScheduleSuccessSummary(resolved),
+      schedule: resolved
     };
   }
 
-  // Tier B: Fallback to zero-config learnedSchedules + saved trips + presets
+  // Tier B: Zero-Key Public Schedule Resolver (/api/proxy?flight=...&date=...)
+  if (!skipPublicProxy) {
+    const pub = await fetchPublicProxySchedule(norm, normalizedDepDate, feedConfig);
+    if (pub.ok && pub.schedule) {
+      const arrDate = normalizedDepDate ? addDaysISO(normalizedDepDate, pub.schedule.dayOffset) : '';
+      const resolved = {
+        ...pub.schedule,
+        flight: norm.display,
+        carrier: norm.carrier,
+        compact: norm.compact,
+        depDate: normalizedDepDate,
+        arrDate,
+        source: 'public'
+      };
+      recordLearnedSchedule(learnedSchedules, resolved);
+      return {
+        found: true,
+        source: 'public',
+        learnedUpdated: true,
+        message: formatScheduleSuccessSummary(resolved),
+        schedule: resolved
+      };
+    }
+  }
+
+  // Tier C: Learned Schedule Cache + Saved Trips + Presets
   const cached = lookupLearnedOrSavedTrips(norm, learnedSchedules, trips);
   if (cached) {
     const dayOffset = typeof cached.dayOffset === 'number'
       ? cached.dayOffset
       : inferDayOffset(cached);
     const arrDate = normalizedDepDate ? addDaysISO(normalizedDepDate, dayOffset) : '';
-    const offsetNote = dayOffset > 0 ? ` (+${dayOffset}d)` : dayOffset < 0 ? ` (${dayOffset}d)` : '';
+    const resolved = {
+      ...cached,
+      flight: norm.display,
+      carrier: norm.carrier,
+      compact: norm.compact,
+      dayOffset,
+      depDate: normalizedDepDate,
+      arrDate
+    };
     return {
       found: true,
       source: 'cache',
-      message: `✓ Filled from saved flight history${offsetNote}`,
-      schedule: {
-        ...cached,
-        flight: norm.display,
-        compact: norm.compact,
-        dayOffset,
-        depDate: normalizedDepDate,
-        arrDate
-      }
+      learnedUpdated: false,
+      message: formatScheduleSuccessSummary(resolved),
+      schedule: resolved
     };
   }
 
   return {
     found: false,
     source: 'none',
-    message: 'No schedule cached — enter times once to save for future lookups',
+    message: `No schedule found for ${norm.display} — enter times once to save for future lookups`,
     schedule: null
   };
 }
