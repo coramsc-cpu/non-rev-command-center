@@ -7,6 +7,7 @@
 
 import { formatSyncTimestamp, isSyncConfigured } from '../services/gistSync.js';
 import { escapeHtml } from './builder.js';
+import { normalizeDateISO } from './datePicker.js';
 
 export function showToast(message, variant = 'info') {
   const region = document.getElementById('toast-region');
@@ -86,6 +87,7 @@ export function openLegModal({
   defaultSlot = 'A',
   defaultSeq = 1,
   defaultOrigin = 'SEA',
+  defaultDate = '',
   existingBranches = []
 }) {
   const dialog = document.getElementById('modal-leg');
@@ -98,6 +100,9 @@ export function openLegModal({
   }
 
   const isEdit = Boolean(leg);
+  const resolvedDepDate = normalizeDateISO(leg?.depDate) || normalizeDateISO(defaultDate);
+  const resolvedArrDate = normalizeDateISO(leg?.arrDate) || resolvedDepDate;
+
   titleEl.textContent = isEdit ? `Edit Leg: ${leg.flight}` : 'Add Flight Leg';
   delBtn.classList.toggle('hidden', !isEdit);
 
@@ -109,6 +114,8 @@ export function openLegModal({
   document.getElementById('leg-flight').value = leg?.flight || '';
   document.getElementById('leg-origin').value = leg?.origin || defaultOrigin;
   document.getElementById('leg-dest').value = leg?.dest || '';
+  document.getElementById('leg-dep-date').value = resolvedDepDate;
+  document.getElementById('leg-arr-date').value = resolvedArrDate;
   document.getElementById('leg-dep').value = leg?.dep || '09:00';
   document.getElementById('leg-arr').value = leg?.arr || '13:00';
   document.getElementById('leg-aircraft').value = leg?.aircraft || 'B737-900';
@@ -134,12 +141,24 @@ export function openTripManagerModal(state, handlers) {
 
   listEl.innerHTML = state.trips.map((trip) => {
     const isCurrent = trip.id === state.activeTripId;
+    const normalizedDate = normalizeDateISO(trip.date);
     return `
       <div class="trip-row ${isCurrent ? 'is-current' : ''}">
-        <div>
+        <div class="trip-row__info">
           <strong>${escapeHtml(trip.name)}</strong>
-          <div class="muted mono" style="font-size:11px;">
-            ${escapeHtml(trip.date || 'No date')} • Base ${escapeHtml(trip.homeBase || 'SEA')} • ${trip.legs.length} leg(s)
+          <div class="trip-row__date-wrap">
+            <label class="sr-only" for="tm-date-${escapeHtml(trip.id)}">Travel date for ${escapeHtml(trip.name)}</label>
+            <input
+              id="tm-date-${escapeHtml(trip.id)}"
+              type="date"
+              class="input input--mono input--date trip-row__date-input"
+              value="${escapeHtml(normalizedDate)}"
+              data-trip-date-id="${escapeHtml(trip.id)}"
+              title="Click to pick trip date"
+            />
+            <span class="muted mono" style="font-size:11px;">
+              Base ${escapeHtml(trip.homeBase || 'SEA')} • ${trip.legs.length} leg(s)
+            </span>
           </div>
         </div>
         <div class="btn-row">
@@ -150,6 +169,14 @@ export function openTripManagerModal(state, handlers) {
       </div>
     `;
   }).join('');
+
+  listEl.querySelectorAll('[data-trip-date-id]').forEach((input) => {
+    input.addEventListener('change', () => {
+      if (handlers.onUpdateTripDate) {
+        handlers.onUpdateTripDate(input.dataset.tripDateId, normalizeDateISO(input.value));
+      }
+    });
+  });
 
   listEl.querySelectorAll('[data-trip-action]').forEach((btn) => {
     btn.addEventListener('click', () => {

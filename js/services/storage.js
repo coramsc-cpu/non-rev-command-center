@@ -5,6 +5,7 @@
 
 import { getInitialTrips, makeId } from '../data/presets.js';
 import { createDefaultChecklist, createDefaultZedCarriers } from '../data/zedCarriers.js';
+import { normalizeDateISO } from '../ui/datePicker.js';
 
 const STATE_KEY = 'nrfcc_state_v1';
 const SYNC_CFG_KEY = 'nrfcc_sync_config_v1';
@@ -25,6 +26,7 @@ function inferPriorityCode(passType) {
 function normalizeTrip(trip) {
   const seenBranches = new Map();
   const slots = ['A', 'B', 'C', 'D'];
+  const tripDate = normalizeDateISO(trip.date);
 
   const legs = (trip.legs || []).map((leg) => {
     const branchName = (leg.branch || 'Plan A: Primary Metal').trim();
@@ -39,10 +41,15 @@ function normalizeTrip(trip) {
       seenBranches.set(branchName, planSlot);
     }
 
+    const depDate = normalizeDateISO(leg.depDate) || tripDate;
+    const arrDate = normalizeDateISO(leg.arrDate) || depDate;
+
     return {
       ...leg,
       planSlot,
       branch: branchName,
+      depDate,
+      arrDate,
       priorityCode: leg.priorityCode || inferPriorityCode(leg.passType),
       terminalNote: leg.terminalNote || '',
       isLastFlightOut: Boolean(leg.isLastFlightOut),
@@ -59,6 +66,7 @@ function normalizeTrip(trip) {
 
   return {
     ...trip,
+    date: tripDate,
     checklist,
     legs
   };

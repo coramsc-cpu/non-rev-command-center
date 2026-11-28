@@ -26,6 +26,7 @@ import {
 import { fetchFaaNasStatus } from './services/faaNas.js';
 import { fetchCombinedAviationWeather } from './services/weather.js';
 import { startAviationClock } from './ui/clock.js';
+import { initGlobalDatePickers, normalizeDateISO } from './ui/datePicker.js';
 import { renderBuilderPanel } from './ui/builder.js';
 import { renderRouteBoard } from './ui/routeTree.js';
 import {
@@ -379,7 +380,7 @@ function renderAll() {
         const leg = trip?.legs.find((l) => l.id === legId);
         if (!leg) return;
         const branches = [...new Set(trip.legs.map((l) => l.branch).filter(Boolean))];
-        openLegModal({ leg, existingBranches: branches });
+        openLegModal({ leg, defaultDate: trip.date || '', existingBranches: branches });
       },
       onOpenZedDrawer() {
         setDrawerOpen(true);
@@ -472,6 +473,7 @@ function openAddLeg(branchName = null, slotCode = 'A', seq = 1, originOverride =
     defaultSlot: slotCode || 'A',
     defaultSeq: seq || 1,
     defaultOrigin: originOverride || state.homeBase,
+    defaultDate: trip.date || '',
     existingBranches: branches
   });
 }
@@ -725,6 +727,13 @@ function wireEvents() {
       state.activeTripId = id;
       commitState({ markDirty: false });
     },
+    onUpdateTripDate(id, newDate) {
+      const target = state.trips.find((t) => t.id === id);
+      if (!target) return;
+      target.date = normalizeDateISO(newDate);
+      commitState();
+      showToast(`Updated date for "${target.name}" to ${target.date || 'flexible'}.`, 'go');
+    },
     onDuplicateTrip(id) {
       const orig = state.trips.find((t) => t.id === id);
       if (!orig) return;
@@ -846,6 +855,15 @@ function wireEvents() {
     showToast('Sync settings saved locally.', 'go');
   });
 
+  // Keep Arr Date synced if Dep Date moves ahead in Leg Editor
+  document.getElementById('leg-dep-date')?.addEventListener('change', (e) => {
+    const depD = normalizeDateISO(e.target.value);
+    const arrInput = document.getElementById('leg-arr-date');
+    if (depD && arrInput && (!arrInput.value || arrInput.value < depD)) {
+      arrInput.value = depD;
+    }
+  });
+
   // Leg Editor Modal Save / Delete
   document.getElementById('leg-editor-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -856,6 +874,8 @@ function wireEvents() {
     const connRaw = document.getElementById('leg-connect-min').value.trim();
     const priorityCode = document.getElementById('leg-priority-code').value;
     const planSlot = document.getElementById('leg-plan-slot').value || 'A';
+    const depDate = normalizeDateISO(document.getElementById('leg-dep-date').value) || normalizeDateISO(trip.date);
+    const arrDate = normalizeDateISO(document.getElementById('leg-arr-date').value) || depDate;
 
     const legObj = {
       id: existingId || makeId('leg'),
@@ -866,6 +886,8 @@ function wireEvents() {
       flight: document.getElementById('leg-flight').value.trim().toUpperCase(),
       origin: document.getElementById('leg-origin').value.trim().toUpperCase(),
       dest: document.getElementById('leg-dest').value.trim().toUpperCase(),
+      depDate,
+      arrDate,
       dep: document.getElementById('leg-dep').value,
       arr: document.getElementById('leg-arr').value,
       aircraft: document.getElementById('leg-aircraft').value.trim().toUpperCase(),
@@ -958,6 +980,7 @@ function registerServiceWorker() {
 
 function init() {
   startAviationClock();
+  initGlobalDatePickers(document);
   wireEvents();
   renderAll();
   registerServiceWorker();

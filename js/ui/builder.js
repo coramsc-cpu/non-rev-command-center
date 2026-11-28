@@ -6,6 +6,7 @@
 import { HOME_BASES } from '../data/airports.js';
 import { ROUTE_PRESETS } from '../data/presets.js';
 import { PLAN_SLOTS, PRIORITY_OPTIONS } from '../data/zedCarriers.js';
+import { normalizeDateISO } from './datePicker.js';
 
 export function escapeHtml(str) {
   return String(str ?? '')
@@ -92,7 +93,7 @@ export function renderBuilderPanel(container, state, activeTrip, handlers) {
           </div>
           <div class="field">
             <label class="field__label" for="trip-date-input">Travel Date</label>
-            <input id="trip-date-input" class="input input--mono" type="date" value="${escapeHtml(activeTrip.date || '')}" data-trip-field="date" />
+            <input id="trip-date-input" class="input input--mono input--date" type="date" value="${escapeHtml(normalizeDateISO(activeTrip.date))}" data-trip-field="date" />
           </div>
           <div class="field">
             <label class="field__label" for="trip-party-input">Party Size</label>
@@ -147,6 +148,14 @@ export function renderBuilderPanel(container, state, activeTrip, handlers) {
             <input id="ql-dest" name="dest" class="input input--mono" type="text" required maxlength="4" placeholder="HND" />
           </div>
           <div class="field">
+            <label class="field__label" for="ql-dep-date">Dep Date</label>
+            <input id="ql-dep-date" name="depDate" class="input input--mono input--date" type="date" value="${escapeHtml(normalizeDateISO(activeTrip.date))}" />
+          </div>
+          <div class="field">
+            <label class="field__label" for="ql-arr-date">Arr Date</label>
+            <input id="ql-arr-date" name="arrDate" class="input input--mono input--date" type="date" value="${escapeHtml(normalizeDateISO(activeTrip.date))}" />
+          </div>
+          <div class="field">
             <label class="field__label" for="ql-dep">Dep (LCL)</label>
             <input id="ql-dep" name="dep" class="input input--mono" type="time" value="09:00" required />
           </div>
@@ -197,7 +206,11 @@ export function renderBuilderPanel(container, state, activeTrip, handlers) {
     const field = input.dataset.tripField;
     const evt = field === 'partySize' || field === 'date' ? 'change' : 'blur';
     input.addEventListener(evt, () => {
-      const value = field === 'partySize' ? Math.max(1, parseInt(input.value, 10) || 1) : input.value;
+      const value = field === 'partySize'
+        ? Math.max(1, parseInt(input.value, 10) || 1)
+        : field === 'date'
+          ? normalizeDateISO(input.value)
+          : input.value;
       handlers.onUpdateTripField(field, value);
     });
   });
@@ -214,6 +227,18 @@ export function renderBuilderPanel(container, state, activeTrip, handlers) {
     });
   }
 
+  // Keep quick-add Arr Date synced if Dep Date moves ahead
+  const qlDepDate = container.querySelector('#ql-dep-date');
+  const qlArrDate = container.querySelector('#ql-arr-date');
+  if (qlDepDate && qlArrDate) {
+    qlDepDate.addEventListener('change', () => {
+      const d = normalizeDateISO(qlDepDate.value);
+      if (d && (!qlArrDate.value || qlArrDate.value < d)) {
+        qlArrDate.value = d;
+      }
+    });
+  }
+
   // Wire quick add leg form
   const quickForm = container.querySelector('#quick-leg-form');
   if (quickForm) {
@@ -225,6 +250,8 @@ export function renderBuilderPanel(container, state, activeTrip, handlers) {
       const origin = String(fd.get('origin') || state.homeBase).trim().toUpperCase();
       const dest = String(fd.get('dest') || '').trim().toUpperCase();
       const isIntl = ['HND', 'NRT', 'YVR'].includes(origin) || ['HND', 'NRT', 'YVR'].includes(dest);
+      const depDate = normalizeDateISO(fd.get('depDate')) || normalizeDateISO(activeTrip?.date);
+      const arrDate = normalizeDateISO(fd.get('arrDate')) || depDate;
       handlers.onQuickAddLeg({
         planSlot: String(fd.get('planSlot') || 'A'),
         branch: String(fd.get('branch') || 'Plan A: Primary Metal').trim(),
@@ -233,6 +260,8 @@ export function renderBuilderPanel(container, state, activeTrip, handlers) {
         flight: flight || `${carrier} 100`,
         origin,
         dest,
+        depDate,
+        arrDate,
         dep: String(fd.get('dep') || '09:00'),
         arr: String(fd.get('arr') || '13:00'),
         aircraft: String(fd.get('aircraft') || 'TBD').trim().toUpperCase(),

@@ -15,6 +15,17 @@ import {
 import { PLAN_SLOTS, PRIORITY_OPTIONS } from '../data/zedCarriers.js';
 import { evaluateWindowDisruption } from '../services/weather.js';
 import { escapeHtml } from './builder.js';
+import { normalizeDateISO } from './datePicker.js';
+
+function formatLegDateChip(leg, tripDate) {
+  const depD = normalizeDateISO(leg.depDate) || normalizeDateISO(tripDate);
+  const arrD = normalizeDateISO(leg.arrDate) || depD;
+  if (!depD) return '';
+  if (arrD && arrD !== depD) {
+    return `<span class="leg-date-chip" title="Departure to Arrival dates">${escapeHtml(depD)} → ${escapeHtml(arrD)}</span>`;
+  }
+  return `<span class="leg-date-chip" title="Departure date">${escapeHtml(depD)}</span>`;
+}
 
 function formatStatusLabel(status) {
   const map = {
@@ -231,6 +242,7 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId) {
                       <div class="leg-card__top">
                         <span class="badge badge--${lCls}">${ev.verdict} ${ev.score}%</span>
                         <span class="leg-route-pair">${escapeHtml(leg.origin)} → ${escapeHtml(leg.dest)}</span>
+                        ${formatLegDateChip(leg, trip.date)}
                         <span class="leg-times">${escapeHtml(leg.dep)}–${escapeHtml(leg.arr)}</span>
                         <span class="ratio-pill" title="Seat-to-standby demand ratio">Ratio ${ev.ratio.toFixed(2)}x (${marginSign})</span>
                         ${isBottleneck ? '<span class="badge badge--caution">BOTTLENECK</span>' : ''}
