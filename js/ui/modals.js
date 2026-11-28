@@ -66,6 +66,28 @@ export function openFeedSettingsModal(feedConfig, feedRuntime) {
   dialog.showModal();
 }
 
+export function openScheduleApiModal(scheduleApiConfig, learnedCount = 0) {
+  const dialog = document.getElementById('modal-schedule-api');
+  if (!dialog) return;
+
+  document.getElementById('sched-provider').value = scheduleApiConfig?.provider || 'airlabs';
+  document.getElementById('sched-api-key').value = scheduleApiConfig?.apiKey || '';
+  document.getElementById('sched-api-key').type = 'password';
+  const toggleBtn = document.getElementById('btn-toggle-sched-key');
+  if (toggleBtn) toggleBtn.textContent = 'Show';
+
+  const statusBox = document.getElementById('sched-modal-status');
+  if (statusBox) {
+    const hasKey = Boolean(scheduleApiConfig?.apiKey?.trim());
+    const providerLabel = scheduleApiConfig?.provider === 'aviationstack' ? 'AviationStack' : 'AirLabs';
+    statusBox.textContent = hasKey
+      ? `LIVE API: ${providerLabel} key configured (via /api/proxy) • ${learnedCount} flight(s) in learned schedule cache.`
+      : `MODE: Zero-config learned schedule cache active (${learnedCount} flight(s) cached). Add an optional key for live lookup.`;
+  }
+
+  dialog.showModal();
+}
+
 export function updateSyncModalDiagnostic(syncConfig, customMessage = null) {
   const box = document.getElementById('sync-modal-status');
   if (!box) return;
@@ -131,6 +153,11 @@ export function openLegModal({
   document.getElementById('leg-last-flight').checked = Boolean(leg?.isLastFlightOut);
   document.getElementById('leg-intl').checked = Boolean(leg?.isInternational);
   document.getElementById('leg-notes').value = leg?.notes || '';
+  const lookupStatus = document.getElementById('leg-lookup-status');
+  if (lookupStatus) {
+    lookupStatus.className = 'lookup-status';
+    lookupStatus.textContent = '';
+  }
 
   dialog.showModal();
 }

@@ -132,21 +132,25 @@ export function renderBuilderPanel(container, state, activeTrip, handlers) {
             <label class="field__label" for="ql-branch">Branch Label</label>
             <input id="ql-branch" name="branch" class="input" type="text" required value="${escapeHtml(defaultBranch)}" placeholder="e.g. Plan B: Alternate Gateway (via SFO)" />
           </div>
-          <div class="field">
+          <div class="field field--full">
             <label class="field__label" for="ql-flight">Flight #</label>
-            <input id="ql-flight" name="flight" class="input input--mono" type="text" required placeholder="AS 622" />
+            <div class="input-with-action">
+              <input id="ql-flight" name="flight" class="input input--mono" type="text" required placeholder="e.g. AS 622 or DL 167" />
+              <button id="btn-ql-lookup" class="btn btn--subtle btn--sm lookup-btn" type="button" title="Auto-fill departure/arrival times, date rollover, route, and aircraft">⚡ Lookup</button>
+            </div>
+            <div id="ql-lookup-status" class="lookup-status" aria-live="polite"></div>
           </div>
           <div class="field">
             <label class="field__label" for="ql-aircraft">Aircraft</label>
-            <input id="ql-aircraft" name="aircraft" class="input input--mono" type="text" placeholder="B739" />
+            <input id="ql-aircraft" name="aircraft" class="input input--mono" type="text" placeholder="Auto or B739" />
           </div>
           <div class="field">
             <label class="field__label" for="ql-origin">Origin</label>
             <input id="ql-origin" name="origin" class="input input--mono" type="text" required maxlength="4" value="${escapeHtml(state.homeBase)}" />
           </div>
-          <div class="field">
+          <div class="field field--full">
             <label class="field__label" for="ql-dest">Dest</label>
-            <input id="ql-dest" name="dest" class="input input--mono" type="text" required maxlength="4" placeholder="HND" />
+            <input id="ql-dest" name="dest" class="input input--mono" type="text" required maxlength="4" placeholder="Auto or HND" />
           </div>
           <div class="field">
             <label class="field__label" for="ql-dep-date">Dep Date</label>
@@ -245,6 +249,64 @@ export function renderBuilderPanel(container, state, activeTrip, handlers) {
       }
     });
   }
+
+  // Wire quick-add schedule auto-fill lookup
+  const qlFlight = container.querySelector('#ql-flight');
+  const qlOrigin = container.querySelector('#ql-origin');
+  const qlDest = container.querySelector('#ql-dest');
+  const qlAircraft = container.querySelector('#ql-aircraft');
+  const qlDep = container.querySelector('#ql-dep');
+  const qlArr = container.querySelector('#ql-arr');
+  const qlLookupBtn = container.querySelector('#btn-ql-lookup');
+  const qlStatus = container.querySelector('#ql-lookup-status');
+
+  async function runQuickLookup({ overwrite = false } = {}) {
+    if (!qlFlight || !handlers.onLookupSchedule) return;
+    const flightVal = qlFlight.value.trim();
+    const depDateVal = normalizeDateISO(qlDepDate?.value);
+    if (!flightVal) {
+      if (overwrite && qlStatus) {
+        qlStatus.className = 'lookup-status lookup-status--miss';
+        qlStatus.textContent = 'Enter a Flight # first (e.g. AS 622 or DL 167)';
+      }
+      return;
+    }
+    if (!overwrite && !depDateVal) return;
+
+    if (qlStatus) {
+      qlStatus.className = 'lookup-status lookup-status--busy';
+      qlStatus.textContent = 'Looking up schedule...';
+    }
+    if (qlLookupBtn) qlLookupBtn.disabled = true;
+
+    const result = await handlers.onLookupSchedule(flightVal, depDateVal);
+    if (qlLookupBtn) qlLookupBtn.disabled = false;
+
+    if (result?.found && result.schedule) {
+      const s = result.schedule;
+      if (s.flight) qlFlight.value = s.flight;
+      if (qlDep && s.dep) qlDep.value = s.dep;
+      if (qlArr && s.arr) qlArr.value = s.arr;
+      if (qlArrDate && s.arrDate) qlArrDate.value = s.arrDate;
+      if (qlOrigin && s.origin && (overwrite || !qlOrigin.value.trim())) qlOrigin.value = s.origin;
+      if (qlDest && s.dest && (overwrite || !qlDest.value.trim())) qlDest.value = s.dest;
+      if (qlAircraft && s.aircraft && (overwrite || !qlAircraft.value.trim())) qlAircraft.value = s.aircraft;
+      if (qlStatus) {
+        qlStatus.className = 'lookup-status lookup-status--ok';
+        qlStatus.textContent = result.message;
+      }
+    } else if (qlStatus) {
+      qlStatus.className = 'lookup-status lookup-status--miss';
+      qlStatus.textContent = result?.message || 'No schedule cached — enter times once to save for future lookups';
+    }
+  }
+
+  qlLookupBtn?.addEventListener('click', () => runQuickLookup({ overwrite: true }));
+  qlFlight?.addEventListener('change', () => runQuickLookup({ overwrite: false }));
+  qlFlight?.addEventListener('blur', () => runQuickLookup({ overwrite: false }));
+  qlDepDate?.addEventListener('change', () => {
+    if (qlFlight?.value.trim()) runQuickLookup({ overwrite: false });
+  });
 
   // Wire quick add leg form
   const quickForm = container.querySelector('#quick-leg-form');

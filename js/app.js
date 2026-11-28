@@ -15,6 +15,8 @@ import {
   saveSyncConfig,
   loadFeedConfig,
   saveFeedConfig,
+  loadScheduleApiConfig,
+  saveScheduleApiConfig,
   validateImportedPayload
 } from './services/storage.js';
 import {
@@ -25,6 +27,11 @@ import {
   formatSyncTimestamp
 } from './services/gistSync.js';
 import { fetchFaaNasStatus } from './services/faaNas.js';
+import {
+  lookupFlightSchedule,
+  recordLearnedSchedule,
+  normalizeFlightCode
+} from './services/flightSchedule.js';
 import { fetchCombinedAviationWeather } from './services/weather.js';
 import { startAviationClock } from './ui/clock.js';
 import { initGlobalDatePickers, normalizeDateISO } from './ui/datePicker.js';
@@ -41,6 +48,7 @@ import {
   wireModalClosers,
   openSyncModal,
   openFeedSettingsModal,
+  openScheduleApiModal,
   updateSyncModalDiagnostic,
   openLegModal,
   openTripManagerModal
@@ -50,6 +58,7 @@ import {
 let state = loadState();
 let syncConfig = loadSyncConfig();
 let feedConfig = loadFeedConfig();
+let scheduleApiConfig = loadScheduleApiConfig();
 let syncRuntimeState = isSyncConfigured(syncConfig)
   ? (syncConfig.dirty ? 'dirty' : 'synced')
   : 'local';
@@ -330,10 +339,16 @@ function renderAll() {
           showToast('Enter a destination IATA code.', 'caution');
           return;
         }
-        trip.legs.push({ id: makeId('leg'), ...legData });
+        const createdLeg = { id: makeId('leg'), ...legData };
+        trip.legs.push(createdLeg);
+        if (!state.learnedSchedules) state.learnedSchedules = {};
+        recordLearnedSchedule(state.learnedSchedules, createdLeg);
         commitState();
         switchMobilePanel('board');
         showToast(`Added ${legData.flight} to Plan ${legData.planSlot}`, 'go');
+      },
+      onLookupSchedule(flight, depDate) {
+        return handleScheduleLookup(flight, depDate);
       },
       onOpenAddLegModal() {
         openAddLeg();
@@ -413,12 +428,16 @@ function renderAll() {
         } else if (field === 'flight') {
           const clean = String(rawValue || '').trim().toUpperCase();
           if (clean) {
-            leg.flight = clean;
-            const carrier = clean.split(/\s+/)[0].replace(/[^A-Z0-9]/g, '').slice(0, 3);
-            if (carrier) leg.carrier = carrier;
+            const norm = normalizeFlightCode(clean);
+            leg.flight = norm.display || clean;
+            if (norm.carrier) leg.carrier = norm.carrier;
+            if (!state.learnedSchedules) state.learnedSchedules = {};
+            recordLearnedSchedule(state.learnedSchedules, leg);
           }
         } else if (field === 'aircraft') {
           leg.aircraft = String(rawValue || '').trim().toUpperCase();
+          if (!state.learnedSchedules) state.learnedSchedules = {};
+          recordLearnedSchedule(state.learnedSchedules, leg);
         } else if (field === 'priorityCode') {
           leg.priorityCode = rawValue;
           leg.passType = getPriorityMeta(rawValue).label;
@@ -463,6 +482,72 @@ function renderAll() {
 
   if (uiState.drawerOpen) {
     renderDrawer();
+  }
+}
+
+async function handleScheduleLookup(flight, depDate) {
+  return lookupFlightSchedule({
+    flight,
+    depDate,
+    learnedSchedules: state.learnedSchedules || {},
+    trips: state.trips || [],
+    scheduleApiConfig,
+    feedConfig
+  });
+}
+
+async function runLegModalLookup({ overwrite = false } = {}) {
+  const flightInput = document.getElementById('leg-flight');
+  const carrierInput = document.getElementById('leg-carrier');
+  const originInput = document.getElementById('leg-origin');
+  const destInput = document.getElementById('leg-dest');
+  const aircraftInput = document.getElementById('leg-aircraft');
+  const depDateInput = document.getElementById('leg-dep-date');
+  const arrDateInput = document.getElementById('leg-arr-date');
+  const depInput = document.getElementById('leg-dep');
+  const arrInput = document.getElementById('leg-arr');
+  const statusEl = document.getElementById('leg-lookup-status');
+  const btn = document.getElementById('btn-leg-lookup');
+
+  const flightVal = flightInput?.value.trim() || '';
+  const depDateVal = normalizeDateISO(depDateInput?.value);
+
+  if (!flightVal) {
+    if (overwrite && statusEl) {
+      statusEl.className = 'lookup-status lookup-status--miss';
+      statusEl.textContent = 'Enter a Flight # first (e.g. AS 622 or DL 167)';
+    }
+    return;
+  }
+  if (!overwrite && !depDateVal) return;
+
+  if (statusEl) {
+    statusEl.className = 'lookup-status lookup-status--busy';
+    statusEl.textContent = 'Looking up schedule...';
+  }
+  if (btn) btn.disabled = true;
+
+  const result = await handleScheduleLookup(flightVal, depDateVal);
+  if (btn) btn.disabled = false;
+
+  if (result?.found && result.schedule) {
+    const s = result.schedule;
+    const norm = normalizeFlightCode(s.flight || flightVal);
+    if (flightInput && norm.display) flightInput.value = norm.display;
+    if (carrierInput && norm.carrier && (overwrite || !carrierInput.value.trim())) carrierInput.value = norm.carrier;
+    if (depInput && s.dep) depInput.value = s.dep;
+    if (arrInput && s.arr) arrInput.value = s.arr;
+    if (arrDateInput && s.arrDate) arrDateInput.value = s.arrDate;
+    if (originInput && s.origin && (overwrite || !originInput.value.trim())) originInput.value = s.origin;
+    if (destInput && s.dest && (overwrite || !destInput.value.trim())) destInput.value = s.dest;
+    if (aircraftInput && s.aircraft && (overwrite || !aircraftInput.value.trim())) aircraftInput.value = s.aircraft;
+    if (statusEl) {
+      statusEl.className = 'lookup-status lookup-status--ok';
+      statusEl.textContent = result.message;
+    }
+  } else if (statusEl) {
+    statusEl.className = 'lookup-status lookup-status--miss';
+    statusEl.textContent = result?.message || 'No schedule cached — enter times once to save for future lookups';
   }
 }
 
@@ -685,6 +770,46 @@ function wireEvents() {
     openFeedSettingsModal(feedConfig, feedRuntime);
   });
 
+  // Schedule API Settings Modal
+  document.getElementById('btn-schedule-api')?.addEventListener('click', () => {
+    openScheduleApiModal(scheduleApiConfig, Object.keys(state.learnedSchedules || {}).length);
+  });
+
+  document.getElementById('btn-toggle-sched-key')?.addEventListener('click', () => {
+    const keyInput = document.getElementById('sched-api-key');
+    const toggleBtn = document.getElementById('btn-toggle-sched-key');
+    const showing = keyInput.type === 'text';
+    keyInput.type = showing ? 'password' : 'text';
+    toggleBtn.textContent = showing ? 'Show' : 'Hide';
+  });
+
+  document.getElementById('btn-sched-clear')?.addEventListener('click', () => {
+    scheduleApiConfig = { ...scheduleApiConfig, apiKey: '' };
+    saveScheduleApiConfig(scheduleApiConfig);
+    document.getElementById('sched-api-key').value = '';
+    const statusBox = document.getElementById('sched-modal-status');
+    if (statusBox) {
+      statusBox.textContent = `MODE: Zero-config learned schedule cache active (${Object.keys(state.learnedSchedules || {}).length} flight(s) cached).`;
+    }
+    showToast('Cleared Schedule API key from localStorage.', 'caution');
+  });
+
+  document.getElementById('schedule-api-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    scheduleApiConfig = {
+      provider: document.getElementById('sched-provider').value === 'aviationstack' ? 'aviationstack' : 'airlabs',
+      apiKey: document.getElementById('sched-api-key').value.trim()
+    };
+    saveScheduleApiConfig(scheduleApiConfig);
+    document.getElementById('modal-schedule-api')?.close();
+    showToast(
+      scheduleApiConfig.apiKey
+        ? `Saved ${scheduleApiConfig.provider === 'aviationstack' ? 'AviationStack' : 'AirLabs'} schedule API key locally.`
+        : 'Using zero-config learned schedule cache.',
+      'go'
+    );
+  });
+
   const saveFeedFormInputs = () => {
     feedConfig = {
       ...feedConfig,
@@ -858,12 +983,24 @@ function wireEvents() {
     showToast('Sync settings saved locally.', 'go');
   });
 
-  // Keep Arr Date synced if Dep Date moves ahead in Leg Editor
+  // Keep Arr Date synced & trigger auto-lookup when Flight # + Dep Date are filled in Leg Editor
+  document.getElementById('btn-leg-lookup')?.addEventListener('click', () => {
+    runLegModalLookup({ overwrite: true });
+  });
+  document.getElementById('leg-flight')?.addEventListener('change', () => {
+    runLegModalLookup({ overwrite: false });
+  });
+  document.getElementById('leg-flight')?.addEventListener('blur', () => {
+    runLegModalLookup({ overwrite: false });
+  });
   document.getElementById('leg-dep-date')?.addEventListener('change', (e) => {
     const depD = normalizeDateISO(e.target.value);
     const arrInput = document.getElementById('leg-arr-date');
     if (depD && arrInput && (!arrInput.value || arrInput.value < depD)) {
       arrInput.value = depD;
+    }
+    if (document.getElementById('leg-flight')?.value.trim()) {
+      runLegModalLookup({ overwrite: false });
     }
   });
 
@@ -915,6 +1052,9 @@ function wireEvents() {
     } else {
       trip.legs.push(legObj);
     }
+
+    if (!state.learnedSchedules) state.learnedSchedules = {};
+    recordLearnedSchedule(state.learnedSchedules, legObj);
 
     commitState();
     document.getElementById('modal-leg')?.close();

@@ -115,7 +115,12 @@
             <h2 class="panel-title">TRIP &amp; LEG BUILDER</h2>
             <p class="panel-subtitle">Home bases, Plan A–D templates &amp; leg entry</p>
           </div>
-          <span id="builder-base-badge" class="badge badge--cyan">BASE: SEA</span>
+          <div class="panel-header__right">
+            <button id="btn-schedule-api" class="btn btn--ghost btn--xs" type="button" title="Configure optional AirLabs / AviationStack Schedule API key">
+              ⚙ Schedule API
+            </button>
+            <span id="builder-base-badge" class="badge badge--cyan">BASE: SEA</span>
+          </div>
         </div>
         <div id="builder-content" class="panel-body"></div>
       </aside>
@@ -271,7 +276,11 @@
           </div>
           <div class="field">
             <label class="field__label" for="leg-flight">Flight Number</label>
-            <input id="leg-flight" class="input input--mono" type="text" required placeholder="e.g. DL 167 or JL 67" />
+            <div class="input-with-action">
+              <input id="leg-flight" class="input input--mono" type="text" required placeholder="e.g. DL 167 or AS 622" />
+              <button id="btn-leg-lookup" class="btn btn--subtle btn--sm lookup-btn" type="button" title="Auto-fill schedule times, arrival date, route, and aircraft">⚡ Lookup</button>
+            </div>
+            <div id="leg-lookup-status" class="lookup-status" aria-live="polite"></div>
           </div>
 
           <div class="field">
@@ -473,6 +482,48 @@
         <div class="btn-row">
           <button type="button" class="btn btn--subtle" data-close-modal="modal-feeds">Cancel</button>
           <button type="submit" class="btn btn--primary">Save Feed Settings</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: FLIGHT SCHEDULE API SETTINGS -->
+  <dialog id="modal-schedule-api" class="modal" aria-labelledby="modal-schedule-api-title">
+    <form class="modal__card" id="schedule-api-form">
+      <div class="modal__header">
+        <div>
+          <h3 id="modal-schedule-api-title" class="modal__title">Flight Schedule Lookup API</h3>
+          <p class="modal__subtitle">Optional live lookup via AirLabs or AviationStack (falls back automatically to your learned flight history).</p>
+        </div>
+        <button type="button" class="btn btn--ghost btn--icon modal-close" data-close-modal="modal-schedule-api" aria-label="Close">✕</button>
+      </div>
+      <div class="modal__body">
+        <div class="info-banner">
+          <strong>Zero-Config Works Out of the Box:</strong> Even without an API key, every preset flight and every leg you save is cached locally (and synced in your Gist) for instant auto-fill. Add a free-tier <strong>AirLabs</strong> or <strong>AviationStack</strong> API key below to look up any live flight worldwide via <code>/api/proxy?url=</code>. Your API key stays strictly in this browser's <code>localStorage</code> and is never uploaded to Gist.
+        </div>
+        <div class="form-grid">
+          <div class="field field--full">
+            <label class="field__label" for="sched-provider">Live Schedule Provider</label>
+            <select id="sched-provider" class="input-select">
+              <option value="airlabs">AirLabs (Free tier HTTPS • recommended)</option>
+              <option value="aviationstack">AviationStack (Free tier)</option>
+            </select>
+          </div>
+          <div class="field field--full">
+            <label class="field__label" for="sched-api-key">API Key <span class="muted">(optional — leave blank for learned cache only)</span></label>
+            <div class="input-with-action">
+              <input id="sched-api-key" class="input input--mono" type="password" autocomplete="off" placeholder="Paste AirLabs or AviationStack API key" />
+              <button id="btn-toggle-sched-key" class="btn btn--subtle btn--sm" type="button">Show</button>
+            </div>
+          </div>
+        </div>
+        <div id="sched-modal-status" class="sync-diagnostic"></div>
+      </div>
+      <div class="modal__footer modal__footer--spread">
+        <button id="btn-sched-clear" class="btn btn--danger-ghost" type="button">Clear API Key</button>
+        <div class="btn-row">
+          <button type="button" class="btn btn--subtle" data-close-modal="modal-schedule-api">Cancel</button>
+          <button type="submit" class="btn btn--primary">Save Schedule API</button>
         </div>
       </div>
     </form>

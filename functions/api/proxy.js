@@ -8,7 +8,9 @@ const ALLOWED_HOSTS = new Set([
   'nasstatus.faa.gov',
   'soa.smext.faa.gov',
   'aviationweather.gov',
-  'api.open-meteo.com'
+  'api.open-meteo.com',
+  'airlabs.co',
+  'api.aviationstack.com'
 ]);
 
 export async function onRequestGet(context) {

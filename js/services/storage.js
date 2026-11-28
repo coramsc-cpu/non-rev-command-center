@@ -7,10 +7,12 @@ import { getInitialTrips, makeId } from '../data/presets.js';
 import { createDefaultChecklist, createDefaultZedCarriers } from '../data/zedCarriers.js';
 import { normalizeDateISO } from '../ui/datePicker.js';
 import { normalizeStandbyPosition } from '../engine/scoring.js';
+import { seedLearnedSchedulesFromPresets, inferDayOffset, addDaysISO } from './flightSchedule.js';
 
 const STATE_KEY = 'nrfcc_state_v1';
 const SYNC_CFG_KEY = 'nrfcc_sync_config_v1';
 const FEED_CFG_KEY = 'nrfcc_feed_config_v1';
+const SCHEDULE_API_KEY = 'nrfcc_schedule_api_v1';
 
 export const SCHEMA_VERSION = 2;
 
@@ -43,7 +45,7 @@ function normalizeTrip(trip) {
     }
 
     const depDate = normalizeDateISO(leg.depDate) || tripDate;
-    const arrDate = normalizeDateISO(leg.arrDate) || depDate;
+    const arrDate = normalizeDateISO(leg.arrDate) || (depDate ? addDaysISO(depDate, inferDayOffset(leg)) : '');
 
     return {
       ...leg,
@@ -82,6 +84,7 @@ export function createDefaultState() {
     activeTripId: trips[0].id,
     trips,
     zedCarriers: createDefaultZedCarriers(),
+    learnedSchedules: seedLearnedSchedulesFromPresets(),
     airportStates: {
       SFO: {
         risk: 'MOD',
@@ -104,6 +107,10 @@ export function loadState() {
     }
     const trips = parsed.trips.map(normalizeTrip);
     const activeExists = trips.some((t) => t.id === parsed.activeTripId);
+    const mergedSchedules = {
+      ...seedLearnedSchedulesFromPresets(),
+      ...(parsed.learnedSchedules && typeof parsed.learnedSchedules === 'object' ? parsed.learnedSchedules : {})
+    };
     return {
       schemaVersion: SCHEMA_VERSION,
       homeBase: parsed.homeBase === 'PAE' ? 'PAE' : 'SEA',
@@ -112,6 +119,7 @@ export function loadState() {
       zedCarriers: Array.isArray(parsed.zedCarriers) && parsed.zedCarriers.length > 0
         ? parsed.zedCarriers
         : createDefaultZedCarriers(),
+      learnedSchedules: mergedSchedules,
       airportStates: parsed.airportStates && typeof parsed.airportStates === 'object' ? parsed.airportStates : {},
       updatedAt: parsed.updatedAt || new Date().toISOString()
     };
@@ -163,6 +171,7 @@ export function saveState(state) {
     activeTripId: state.activeTripId,
     trips: state.trips,
     zedCarriers: state.zedCarriers || createDefaultZedCarriers(),
+    learnedSchedules: state.learnedSchedules || seedLearnedSchedulesFromPresets(),
     airportStates: cleanAirportStates,
     updatedAt: state.updatedAt || new Date().toISOString()
   };
@@ -215,6 +224,25 @@ export function saveFeedConfig(config) {
   return config;
 }
 
+export function loadScheduleApiConfig() {
+  const defaults = {
+    provider: 'airlabs', // 'airlabs' | 'aviationstack'
+    apiKey: ''
+  };
+  try {
+    const raw = localStorage.getItem(SCHEDULE_API_KEY);
+    if (!raw) return defaults;
+    return { ...defaults, ...JSON.parse(raw) };
+  } catch {
+    return defaults;
+  }
+}
+
+export function saveScheduleApiConfig(config) {
+  localStorage.setItem(SCHEDULE_API_KEY, JSON.stringify(config));
+  return config;
+}
+
 export function validateImportedPayload(data) {
   if (!data || typeof data !== 'object') {
     throw new Error('Invalid JSON structure.');
@@ -228,6 +256,10 @@ export function validateImportedPayload(data) {
     }
   }
   const trips = data.trips.map(normalizeTrip);
+  const mergedSchedules = {
+    ...seedLearnedSchedulesFromPresets(),
+    ...(data.learnedSchedules && typeof data.learnedSchedules === 'object' ? data.learnedSchedules : {})
+  };
   return {
     schemaVersion: SCHEMA_VERSION,
     homeBase: data.homeBase === 'PAE' ? 'PAE' : 'SEA',
@@ -238,6 +270,7 @@ export function validateImportedPayload(data) {
     zedCarriers: Array.isArray(data.zedCarriers) && data.zedCarriers.length > 0
       ? data.zedCarriers
       : createDefaultZedCarriers(),
+    learnedSchedules: mergedSchedules,
     airportStates: data.airportStates && typeof data.airportStates === 'object' ? data.airportStates : {},
     updatedAt: data.updatedAt || new Date().toISOString()
   };

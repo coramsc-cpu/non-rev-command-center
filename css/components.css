@@ -2265,3 +2265,43 @@ input[type="date"]:hover::-webkit-calendar-picker-indicator {
     grid-column: 1 / -1;
   }
 }
+
+/* ===== FLIGHT SCHEDULE AUTO-FILL LOOKUP UI ===== */
+.panel-header__right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lookup-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+  border-color: var(--cyan-border);
+  color: var(--cyan);
+}
+
+.lookup-btn:hover {
+  background: var(--cyan-dim);
+}
+
+.lookup-status {
+  min-height: 15px;
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--text-secondary);
+}
+
+.lookup-status--ok {
+  color: var(--go-bright);
+  font-weight: 600;
+}
+
+.lookup-status--miss {
+  color: var(--caution-bright);
+}
+
+.lookup-status--busy {
+  color: var(--cyan);
+}
