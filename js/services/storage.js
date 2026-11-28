@@ -3,11 +3,11 @@
  * Keeps app payload strictly separated from GitHub PAT credentials & feed proxy settings.
  */
 
-import { getInitialTrips, makeId } from '../data/presets.js';
+import { getInitialTrips, createBlankTrip, isLegacySampleTrip, makeId } from '../data/presets.js';
 import { createDefaultChecklist, createDefaultZedCarriers } from '../data/zedCarriers.js';
 import { normalizeDateISO } from '../ui/datePicker.js';
 import { normalizeStandbyPosition, normalizeNullableCount } from '../engine/scoring.js';
-import { seedLearnedSchedulesFromPresets, inferDayOffset, addDaysISO } from './flightSchedule.js';
+import { inferDayOffset, addDaysISO } from './flightSchedule.js';
 
 const STATE_KEY = 'nrfcc_state_v1';
 const SYNC_CFG_KEY = 'nrfcc_sync_config_v1';
@@ -16,25 +16,56 @@ const SCHEDULE_API_KEY = 'nrfcc_schedule_api_v1';
 
 export const SCHEMA_VERSION = 3;
 
-export function buildTripBranchesMap(legs = []) {
-  const branches = {
-    A: null,
-    B: null,
-    C: null,
-    D: null
-  };
-  for (const leg of legs || []) {
+export function buildTripBranchesList(legs = []) {
+  if (!Array.isArray(legs) || legs.length === 0) return [];
+  const bySlot = new Map();
+  for (const leg of legs) {
     const slot = ['A', 'B', 'C', 'D'].includes(leg.planSlot) ? leg.planSlot : 'A';
-    if (!branches[slot]) {
-      branches[slot] = {
+    if (!bySlot.has(slot)) {
+      bySlot.set(slot, {
         slot,
         name: leg.branch || `Plan ${slot}`,
         legIds: []
-      };
+      });
     }
-    branches[slot].legIds.push(leg.id);
+    bySlot.get(slot).legIds.push(leg.id);
   }
-  return branches;
+  const slotOrder = { A: 0, B: 1, C: 2, D: 3 };
+  return [...bySlot.values()].sort((a, b) => (slotOrder[a.slot] ?? 9) - (slotOrder[b.slot] ?? 9));
+}
+
+export const buildTripBranchesMap = buildTripBranchesList;
+
+/**
+ * Remove any legacy seeded sample trips (DL 1024, AS 2180, AS 420, etc.) and preset-seeded schedules.
+ */
+export function purgeLegacySampleTrips(state) {
+  const beforeCount = (state.trips || []).length;
+  const keptTrips = (state.trips || []).filter((t) => !isLegacySampleTrip(t));
+  const removedCount = beforeCount - keptTrips.length;
+
+  const finalTrips = keptTrips.length > 0
+    ? keptTrips
+    : [normalizeTrip(createBlankTrip(state.homeBase || 'SEA', { name: `My Non-Rev Trip (${state.homeBase || 'SEA'})`, status: 'firm' }))];
+
+  const cleanSchedules = {};
+  for (const [k, v] of Object.entries(state.learnedSchedules || {})) {
+    if (v && v.source !== 'preset') {
+      cleanSchedules[k] = v;
+    }
+  }
+
+  const activeStillExists = finalTrips.some((t) => t.id === state.activeTripId);
+  return {
+    removedCount,
+    state: {
+      ...state,
+      trips: finalTrips,
+      activeTripId: activeStillExists ? state.activeTripId : finalTrips[0].id,
+      learnedSchedules: cleanSchedules,
+      updatedAt: new Date().toISOString()
+    }
+  };
 }
 
 function normalizeTripStatus(status) {
@@ -161,16 +192,9 @@ export function createDefaultState() {
     activeTripId: trips[0].id,
     trips,
     zedCarriers: createDefaultZedCarriers(),
-    learnedSchedules: seedLearnedSchedulesFromPresets(),
+    learnedSchedules: {},
     rapidApiKey: '',
-    airportStates: {
-      SFO: {
-        risk: 'MOD',
-        note: 'Watch morning marine stratus & runway 28L/R GDP metering.',
-        metar: '',
-        wxCat: ''
-      }
-    },
+    airportStates: {},
     updatedAt: new Date().toISOString()
   };
 }
@@ -186,10 +210,12 @@ export function loadState() {
     }
     const trips = rawTrips.map(normalizeTrip);
     const activeExists = trips.some((t) => t.id === parsed.activeTripId);
-    const mergedSchedules = {
-      ...seedLearnedSchedulesFromPresets(),
-      ...(parsed.learnedSchedules && typeof parsed.learnedSchedules === 'object' ? parsed.learnedSchedules : {})
-    };
+    const cleanSchedules = {};
+    if (parsed.learnedSchedules && typeof parsed.learnedSchedules === 'object') {
+      for (const [k, v] of Object.entries(parsed.learnedSchedules)) {
+        if (v && v.source !== 'preset') cleanSchedules[k] = v;
+      }
+    }
     return {
       schemaVersion: SCHEMA_VERSION,
       homeBase: parsed.homeBase === 'PAE' ? 'PAE' : 'SEA',
@@ -198,7 +224,7 @@ export function loadState() {
       zedCarriers: Array.isArray(parsed.zedCarriers) && parsed.zedCarriers.length > 0
         ? parsed.zedCarriers
         : createDefaultZedCarriers(),
-      learnedSchedules: mergedSchedules,
+      learnedSchedules: cleanSchedules,
       rapidApiKey: typeof parsed.rapidApiKey === 'string' ? parsed.rapidApiKey.trim() : '',
       airportStates: parsed.airportStates && typeof parsed.airportStates === 'object' ? parsed.airportStates : {},
       updatedAt: parsed.updatedAt || new Date().toISOString()
@@ -259,7 +285,7 @@ export function saveState(state) {
     activeTripId: state.activeTripId,
     trips: normalizedTrips,
     zedCarriers: state.zedCarriers || createDefaultZedCarriers(),
-    learnedSchedules: state.learnedSchedules || seedLearnedSchedulesFromPresets(),
+    learnedSchedules: state.learnedSchedules || {},
     rapidApiKey: typeof state.rapidApiKey === 'string' ? state.rapidApiKey.trim() : '',
     airportStates: cleanAirportStates,
     updatedAt: state.updatedAt || new Date().toISOString()
@@ -342,10 +368,12 @@ export function validateImportedPayload(data) {
     throw new Error('Payload must contain at least one trip in "trips" (or a legacy single-trip object).');
   }
   const trips = rawTrips.map(normalizeTrip);
-  const mergedSchedules = {
-    ...seedLearnedSchedulesFromPresets(),
-    ...(data.learnedSchedules && typeof data.learnedSchedules === 'object' ? data.learnedSchedules : {})
-  };
+  const cleanSchedules = {};
+  if (data.learnedSchedules && typeof data.learnedSchedules === 'object') {
+    for (const [k, v] of Object.entries(data.learnedSchedules)) {
+      if (v && v.source !== 'preset') cleanSchedules[k] = v;
+    }
+  }
   return {
     schemaVersion: SCHEMA_VERSION,
     homeBase: data.homeBase === 'PAE' ? 'PAE' : 'SEA',
@@ -356,7 +384,7 @@ export function validateImportedPayload(data) {
     zedCarriers: Array.isArray(data.zedCarriers) && data.zedCarriers.length > 0
       ? data.zedCarriers
       : createDefaultZedCarriers(),
-    learnedSchedules: mergedSchedules,
+    learnedSchedules: cleanSchedules,
     rapidApiKey: typeof data.rapidApiKey === 'string' ? data.rapidApiKey.trim() : '',
     airportStates: data.airportStates && typeof data.airportStates === 'object' ? data.airportStates : {},
     updatedAt: data.updatedAt || new Date().toISOString()

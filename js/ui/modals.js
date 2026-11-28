@@ -6,7 +6,6 @@
  */
 
 import { formatSyncTimestamp, isSyncConfigured } from '../services/gistSync.js';
-import { ROUTE_PRESETS } from '../data/presets.js';
 import { evaluateTripBranches, verdictClass } from '../engine/scoring.js';
 import { escapeHtml } from './builder.js';
 import { normalizeDateISO } from './datePicker.js';
@@ -153,15 +152,15 @@ export function openLegModal({
   document.getElementById('leg-plan-slot').value = leg?.planSlot || defaultSlot;
   document.getElementById('leg-branch').value = leg?.branch || defaultBranch;
   document.getElementById('leg-seq').value = String(leg?.seq || defaultSeq || 1);
-  document.getElementById('leg-carrier').value = leg?.carrier || 'AS';
+  document.getElementById('leg-carrier').value = leg?.carrier || '';
   document.getElementById('leg-flight').value = leg?.flight || '';
-  document.getElementById('leg-origin').value = leg?.origin || defaultOrigin;
+  document.getElementById('leg-origin').value = leg?.origin || '';
   document.getElementById('leg-dest').value = leg?.dest || '';
   document.getElementById('leg-dep-date').value = resolvedDepDate;
   document.getElementById('leg-arr-date').value = resolvedArrDate;
-  document.getElementById('leg-dep').value = leg?.dep || '09:00';
-  document.getElementById('leg-arr').value = leg?.arr || '13:00';
-  document.getElementById('leg-aircraft').value = leg?.aircraft || 'B737-900';
+  document.getElementById('leg-dep').value = leg?.dep || '';
+  document.getElementById('leg-arr').value = leg?.arr || '';
+  document.getElementById('leg-aircraft').value = leg?.aircraft || '';
   document.getElementById('leg-priority-code').value = leg?.priorityCode || (defaultSlot === 'C' ? 'ZED_LOW' : 'EMP_METAL_HIGH');
   document.getElementById('leg-open-j').value = leg?.openJ ?? '';
   document.getElementById('leg-open-w').value = leg?.openW ?? '';
@@ -198,15 +197,6 @@ export function openNewTripModal(defaultHomeBase = 'SEA') {
   document.getElementById('new-trip-base').value = defaultHomeBase === 'PAE' ? 'PAE' : 'SEA';
   document.getElementById('new-trip-window').value = '';
   document.getElementById('new-trip-notes').value = '';
-
-  const tmplSelect = document.getElementById('new-trip-template');
-  if (tmplSelect) {
-    tmplSelect.innerHTML = [
-      '<option value="blank">Blank Custom Trip (1 Starter Leg)</option>',
-      ...ROUTE_PRESETS.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.label)} — ${escapeHtml(p.shortMeta)}</option>`)
-    ].join('');
-    tmplSelect.value = 'blank';
-  }
 
   dialog.showModal();
 }
@@ -277,13 +267,6 @@ function renderPortfolioNewTripForm(defaultHomeBase = 'SEA') {
         <div class="field">
           <label class="field__label" for="pt-new-party">Party Size</label>
           <input id="pt-new-party" name="partySize" class="input input--mono" type="number" min="1" max="8" value="1" />
-        </div>
-        <div class="field field--full">
-          <label class="field__label" for="pt-new-template">Starting Route Template</label>
-          <select id="pt-new-template" name="templateId" class="input-select">
-            <option value="blank">Blank Custom Trip (1 Starter Leg)</option>
-            ${ROUTE_PRESETS.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.label)} — ${escapeHtml(p.shortMeta)}</option>`).join('')}
-          </select>
         </div>
       </div>
       <div class="portfolio-create-actions">

@@ -7,7 +7,6 @@
  * Handles same-day domestic flights, overnight red-eyes (+1 day), and International Date Line rollovers.
  */
 
-import { ROUTE_PRESETS } from '../data/presets.js';
 import { buildFeedUrl } from './faaNas.js';
 import { normalizeDateISO } from '../ui/datePicker.js';
 
@@ -137,31 +136,7 @@ export function inferDayOffset({ origin = '', dest = '', dep = '', arr = '', dep
 }
 
 export function seedLearnedSchedulesFromPresets() {
-  const map = {};
-  for (const preset of ROUTE_PRESETS) {
-    for (const base of ['SEA', 'PAE']) {
-      const trip = preset.build(base);
-      for (const leg of trip.legs || []) {
-        const norm = normalizeFlightCode(leg.flight);
-        if (!norm.compact) continue;
-        if (!map[norm.compact]) {
-          map[norm.compact] = {
-            flight: norm.display,
-            carrier: norm.carrier,
-            origin: (leg.origin || '').toUpperCase(),
-            dest: (leg.dest || '').toUpperCase(),
-            dep: leg.dep || '',
-            arr: leg.arr || '',
-            dayOffset: inferDayOffset(leg),
-            aircraft: (leg.aircraft || '').toUpperCase(),
-            source: 'preset',
-            updatedAt: null
-          };
-        }
-      }
-    }
-  }
-  return map;
+  return {};
 }
 
 export function recordLearnedSchedule(learnedSchedules, leg) {
@@ -439,7 +414,7 @@ async function fetchPublicProxySchedule(normFlight, depDate, feedConfig) {
  * Tier C: Learned Schedule Cache, Saved Trips & Built-in Presets.
  */
 function lookupLearnedOrSavedTrips(normFlight, learnedSchedules = {}, trips = []) {
-  if (learnedSchedules && learnedSchedules[normFlight.compact]) {
+  if (learnedSchedules && learnedSchedules[normFlight.compact] && learnedSchedules[normFlight.compact].source !== 'preset') {
     return learnedSchedules[normFlight.compact];
   }
 
@@ -458,11 +433,6 @@ function lookupLearnedOrSavedTrips(normFlight, learnedSchedules = {}, trips = []
         };
       }
     }
-  }
-
-  const presetSeeds = seedLearnedSchedulesFromPresets();
-  if (presetSeeds[normFlight.compact]) {
-    return presetSeeds[normFlight.compact];
   }
 
   return null;
@@ -598,7 +568,7 @@ export async function lookupFlightSchedule(arg1, arg2, arg3) {
   return {
     found: false,
     source: 'none',
-    message: `No schedule found for ${norm.display} — enter times once to save for future lookups`,
+    message: 'No live flights returned from AeroDataBox — verify RapidAPI key or date',
     schedule: null
   };
 }

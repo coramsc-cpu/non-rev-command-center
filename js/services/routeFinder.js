@@ -293,7 +293,7 @@ export async function discoverRouteOptions(origin, dest, depDate, carrierFilter 
     return {
       ok: false,
       needsKey: true,
-      error: 'Add your free AeroDataBox RapidAPI key in ⚙ Schedule API settings to discover live routes.'
+      error: 'No live flights returned from AeroDataBox — verify RapidAPI key or date'
     };
   }
 
@@ -306,7 +306,11 @@ export async function discoverRouteOptions(origin, dest, depDate, carrierFilter 
   ]);
 
   if (!depAm.ok && !depPm.ok) {
-    return { ok: false, error: depAm.error || depPm.error || 'Unable to query AeroDataBox departures.' };
+    return {
+      ok: false,
+      needsKey: Boolean(depAm.authError || depPm.authError),
+      error: 'No live flights returned from AeroDataBox — verify RapidAPI key or date'
+    };
   }
 
   const originDepartures = [
@@ -328,6 +332,13 @@ export async function discoverRouteOptions(origin, dest, depDate, carrierFilter 
   ];
 
   const { direct, oneStops } = stitchConnections(originDepartures, destArrivals, orig, dst, carrierFilter);
+
+  if (direct.length === 0 && oneStops.length === 0) {
+    return {
+      ok: false,
+      error: 'No live flights returned from AeroDataBox — verify RapidAPI key or date'
+    };
+  }
 
   return {
     ok: true,

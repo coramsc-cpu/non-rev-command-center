@@ -332,7 +332,7 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId) {
                           max="100"
                           class="inline-num"
                           value="${leg.openJ ?? ''}"
-                          placeholder="0"
+                          placeholder="J"
                           data-inline-leg="${leg.id}"
                           data-inline-field="openJ"
                           aria-label="First or Business open seats"
@@ -347,7 +347,7 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId) {
                           max="100"
                           class="inline-num"
                           value="${leg.openW ?? ''}"
-                          placeholder="0"
+                          placeholder="W"
                           data-inline-leg="${leg.id}"
                           data-inline-field="openW"
                           aria-label="Premium cabin open seats"
@@ -445,7 +445,12 @@ function renderTableView(branches, airportStates) {
   }
 
   if (!rows.length) {
-    return `<div class="empty-state"><p><strong>No flight legs to display.</strong></p></div>`;
+    return `
+      <div class="empty-state">
+        <p><strong>No flights in this trip yet.</strong></p>
+        <p class="muted">Use <strong>Auto-Build Routes (Origin → Dest)</strong> in the left builder or click <strong>+ Add Leg</strong> to add verified live flights.</p>
+      </div>
+    `;
   }
 
   return `
@@ -500,7 +505,7 @@ function renderTableView(branches, airportStates) {
                         min="0"
                         max="100"
                         class="tbl-num"
-                        placeholder="0"
+                        placeholder="J"
                         value="${leg.openJ ?? ''}"
                         data-inline-leg="${leg.id}"
                         data-inline-field="openJ"
@@ -514,7 +519,7 @@ function renderTableView(branches, airportStates) {
                         min="0"
                         max="100"
                         class="tbl-num"
-                        placeholder="0"
+                        placeholder="W"
                         value="${leg.openW ?? ''}"
                         data-inline-leg="${leg.id}"
                         data-inline-field="openW"
@@ -560,7 +565,7 @@ function renderTableView(branches, airportStates) {
                         min="1"
                         step="1"
                         class="tbl-num tbl-num--pos"
-                        placeholder="—"
+                        placeholder="Pos"
                         value="${leg.standbyPosition ?? ''}"
                         data-inline-leg="${leg.id}"
                         data-inline-field="standbyPosition"

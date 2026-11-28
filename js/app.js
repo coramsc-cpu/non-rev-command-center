@@ -4,15 +4,15 @@
  */
 
 import { RIPPLE_HUBS } from './data/airports.js';
-import { ROUTE_PRESETS, createBlankTrip, makeId } from './data/presets.js';
+import { createBlankTrip, makeId } from './data/presets.js';
 import { PLAN_SLOTS, getPriorityMeta } from './data/zedCarriers.js';
 import { normalizeStandbyPosition, normalizeNullableCount } from './engine/scoring.js';
 import {
-  createDefaultState,
   loadState,
   saveState,
   normalizeTrip,
   buildTripBranchesMap,
+  purgeLegacySampleTrips,
   loadSyncConfig,
   saveSyncConfig,
   loadFeedConfig,
@@ -398,17 +398,6 @@ function renderAll() {
         commitState();
         showToast(`Home base switched to ${baseCode}.`, 'go');
       },
-      onLoadPreset(presetId) {
-        const preset = ROUTE_PRESETS.find((p) => p.id === presetId);
-        if (!preset) return;
-        const newTrip = normalizeTrip(preset.build(state.homeBase));
-        state.trips.unshift(newTrip);
-        state.activeTripId = newTrip.id;
-        uiState.boardView = 'table';
-        commitState();
-        switchMobilePanel('board');
-        showToast(`Loaded Plan A–D template: ${newTrip.name}`, 'go');
-      },
       onUpdateTripField(field, value) {
         const trip = getActiveTrip();
         if (!trip) return;
@@ -528,17 +517,6 @@ function renderAll() {
           if (leg[field] !== parsed) {
             leg[field] = parsed;
             changed = true;
-          }
-          // Default blank J/W to 0 once Y is entered
-          if (field === 'openY' && parsed !== null) {
-            if (leg.openJ === null || leg.openJ === undefined) {
-              leg.openJ = 0;
-              changed = true;
-            }
-            if (leg.openW === null || leg.openW === undefined) {
-              leg.openW = 0;
-              changed = true;
-            }
           }
         } else if (field === 'standbyPosition') {
           const parsed = normalizeStandbyPosition(rawValue);
@@ -1102,7 +1080,7 @@ function wireEvents() {
     if (trip) toggleTripStatus(trip.id);
   });
 
-  // Shared trip creation helper (used by both Top-Bar + New Trip modal and inline Trip Portfolio form)
+  // Shared trip creation helper — always creates a clean, empty trip (zero fake legs, branches: [])
   function createAndOpenTrip({
     name = '',
     status = 'firm',
@@ -1110,8 +1088,7 @@ function wireEvents() {
     partySize = 1,
     homeBase = state.homeBase,
     targetWindow = '',
-    notes = '',
-    templateId = 'blank'
+    notes = ''
   }) {
     const cleanBase = homeBase === 'PAE' ? 'PAE' : 'SEA';
     const cleanStatus = status === 'loose' ? 'loose' : 'firm';
@@ -1124,22 +1101,14 @@ function wireEvents() {
       notes: String(notes || '').trim()
     };
 
-    const preset = templateId && templateId !== 'blank'
-      ? ROUTE_PRESETS.find((p) => p.id === templateId)
-      : null;
-
-    const rawTrip = preset
-      ? preset.build(cleanBase, overrides)
-      : createBlankTrip(cleanBase, overrides);
-
-    const trip = normalizeTrip(rawTrip);
+    const trip = normalizeTrip(createBlankTrip(cleanBase, overrides));
     state.trips.unshift(trip);
     state.activeTripId = trip.id;
     state.homeBase = cleanBase;
     uiState.boardView = 'table';
     commitState();
     switchMobilePanel('board');
-    showToast(`Created ${cleanStatus === 'loose' ? 'Watchlist' : 'Firm'} trip "${trip.name}"`, 'go');
+    showToast(`Created clean ${cleanStatus === 'loose' ? 'Watchlist' : 'Firm'} trip "${trip.name}"`, 'go');
     return trip;
   }
 
@@ -1157,8 +1126,7 @@ function wireEvents() {
       partySize: document.getElementById('new-trip-party').value,
       homeBase: document.getElementById('new-trip-base').value,
       targetWindow: document.getElementById('new-trip-window').value,
-      notes: document.getElementById('new-trip-notes').value,
-      templateId: document.getElementById('new-trip-template').value
+      notes: document.getElementById('new-trip-notes').value
     });
     document.getElementById('modal-new-trip')?.close();
   });
@@ -1244,12 +1212,19 @@ function wireEvents() {
     }
   });
 
-  document.getElementById('btn-reset-demo')?.addEventListener('click', () => {
-    if (!confirm('Reset all trips to default SEA/PAE domestic & Tokyo Plan A-D presets?')) return;
-    state = createDefaultState();
+  document.getElementById('btn-purge-samples')?.addEventListener('click', async () => {
+    const { removedCount, state: cleaned } = purgeLegacySampleTrips(state);
+    state = cleaned;
     commitState();
     openTripManagerModal(state, tripManagerHandlers);
-    showToast('Restored default presets.', 'go');
+    if (removedCount > 0) {
+      showToast(`Purged ${removedCount} legacy sample trip${removedCount === 1 ? '' : 's'}.`, 'go');
+      if (isSyncConfigured(syncConfig)) {
+        await handlePushSync({ silent: false });
+      }
+    } else {
+      showToast('No legacy sample trips found — your trip list is clean.', 'go');
+    }
   });
 
   // Board View Switcher
@@ -1364,8 +1339,8 @@ function wireEvents() {
       aircraft: document.getElementById('leg-aircraft').value.trim().toUpperCase(),
       priorityCode,
       passType: getPriorityMeta(priorityCode).label,
-      openJ: openJRaw !== null ? openJRaw : (openY !== null ? 0 : null),
-      openW: openWRaw !== null ? openWRaw : (openY !== null ? 0 : null),
+      openJ: openJRaw,
+      openW: openWRaw,
       openY,
       standby: normalizeNullableCount(document.getElementById('leg-standby').value),
       standbyPosition: normalizeStandbyPosition(document.getElementById('leg-standby-pos').value),

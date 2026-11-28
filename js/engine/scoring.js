@@ -114,6 +114,7 @@ export function formatDuration(mins) {
 }
 
 export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = null } = {}) {
+  const openY = normalizeNullableCount(leg.openY);
   const totalOpen = getLegTotalOpen(leg);
   const standby = normalizeNullableCount(leg.standby ?? leg.standbys);
   const party = Math.max(1, Number(partySize) || 1);
@@ -150,24 +151,24 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
       verdictLabel: 'CLEARED',
       awaitingLoads: false,
       score: 99,
-      ratio: totalOpen !== null && standby !== null ? Number((totalOpen / Math.max(1, standby + party)).toFixed(2)) : null,
-      netMargin: totalOpen !== null && standby !== null ? totalOpen - (standby + party) : null,
+      ratio: openY !== null && standby !== null ? Number((totalOpen / Math.max(1, standby + party)).toFixed(2)) : null,
+      netMargin: openY !== null && standby !== null ? totalOpen - (standby + party) : null,
       totalOpen,
       standby,
       standbyPosition,
       seatsNeeded: standbyPosition !== null ? standbyPosition + party - 1 : null,
-      cushion: totalOpen !== null && standbyPosition !== null ? totalOpen - (standbyPosition + party - 1) : null,
+      cushion: openY !== null && standbyPosition !== null ? totalOpen - (standbyPosition + party - 1) : null,
       priorityMeta,
       connCheck,
       reasons: ['Seat already cleared']
     };
   }
 
-  // Neutral AWAITING LOADS state when open seats or standby counts haven't been entered yet
-  if (totalOpen === null || (standby === null && standbyPosition === null)) {
+  // Strictly remain AWAITING LOADS until user explicitly enters BOTH openY and standbys
+  if (openY === null || standby === null) {
     const missingParts = [];
-    if (totalOpen === null) missingParts.push('open seats (Y)');
-    if (standby === null && standbyPosition === null) missingParts.push('standbys');
+    if (openY === null) missingParts.push('Main Y');
+    if (standby === null) missingParts.push('Standbys');
     reasons.push(`Enter ${missingParts.join(' & ')} to compute GO / NO-GO`);
     if (connCheck.warning) reasons.push(connCheck.warning);
     if (leg.isLastFlightOut) reasons.push('Last Flight Out flagged');
@@ -190,7 +191,7 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
     };
   }
 
-  const effectiveStandby = standby ?? Math.max(0, standbyPosition - 1);
+  const effectiveStandby = standby;
   const demand = effectiveStandby + party;
   const ratio = Number((totalOpen / Math.max(1, demand)).toFixed(2));
   const netMargin = totalOpen - demand;

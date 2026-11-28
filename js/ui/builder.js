@@ -4,7 +4,7 @@
  */
 
 import { HOME_BASES } from '../data/airports.js';
-import { ROUTE_PRESETS } from '../data/presets.js';
+import { CORRIDOR_SHORTCUTS } from '../data/presets.js';
 import { PLAN_SLOTS, PRIORITY_OPTIONS } from '../data/zedCarriers.js';
 import { normalizeDateISO } from './datePicker.js';
 import { normalizeStandbyPosition, normalizeNullableCount } from '../engine/scoring.js';
@@ -19,8 +19,6 @@ export function escapeHtml(str) {
 }
 
 export function renderBuilderPanel(container, state, activeTrip, handlers, discoveryState = null) {
-  const domesticPresets = ROUTE_PRESETS.filter((p) => p.category === 'domestic');
-  const intlPresets = ROUTE_PRESETS.filter((p) => p.category === 'international');
   const baseBadge = document.getElementById('builder-base-badge');
   if (baseBadge) baseBadge.textContent = `BASE: ${state.homeBase}`;
 
@@ -168,29 +166,23 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
       </div>
     </section>
 
-    <!-- QUICK-LOAD ROUTE TEMPLATES -->
-    <section class="section-card" aria-label="Quick-load route templates">
+    <!-- CORRIDOR SEARCH SHORTCUTS (LIVE AERODATABOX QUERY ONLY) -->
+    <section class="section-card" aria-label="Corridor search shortcuts">
       <h3 class="section-card__title">
-        <span>Quick-Load Route Templates</span>
-        <span class="mono muted">PLAN A–D</span>
+        <span>Corridor Search Shortcuts</span>
+        <span class="mono muted">LIVE QUERY</span>
       </h3>
-
-      <div class="preset-group-label">Domestic Hops (SEA / PAE)</div>
       <div class="preset-grid">
-        ${domesticPresets.map((p) => `
-          <button type="button" class="preset-btn" data-action="load-preset" data-preset-id="${p.id}">
-            <span class="preset-btn__route">${escapeHtml(p.label)}</span>
-            <span class="preset-btn__meta">${escapeHtml(p.shortMeta)}</span>
-          </button>
-        `).join('')}
-      </div>
-
-      <div class="preset-group-label">International Gateways (Tokyo)</div>
-      <div class="preset-grid">
-        ${intlPresets.map((p) => `
-          <button type="button" class="preset-btn ${p.wide ? 'preset-btn--wide' : ''}" data-action="load-preset" data-preset-id="${p.id}">
-            <span class="preset-btn__route">${escapeHtml(p.label)}</span>
-            <span class="preset-btn__meta">${escapeHtml(p.shortMeta)}</span>
+        ${CORRIDOR_SHORTCUTS.map((c) => `
+          <button
+            type="button"
+            class="preset-btn"
+            data-action="corridor-shortcut"
+            data-origin="${escapeHtml(c.origin)}"
+            data-dest="${escapeHtml(c.dest)}"
+          >
+            <span class="preset-btn__route">${escapeHtml(c.label)}</span>
+            <span class="preset-btn__meta">${escapeHtml(c.meta)}</span>
           </button>
         `).join('')}
       </div>
@@ -296,11 +288,11 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
           </div>
           <div class="field">
             <label class="field__label" for="ql-dep">Dep (LCL)</label>
-            <input id="ql-dep" name="dep" class="input input--mono" type="time" value="09:00" required />
+            <input id="ql-dep" name="dep" class="input input--mono" type="time" required />
           </div>
           <div class="field">
             <label class="field__label" for="ql-arr">Arr (LCL)</label>
-            <input id="ql-arr" name="arr" class="input input--mono" type="time" value="13:00" required />
+            <input id="ql-arr" name="arr" class="input input--mono" type="time" required />
           </div>
           <div class="field field--full">
             <label class="field__label" for="ql-priority">Priority / Boarding Code</label>
@@ -311,15 +303,15 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
           <div class="quick-load-row">
             <div class="field">
               <label class="field__label" for="ql-openY">Open Main Y</label>
-              <input id="ql-openY" name="openY" class="input input--mono" type="number" min="0" max="400" placeholder="—" />
+              <input id="ql-openY" name="openY" class="input input--mono" type="number" min="0" max="400" placeholder="Y" />
             </div>
             <div class="field">
               <label class="field__label" for="ql-standby">Standbys</label>
-              <input id="ql-standby" name="standby" class="input input--mono" type="number" min="0" max="200" placeholder="—" />
+              <input id="ql-standby" name="standby" class="input input--mono" type="number" min="0" max="200" placeholder="SB" />
             </div>
             <div class="field">
               <label class="field__label" for="ql-standby-pos">My Stby Pos</label>
-              <input id="ql-standby-pos" name="standbyPosition" class="input input--mono" type="number" min="1" step="1" placeholder="Optional" />
+              <input id="ql-standby-pos" name="standbyPosition" class="input input--mono" type="number" min="1" step="1" placeholder="Pos" />
             </div>
           </div>
           <div class="field field--full">
@@ -361,9 +353,19 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
     btn.addEventListener('click', () => handlers.onSelectBase(btn.dataset.base));
   });
 
-  // Wire preset template buttons
-  container.querySelectorAll('[data-action="load-preset"]').forEach((btn) => {
-    btn.addEventListener('click', () => handlers.onLoadPreset(btn.dataset.presetId));
+  // Wire corridor search shortcuts (populate Auto-Build Routes & query live AeroDataBox)
+  container.querySelectorAll('[data-action="corridor-shortcut"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const origin = btn.dataset.origin;
+      const dest = btn.dataset.dest;
+      const dateInput = container.querySelector('#rf-date');
+      const filterSelect = container.querySelector('#rf-filter');
+      const depDate = normalizeDateISO(dateInput?.value) || defaultDiscDate;
+      const carrierFilter = filterSelect?.value || defaultDiscFilter;
+      if (handlers.onDiscoverRoutes) {
+        handlers.onDiscoverRoutes({ origin, dest, depDate, carrierFilter });
+      }
+    });
   });
 
   // Wire full leg modal trigger
@@ -498,8 +500,8 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
         aircraft: String(fd.get('aircraft') || 'TBD').trim().toUpperCase(),
         priorityCode: String(fd.get('priorityCode') || 'EMP_METAL_HIGH'),
         passType: 'Own Metal',
-        openJ: openY !== null ? 0 : null,
-        openW: openY !== null ? 0 : null,
+        openJ: null,
+        openW: null,
         openY,
         standby,
         standbyPosition: normalizeStandbyPosition(fd.get('standbyPosition')),

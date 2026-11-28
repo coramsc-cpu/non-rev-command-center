@@ -463,10 +463,6 @@
             <input id="new-trip-window" class="input" type="text" placeholder="e.g. Mid-April, Memorial Day Weekend, Flexible Thu–Sun" />
           </div>
           <div class="field field--full">
-            <label class="field__label" for="new-trip-template">Starting Route Template</label>
-            <select id="new-trip-template" class="input-select"></select>
-          </div>
-          <div class="field field--full">
             <label class="field__label" for="new-trip-notes">Notes</label>
             <textarea id="new-trip-notes" class="input textarea" rows="2" placeholder="Hotel refund cutoff, alternate weekends, companion notes..."></textarea>
           </div>
@@ -503,7 +499,7 @@
             Import JSON
             <input id="input-import-json" type="file" accept="application/json" hidden />
           </label>
-          <button id="btn-reset-demo" class="btn btn--danger-ghost" type="button">Reset Default Presets</button>
+          <button id="btn-purge-samples" class="btn btn--danger-ghost" type="button" title="Remove any legacy seeded sample trips (DL 1024, AS 2180, etc.) and sync clean state to Gist">Purge Sample Trips</button>
         </div>
       </div>
       <div class="modal__footer">
