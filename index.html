@@ -122,10 +122,16 @@
     <!-- MAIN 2-PANEL COCKPIT GRID (FULL-WIDTH ROUTE BOARD + RIGHT WX/FAA PANEL) -->
     <main class="cockpit-grid" data-active-mobile-panel="board">
       <!-- MAIN PANEL: INTERACTIVE ROUTE TREE & STANDBY DECISION ENGINE -->
-      <section id="panel-board" class="cockpit-panel cockpit-panel--board" aria-label="Route Tree and Standby Decision Board">
+      <section id="panel-board" class="cockpit-panel cockpit-panel--board standby-engine-panel" aria-label="Route Tree and Standby Decision Board">
         <div class="panel-header panel-header--board">
           <div>
-            <h2 class="panel-title">MULTI-LEG ROUTE TREE &amp; STANDBY ENGINE</h2>
+            <div class="panel-title-row">
+              <h2 class="panel-title">MULTI-LEG ROUTE TREE &amp; STANDBY ENGINE</h2>
+              <span class="engine-live-pill" aria-label="Standby Engine Active">
+                <span class="engine-live-pill__dot" aria-hidden="true"></span>
+                <span>ENGINE ACTIVE</span>
+              </span>
+            </div>
             <p id="board-trip-subtitle" class="panel-subtitle">Plan A–D fallback routing, load calculator &amp; bottleneck score</p>
           </div>
           <div class="board-header-controls">

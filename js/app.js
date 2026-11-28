@@ -685,8 +685,11 @@ function renderAll() {
 
     // Restore focus cleanly if the user was typing/tabbing inside an inline input
     if (focusState) {
+      const posSelector = focusState.posIndex !== null && focusState.posIndex !== undefined
+        ? `[data-pos-index="${focusState.posIndex}"]`
+        : '';
       const targetInput = boardEl.querySelector?.(
-        `[data-inline-leg="${focusState.legId}"][data-inline-field="${focusState.field}"]`
+        `[data-inline-leg="${focusState.legId}"][data-inline-field="${focusState.field}"]${posSelector}`
       );
       if (targetInput && typeof targetInput.focus === 'function') {
         targetInput.focus({ preventScroll: true });
@@ -1048,7 +1051,8 @@ function openAddLeg(branchName = null, slotCode = 'A', seq = 1, originOverride =
     defaultSeq: seq || 1,
     defaultOrigin: originOverride || state.homeBase,
     defaultDate: trip.date || '',
-    existingBranches: branches
+    existingBranches: branches,
+    partySize: trip.partySize || 1
   });
 }
 
@@ -2263,6 +2267,7 @@ function wireEvents() {
       document.getElementById('new-trip-start-date')?.value
     );
     const holder = document.createElement('div');
+    const currentParty = Math.max(1, Math.min(8, parseInt(document.getElementById('new-trip-party')?.value, 10) || 1));
     holder.innerHTML = createExtraLegCardHtml({
       legNumber: nextLegNum,
       role: 'connecting',
@@ -2270,10 +2275,18 @@ function wireEvents() {
       defaultDepDate: prevDate,
       defaultOrigin: prevDest,
       defaultDest: '',
-      removable: true
+      removable: true,
+      partySize: currentParty
     });
     const newCard = holder.firstElementChild;
     if (newCard) extraWrap.appendChild(newCard);
+  });
+
+  // Dynamically re-render P1..PN standby position inputs when Party Size changes in New Trip modal
+  ['input', 'change'].forEach((evtName) => {
+    document.getElementById('new-trip-party')?.addEventListener(evtName, (e) => {
+      syncNewTripModalPartyPositions(e.target.value);
+    });
   });
 
   const extraLegsContainer = document.getElementById('new-trip-extra-legs');
@@ -2457,7 +2470,13 @@ function wireEvents() {
         openW: normalizeNullableCount(document.getElementById('new-trip-open-w')?.value),
         openY: normalizeNullableCount(document.getElementById('new-trip-open-y')?.value),
         standby: normalizeNullableCount(document.getElementById('new-trip-standby')?.value),
-        standbyPosition: normalizeStandbyPosition(document.getElementById('new-trip-standby-pos')?.value),
+        ...(() => {
+          const standbyPositions = readGroupStandbyPositions(document.getElementById('new-trip-standby-pos-wrap'));
+          return {
+            standbyPositions,
+            standbyPosition: syncLegacyStandbyPosition(standbyPositions)
+          };
+        })(),
         connectMin: null,
         terminalNote: '',
         isLastFlightOut: false,
@@ -2521,7 +2540,13 @@ function wireEvents() {
           openW: null,
           openY: normalizeNullableCount(gf('openY')),
           standby: normalizeNullableCount(gf('standby')),
-          standbyPosition: normalizeStandbyPosition(gf('standbyPosition')),
+          ...(() => {
+            const standbyPositions = readGroupStandbyPositions(card.querySelector('[data-extra-pos-wrap]'));
+            return {
+              standbyPositions,
+              standbyPosition: syncLegacyStandbyPosition(standbyPositions)
+            };
+          })(),
           connectMin: null,
           terminalNote: '',
           isLastFlightOut: false,
@@ -2809,7 +2834,13 @@ function wireEvents() {
       openW: openWRaw,
       openY,
       standby: normalizeNullableCount(document.getElementById('leg-standby').value),
-      standbyPosition: normalizeStandbyPosition(document.getElementById('leg-standby-pos').value),
+      ...(() => {
+        const standbyPositions = readGroupStandbyPositions(document.getElementById('leg-standby-pos-wrap'));
+        return {
+          standbyPositions,
+          standbyPosition: syncLegacyStandbyPosition(standbyPositions)
+        };
+      })(),
       connectMin: connRaw === '' ? null : Math.max(0, Number(connRaw)),
       status: document.getElementById('leg-status').value,
       terminalNote: document.getElementById('leg-terminal-note').value.trim(),

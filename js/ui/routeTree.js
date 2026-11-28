@@ -544,7 +544,7 @@ function renderWindowRiskStrip(leg, airportStates) {
   `;
 }
 
-function renderTreeView(branches, trip, airportStates, activeBottleneckId, verifyingLegId = null, expandedScoreLegId = null) {
+function renderTreeView(branches, trip, airportStates, activeBottleneckId, verifyingLegId = null, expandedScoreLegId = null, bestGoBranchName = null) {
   if (!branches.length) {
     return `
       <div class="empty-state">
@@ -564,11 +564,13 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId, verif
       ${branches.map((branch) => {
         const vCls = verdictClass(branch.verdict);
         const isPlanA = branch.planSlot === 'A';
+        const isBestPath = Boolean(bestGoBranchName && branch.name === bestGoBranchName);
         return `
-          <article class="tree-branch ${isPlanA ? 'tree-branch--primary' : ''}">
+          <article class="tree-branch ${isPlanA ? 'tree-branch--primary' : ''} ${isBestPath ? 'tree-branch--best-path' : ''}">
             <div class="tree-branch__header">
               <div class="tree-branch__left">
                 <span class="plan-tag plan-tag--${branch.planSlot}">PLAN ${branch.planSlot}</span>
+                ${isBestPath ? '<span class="best-path-pill" title="Highest-scoring GO route branch">★ BEST PATH</span>' : ''}
                 <span class="badge badge--${vCls}">${formatVerdictBadgeText(branch.verdict, branch.score)}</span>
                 <span class="tree-branch__name">${escapeHtml(branch.name)}</span>
                 ${branch.hasLastFlightOut ? '<span class="badge badge--caution" title="Contains Last Flight Out leg">LFO RISK</span>' : ''}
@@ -805,7 +807,7 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId, verif
   `;
 }
 
-function renderTableView(branches, trip, airportStates, verifyingLegId = null, expandedScoreLegId = null) {
+function renderTableView(branches, trip, airportStates, verifyingLegId = null, expandedScoreLegId = null, bestGoBranchName = null) {
   const rows = [];
   for (const branch of branches) {
     branch.legs.forEach((item, idx) => {
@@ -863,12 +865,14 @@ function renderTableView(branches, trip, airportStates, verifyingLegId = null, e
             const roleBadge = renderLegRoleBadge(leg, legIndexInBranch, trip?.tripType);
             const isReturnRow = ev.connCheck.status === 'RETURN';
             const isScoreExpanded = expandedScoreLegId === leg.id && ev.score !== null && ev.score !== undefined;
+            const isBestPath = Boolean(bestGoBranchName && branch.name === bestGoBranchName);
             return `
-              <tr class="flight-strip flight-strip--plan-${escapeHtml(branch.planSlot)} flight-strip--${vCls}" data-leg-row="${leg.id}">
+              <tr class="flight-strip flight-strip--plan-${escapeHtml(branch.planSlot)} flight-strip--${vCls} ${isBestPath ? 'flight-strip--best-path' : ''}" data-leg-row="${leg.id}">
                 <td data-label="Plan / Verdict" class="flight-strip__plan-cell">
                   <div class="tbl-verdict-cell">
                     <div class="tbl-plan-row">
                       <span class="plan-tag plan-tag--${branch.planSlot}">PLAN ${branch.planSlot}</span>
+                      ${isBestPath ? '<span class="best-path-pill" title="Highest-scoring GO route branch">★ BEST PATH</span>' : ''}
                       ${roleBadge}
                     </div>
                     ${ev.score !== null && ev.score !== undefined
@@ -1065,6 +1069,9 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
 
   const hasHeroScore = evaluation.overallScore !== null && evaluation.overallScore !== undefined;
   const heroBreakdownHtml = uiState.heroBreakdownOpen && hasHeroScore ? renderHeroScoreBreakdown(evaluation) : '';
+  const bestGoBranchName = evaluation.bestBranch && evaluation.bestBranch.verdict === 'GO'
+    ? evaluation.bestBranch.name
+    : null;
 
   container.innerHTML = `
     <div class="decision-banner decision-banner--${overallCls}" role="status" aria-live="polite">
@@ -1194,8 +1201,8 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
     ${renderRatioKeyDrawer(Boolean(uiState.ratioKeyOpen))}
 
     ${uiState.boardView === 'table'
-      ? renderTableView(filteredBranches, activeTrip, state.airportStates, uiState.verifyingLegId || null, uiState.expandedScoreLegId || null)
-      : renderTreeView(filteredBranches, activeTrip, state.airportStates, bn?.leg?.id || null, uiState.verifyingLegId || null, uiState.expandedScoreLegId || null)
+      ? renderTableView(filteredBranches, activeTrip, state.airportStates, uiState.verifyingLegId || null, uiState.expandedScoreLegId || null, bestGoBranchName)
+      : renderTreeView(filteredBranches, activeTrip, state.airportStates, bn?.leg?.id || null, uiState.verifyingLegId || null, uiState.expandedScoreLegId || null, bestGoBranchName)
     }
   `;
 
