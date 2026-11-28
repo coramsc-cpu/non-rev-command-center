@@ -109,13 +109,9 @@
 
     <!-- MOBILE PANEL SWITCHER (VISIBLE ON NARROW VIEWPORTS) -->
     <nav class="mobile-nav" aria-label="Dashboard panels">
-      <button class="mobile-nav__btn" data-panel="builder" type="button">
-        <span class="mobile-nav__icon" aria-hidden="true">✈</span>
-        <span>Builder</span>
-      </button>
       <button class="mobile-nav__btn is-active" data-panel="board" type="button">
         <span class="mobile-nav__icon" aria-hidden="true">◎</span>
-        <span>Route Tree</span>
+        <span>Flights &amp; Loads</span>
       </button>
       <button class="mobile-nav__btn" data-panel="risk" type="button">
         <span class="mobile-nav__icon" aria-hidden="true">⚡</span>
@@ -123,25 +119,9 @@
       </button>
     </nav>
 
-    <!-- MAIN 3-PANEL COCKPIT GRID -->
+    <!-- MAIN 2-PANEL COCKPIT GRID (FULL-WIDTH ROUTE BOARD + RIGHT WX/FAA PANEL) -->
     <main class="cockpit-grid" data-active-mobile-panel="board">
-      <!-- LEFT / TOP PANEL: TRIP & ROUTE BUILDER -->
-      <aside id="panel-builder" class="cockpit-panel cockpit-panel--builder" aria-label="Trip and Route Builder">
-        <div class="panel-header">
-          <div>
-            <h2 class="panel-title">ROUTE DISCOVERY &amp; TRIP</h2>
-            <p class="panel-subtitle">Auto-build routes &amp; active trip profile</p>
-          </div>
-          <div class="panel-header__right">
-            <button id="btn-schedule-api" class="btn btn--ghost btn--xs" type="button" title="Configure AeroDataBox RapidAPI or fallback Schedule API key">
-              ⚙ Schedule API
-            </button>
-          </div>
-        </div>
-        <div id="builder-content" class="panel-body"></div>
-      </aside>
-
-      <!-- CENTER PANEL: INTERACTIVE ROUTE TREE & STANDBY DECISION ENGINE -->
+      <!-- MAIN PANEL: INTERACTIVE ROUTE TREE & STANDBY DECISION ENGINE -->
       <section id="panel-board" class="cockpit-panel cockpit-panel--board" aria-label="Route Tree and Standby Decision Board">
         <div class="panel-header panel-header--board">
           <div>
@@ -149,6 +129,20 @@
             <p id="board-trip-subtitle" class="panel-subtitle">Plan A–D fallback routing, load calculator &amp; bottleneck score</p>
           </div>
           <div class="board-header-controls">
+            <button id="btn-open-auto-build" class="btn btn--sm btn--autobuild" type="button" title="Scan AeroDataBox for nonstop & 1-stop connecting routes (Origin → Dest)">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7"/>
+                <path d="M21 21l-4.35-4.35"/>
+              </svg>
+              <span>Auto-Build Routes</span>
+              <span id="autobuild-key-pill" class="autobuild-pill-tag">ADB</span>
+            </button>
+            <button id="btn-schedule-api" class="btn btn--ghost btn--xs btn--icon-compact" type="button" title="Configure AeroDataBox RapidAPI or fallback Schedule API key" aria-label="Schedule API settings">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3"/>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+              </svg>
+            </button>
             <div class="segmented" role="group" aria-label="Board view mode">
               <button id="view-mode-table" class="segmented__btn is-active" type="button" data-view="table">Load Table</button>
               <button id="view-mode-tree" class="segmented__btn" type="button" data-view="tree">Route Tree</button>
@@ -752,6 +746,80 @@
           <button type="button" class="btn btn--subtle" data-close-modal="modal-schedule-api">Cancel</button>
           <button type="submit" class="btn btn--primary">Save Schedule API</button>
         </div>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: AUTO-BUILD ROUTES (AERODATABOX DISCOVERY) -->
+  <dialog id="modal-auto-build" class="modal modal--wide" aria-labelledby="modal-auto-build-title">
+    <div class="modal__card">
+      <div class="modal__header">
+        <div>
+          <h3 id="modal-auto-build-title" class="modal__title">Auto-Build Routes (Origin → Dest)</h3>
+          <p class="modal__subtitle">Scan live AeroDataBox schedules for nonstop (Plan A) and legal 1-stop connecting options (Plans B–D).</p>
+        </div>
+        <button type="button" class="btn btn--ghost btn--icon modal-close" data-close-modal="modal-auto-build" aria-label="Close">✕</button>
+      </div>
+      <div id="auto-build-content" class="modal__body"></div>
+    </div>
+  </dialog>
+
+  <!-- MODAL: EDIT ACTIVE TRIP DETAILS -->
+  <dialog id="modal-edit-trip" class="modal" aria-labelledby="modal-edit-trip-title">
+    <form class="modal__card" id="edit-trip-form">
+      <div class="modal__header">
+        <div>
+          <h3 id="modal-edit-trip-title" class="modal__title">Edit Trip Details</h3>
+          <p class="modal__subtitle">Update trip title, structure, dates, party size, or strategy notes.</p>
+        </div>
+        <button type="button" class="btn btn--ghost btn--icon modal-close" data-close-modal="modal-edit-trip" aria-label="Close">✕</button>
+      </div>
+      <div class="modal__body">
+        <div class="form-grid form-grid--2">
+          <div class="field field--full">
+            <label class="field__label" for="edit-trip-name">Trip Title</label>
+            <input id="edit-trip-name" class="input" type="text" required />
+          </div>
+          <div class="field">
+            <label class="field__label" for="edit-trip-type">Trip Structure</label>
+            <select id="edit-trip-type" class="input-select">
+              <option value="direct">Direct (1-Way)</option>
+              <option value="multileg">Multi-Leg / Connecting</option>
+              <option value="roundtrip">Round-Trip ⇄</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="field__label" for="edit-trip-status">Planning Status</label>
+            <select id="edit-trip-status" class="input-select">
+              <option value="firm">Firm / Listed</option>
+              <option value="loose">Loose / Watchlist</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="field__label" for="edit-trip-party">Party Size</label>
+            <input id="edit-trip-party" class="input input--mono" type="number" min="1" max="8" value="1" />
+          </div>
+          <div class="field">
+            <label class="field__label" for="edit-trip-start-date">Start Date</label>
+            <input id="edit-trip-start-date" class="input input--mono input--date" type="date" />
+          </div>
+          <div class="field" id="edit-trip-return-wrap" style="display:none;">
+            <label class="field__label" for="edit-trip-return-date">Return Date</label>
+            <input id="edit-trip-return-date" class="input input--mono input--date" type="date" />
+          </div>
+          <div class="field field--full">
+            <label class="field__label" for="edit-trip-window">Target Window <span class="muted">(optional)</span></label>
+            <input id="edit-trip-window" class="input" type="text" placeholder="e.g. Spring Break, Flexible Thu–Sun" />
+          </div>
+          <div class="field field--full">
+            <label class="field__label" for="edit-trip-notes">Trip Strategy &amp; Backup Notes</label>
+            <textarea id="edit-trip-notes" class="input textarea" rows="3" placeholder="Hotel cancel cutoff, alternate dates, parking at PAE vs SEA..."></textarea>
+          </div>
+        </div>
+      </div>
+      <div class="modal__footer">
+        <button type="button" class="btn btn--subtle" data-close-modal="modal-edit-trip">Cancel</button>
+        <button type="submit" class="btn btn--primary">Save Trip</button>
       </div>
     </form>
   </dialog>

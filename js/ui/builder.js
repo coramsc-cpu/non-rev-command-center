@@ -1,6 +1,6 @@
 /**
- * Left / Top Panel: Trip Builder
- * Auto-Build Routes discovery and Active Trip Profile management.
+ * On-Demand Auto-Build Routes Modal Renderer (AeroDataBox Origin → Dest Discovery).
+ * Works identically on desktop and mobile inside #modal-auto-build.
  */
 
 import { normalizeDateISO } from './datePicker.js';
@@ -45,7 +45,7 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
     <section class="section-card section-card--discover" aria-label="Auto-Build Routes Discovery">
       <h3 class="section-card__title">
         <span>Auto-Build Routes (Origin → Dest)</span>
-        <span class="badge ${state.rapidApiKey ? 'badge--go' : 'badge--neutral'}">${state.rapidApiKey ? 'AERODATABOX' : 'ADD KEY'}</span>
+        <span class="badge ${state.rapidApiKey ? 'badge--go' : 'badge--neutral'}">${state.rapidApiKey ? 'AERODATABOX READY' : 'ADD RAPIDAPI KEY'}</span>
       </h3>
       <form id="route-finder-form" class="form-grid form-grid--2">
         <div class="field">
@@ -132,67 +132,6 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
         </div>
       ` : ''}
     </section>
-
-    <!-- ACTIVE TRIP PARAMETERS -->
-    ${activeTrip ? `
-      <section class="section-card" aria-label="Active trip parameters">
-        <h3 class="section-card__title">
-          <span>Active Trip Profile</span>
-          <span class="mono muted">${activeTrip.legs.length} LEG${activeTrip.legs.length === 1 ? '' : 'S'}</span>
-        </h3>
-        <div class="form-grid form-grid--2">
-          <div class="field field--full">
-            <label class="field__label" for="trip-name-input">Trip Title</label>
-            <input id="trip-name-input" class="input" type="text" value="${escapeHtml(activeTrip.name)}" data-trip-field="name" />
-          </div>
-          <div class="field">
-            <label class="field__label" for="trip-type-input">Trip Structure</label>
-            <select id="trip-type-input" class="input-select" data-trip-field="tripType">
-              <option value="direct" ${(activeTrip.tripType || 'direct') === 'direct' ? 'selected' : ''}>Direct (1-Way)</option>
-              <option value="multileg" ${activeTrip.tripType === 'multileg' ? 'selected' : ''}>Multi-Leg / Connecting</option>
-              <option value="roundtrip" ${activeTrip.tripType === 'roundtrip' ? 'selected' : ''}>Round-Trip ⇄</option>
-            </select>
-          </div>
-          <div class="field">
-            <label class="field__label" for="trip-status-input">Planning Status</label>
-            <select id="trip-status-input" class="input-select" data-trip-field="status">
-              <option value="firm" ${(activeTrip.status || 'firm') === 'firm' ? 'selected' : ''}>Firm / Listed</option>
-              <option value="loose" ${activeTrip.status === 'loose' ? 'selected' : ''}>Loose / Watchlist</option>
-            </select>
-          </div>
-          <div class="field">
-            <label class="field__label" for="trip-party-input">Party Size</label>
-            <input id="trip-party-input" class="input input--mono" type="number" min="1" max="8" value="${Number(activeTrip.partySize) || 1}" data-trip-field="partySize" />
-          </div>
-          <div class="field">
-            <label class="field__label" for="trip-date-input">Start Date</label>
-            <input id="trip-date-input" class="input input--mono input--date" type="date" value="${escapeHtml(normalizeDateISO(activeTrip.startDate || activeTrip.date))}" data-trip-field="startDate" />
-          </div>
-          ${activeTrip.tripType === 'roundtrip' ? `
-            <div class="field">
-              <label class="field__label" for="trip-return-date-input">Return Date</label>
-              <input id="trip-return-date-input" class="input input--mono input--date" type="date" value="${escapeHtml(normalizeDateISO(activeTrip.returnDate))}" data-trip-field="returnDate" />
-            </div>
-          ` : ''}
-          <div class="field ${activeTrip.tripType === 'roundtrip' ? '' : 'field--full'}">
-            <label class="field__label" for="trip-window-input">Target Window</label>
-            <input id="trip-window-input" class="input" type="text" value="${escapeHtml(activeTrip.targetWindow || '')}" placeholder="e.g. Spring Break" data-trip-field="targetWindow" />
-          </div>
-          <div class="field field--full">
-            <label class="field__label" for="trip-notes-input">Trip Strategy &amp; Backup Notes</label>
-            <textarea id="trip-notes-input" class="input textarea" rows="2" data-trip-field="notes" placeholder="Hotel cancel cutoff, alternate dates, parking at PAE vs SEA...">${escapeHtml(activeTrip.notes || '')}</textarea>
-          </div>
-        </div>
-        <div class="trip-profile-footer">
-          <button type="button" class="btn btn--subtle btn--xs" data-action="open-new-trip-from-builder">
-            + New Trip
-          </button>
-          <button type="button" class="btn btn--danger-ghost btn--xs" data-action="delete-active-trip" data-trip-id="${escapeHtml(activeTrip.id)}" title="Delete this trip">
-            Delete Trip
-          </button>
-        </div>
-      </section>
-    ` : ''}
   `;
 
   // Wire Auto-Build Routes Discovery form & apply button
@@ -219,44 +158,5 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
     if (handlers.onApplyDiscoveredRoutes) {
       handlers.onApplyDiscoveredRoutes(checkedIds);
     }
-  });
-
-  container.querySelector('[data-action="open-new-trip-from-builder"]')?.addEventListener('click', () => {
-    if (handlers.onOpenNewTrip) handlers.onOpenNewTrip();
-  });
-
-  // 2-tap safe Delete Trip button in Active Trip Profile
-  const deleteTripBtn = container.querySelector('[data-action="delete-active-trip"]');
-  if (deleteTripBtn && handlers.onDeleteTrip) {
-    deleteTripBtn.addEventListener('click', () => {
-      if (deleteTripBtn.dataset.confirmArmed === '1') {
-        handlers.onDeleteTrip(deleteTripBtn.dataset.tripId);
-        return;
-      }
-      deleteTripBtn.dataset.confirmArmed = '1';
-      deleteTripBtn.textContent = 'Confirm Delete?';
-      deleteTripBtn.classList.add('is-armed');
-      setTimeout(() => {
-        if (deleteTripBtn.dataset.confirmArmed === '1') {
-          deleteTripBtn.dataset.confirmArmed = '0';
-          deleteTripBtn.textContent = 'Delete Trip';
-          deleteTripBtn.classList.remove('is-armed');
-        }
-      }, 4000);
-    });
-  }
-
-  // Wire trip metadata inputs
-  container.querySelectorAll('[data-trip-field]').forEach((input) => {
-    const field = input.dataset.tripField;
-    const evt = ['partySize', 'date', 'startDate', 'returnDate', 'status', 'tripType'].includes(field) ? 'change' : 'blur';
-    input.addEventListener(evt, () => {
-      const value = field === 'partySize'
-        ? Math.max(1, parseInt(input.value, 10) || 1)
-        : (field === 'date' || field === 'startDate' || field === 'returnDate')
-          ? normalizeDateISO(input.value)
-          : input.value;
-      handlers.onUpdateTripField(field, value);
-    });
   });
 }

@@ -64,6 +64,9 @@ import {
   updateSyncModalDiagnostic,
   openLegModal,
   openTripManagerModal,
+  openAutoBuildModal,
+  closeAutoBuildModal,
+  openEditTripModal,
   isDefaultBranchPlaceholder,
   renderLookupSegmentPicker,
   renderRouteFlightPicker,
@@ -447,12 +450,19 @@ function renderAll() {
     });
   }
 
-  const builderEl = document.getElementById('builder-content');
+  const autoBuildEl = document.getElementById('auto-build-content');
   const boardEl = document.getElementById('board-content');
   const riskEl = document.getElementById('risk-content');
 
-  if (builderEl) {
-    renderBuilderPanel(builderEl, state, activeTrip, {
+  const autoBuildKeyPill = document.getElementById('autobuild-key-pill');
+  if (autoBuildKeyPill) {
+    const hasKey = Boolean((scheduleApiConfig.rapidApiKey || state.rapidApiKey || '').trim());
+    autoBuildKeyPill.textContent = hasKey ? 'ADB' : 'KEY';
+    autoBuildKeyPill.classList.toggle('autobuild-pill-tag--missing', !hasKey);
+  }
+
+  if (autoBuildEl) {
+    renderBuilderPanel(autoBuildEl, state, activeTrip, {
       onDiscoverRoutes(params) {
         handleDiscoverRoutes(params);
       },
@@ -460,48 +470,8 @@ function renderAll() {
         handleApplyDiscoveredRoutes(selectedIds);
       },
       onOpenScheduleApi() {
+        closeAutoBuildModal();
         openScheduleApiModal(scheduleApiConfig, Object.keys(state.learnedSchedules || {}).length);
-      },
-      onOpenNewTrip() {
-        openNewTripModal(state.homeBase);
-      },
-      onDeleteTrip(tripId) {
-        deleteTripById(tripId);
-      },
-      onUpdateTripField(field, value) {
-        const trip = getActiveTrip();
-        if (!trip) return;
-        if (field === 'startDate' || field === 'date') {
-          const norm = normalizeDateISO(value);
-          if (trip.startDate === norm && trip.date === norm) return;
-          trip.startDate = norm;
-          trip.date = norm;
-          commitState();
-          return;
-        }
-        if (field === 'tripType') {
-          const norm = normalizeTripType(value);
-          if (trip.tripType === norm) return;
-          trip.tripType = norm;
-          if (norm === 'roundtrip' && !trip.returnDate) {
-            const baseDate = normalizeDateISO(trip.startDate || trip.date);
-            trip.returnDate = baseDate ? addDaysISO(baseDate, 3) : '';
-          } else if (norm !== 'roundtrip') {
-            trip.returnDate = '';
-          }
-          commitState();
-          return;
-        }
-        if (field === 'returnDate') {
-          const norm = normalizeDateISO(value);
-          if (trip.returnDate === norm) return;
-          trip.returnDate = norm;
-          commitState();
-          return;
-        }
-        if (trip[field] === value) return;
-        trip[field] = value;
-        commitState();
       }
     }, discoveryState);
   }
@@ -521,6 +491,13 @@ function renderAll() {
       onCycleTripType() {
         const trip = getActiveTrip();
         if (trip) cycleTripType(trip.id);
+      },
+      onOpenEditTripModal() {
+        const trip = getActiveTrip();
+        if (trip) openEditTripModal(trip);
+      },
+      onDeleteTrip(tripId) {
+        deleteTripById(tripId);
       },
       onVerifyLeg(legId) {
         handleVerifyManualLeg(legId);
@@ -777,6 +754,7 @@ function handleApplyDiscoveredRoutes(selectedIds = []) {
   }
 
   uiState.boardView = 'table';
+  closeAutoBuildModal();
   commitState();
   switchMobilePanel('board');
   showToast(`Loaded ${Math.min(4, selected.length)} route plan(s) into Plans A–D (enter Open/Stby counts in Load Table).`, 'go');
@@ -1246,6 +1224,58 @@ function wireEvents() {
     const showing = keyInput.type === 'text';
     keyInput.type = showing ? 'password' : 'text';
     toggleBtn.textContent = showing ? 'Show' : 'Hide';
+  });
+
+  // Auto-Build Routes Modal Trigger
+  document.getElementById('btn-open-auto-build')?.addEventListener('click', () => {
+    const active = getActiveTrip();
+    if (!discoveryState.origin) discoveryState.origin = state.homeBase || 'SEA';
+    if (!discoveryState.depDate && active) {
+      discoveryState.depDate = normalizeDateISO(active.startDate || active.date);
+    }
+    renderAll();
+    openAutoBuildModal();
+  });
+
+  // Edit Active Trip Modal (Title, Structure, Dates, Party, Strategy Notes)
+  document.getElementById('edit-trip-type')?.addEventListener('change', (e) => {
+    const isRt = normalizeTripType(e.target.value) === 'roundtrip';
+    const retWrap = document.getElementById('edit-trip-return-wrap');
+    const retInput = document.getElementById('edit-trip-return-date');
+    if (retWrap) retWrap.style.display = isRt ? '' : 'none';
+    if (isRt && retInput && !retInput.value) {
+      const startVal = normalizeDateISO(document.getElementById('edit-trip-start-date')?.value);
+      if (startVal) retInput.value = addDaysISO(startVal, 3);
+    }
+  });
+
+  document.getElementById('edit-trip-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const trip = getActiveTrip();
+    if (!trip) return;
+    const nextName = String(document.getElementById('edit-trip-name')?.value || '').trim();
+    const nextType = normalizeTripType(document.getElementById('edit-trip-type')?.value);
+    const nextStatus = document.getElementById('edit-trip-status')?.value === 'loose' ? 'loose' : 'firm';
+    const nextParty = Math.max(1, parseInt(document.getElementById('edit-trip-party')?.value, 10) || 1);
+    const nextStart = normalizeDateISO(document.getElementById('edit-trip-start-date')?.value);
+    const nextReturn = nextType === 'roundtrip'
+      ? normalizeDateISO(document.getElementById('edit-trip-return-date')?.value)
+      : '';
+    const nextWindow = String(document.getElementById('edit-trip-window')?.value || '').trim();
+    const nextNotes = String(document.getElementById('edit-trip-notes')?.value || '').trim();
+
+    if (nextName) trip.name = nextName;
+    trip.tripType = nextType;
+    trip.status = nextStatus;
+    trip.partySize = nextParty;
+    trip.startDate = nextStart;
+    trip.date = nextStart;
+    trip.returnDate = nextReturn;
+    trip.targetWindow = nextWindow;
+    trip.notes = nextNotes;
+    commitState();
+    document.getElementById('modal-edit-trip')?.close();
+    showToast(`Saved trip "${trip.name}".`, 'go');
   });
 
   // Schedule API & RapidAPI Settings Modal

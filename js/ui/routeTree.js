@@ -756,7 +756,7 @@ function renderTableView(branches, trip, airportStates, verifyingLegId = null, e
     return `
       <div class="empty-state">
         <p><strong>No flights in this trip yet.</strong></p>
-        <p class="muted">Use <strong>Auto-Build Routes (Origin → Dest)</strong> in the left builder or click <strong>+ Add Leg</strong> to add verified live flights.</p>
+        <p class="muted">Click <strong>Auto-Build Routes</strong> above or <strong>+ Add Leg</strong> to add verified live flights.</p>
       </div>
     `;
   }
@@ -1016,8 +1016,28 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
             ${escapeHtml(typeMeta.label)}
           </button>
           ${renderTripVerificationBadge(activeTrip)}
+          <div class="hero-trip-actions">
+            <button
+              type="button"
+              class="btn btn--subtle btn--xs"
+              data-action="edit-active-trip"
+              title="Edit trip title, structure, dates & strategy notes"
+            >
+              Edit
+            </button>
+            <button
+              type="button"
+              class="btn btn--danger-ghost btn--xs"
+              data-action="delete-active-trip"
+              data-trip-id="${escapeHtml(activeTrip.id)}"
+              title="Delete this trip (click twice to confirm)"
+            >
+              Delete
+            </button>
+          </div>
         </div>
         <p class="decision-summary__meta">${escapeHtml(evaluation.summary)}</p>
+        ${activeTrip.notes ? `<div class="hero-trip-notes">${escapeHtml(activeTrip.notes)}</div>` : ''}
         ${bn ? `
           <div class="bottleneck-strip">
             <span class="bottleneck-strip__label">
@@ -1108,6 +1128,30 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
   container.querySelector('[data-action="cycle-trip-type"]')?.addEventListener('click', () => {
     if (handlers.onCycleTripType) handlers.onCycleTripType();
   });
+
+  container.querySelector('[data-action="edit-active-trip"]')?.addEventListener('click', () => {
+    if (handlers.onOpenEditTripModal) handlers.onOpenEditTripModal();
+  });
+
+  const heroDeleteBtn = container.querySelector('[data-action="delete-active-trip"]');
+  if (heroDeleteBtn && handlers.onDeleteTrip) {
+    heroDeleteBtn.addEventListener('click', () => {
+      if (heroDeleteBtn.dataset.confirmArmed === '1') {
+        handlers.onDeleteTrip(heroDeleteBtn.dataset.tripId);
+        return;
+      }
+      heroDeleteBtn.dataset.confirmArmed = '1';
+      heroDeleteBtn.textContent = 'Confirm Delete?';
+      heroDeleteBtn.classList.add('is-armed');
+      setTimeout(() => {
+        if (heroDeleteBtn.dataset.confirmArmed === '1') {
+          heroDeleteBtn.dataset.confirmArmed = '0';
+          heroDeleteBtn.textContent = 'Delete';
+          heroDeleteBtn.classList.remove('is-armed');
+        }
+      }, 4000);
+    });
+  }
 
   container.querySelectorAll('[data-action="verify-leg"]').forEach((btn) => {
     btn.addEventListener('click', () => {

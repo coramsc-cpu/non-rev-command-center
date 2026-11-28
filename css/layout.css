@@ -172,10 +172,10 @@
   color: var(--cyan);
 }
 
-/* ===== 3-PANEL COCKPIT GRID ===== */
+/* ===== 2-PANEL COCKPIT GRID (MAIN ROUTE BOARD + RIGHT AIRPORT/WX PANEL) ===== */
 .cockpit-grid {
   display: grid;
-  grid-template-columns: 310px minmax(0, 1fr) 320px;
+  grid-template-columns: minmax(0, 1fr) 340px;
   gap: 12px;
   padding: 12px 14px 18px;
   flex: 1;
@@ -243,7 +243,7 @@
 /* Wide desktop screens: independent scrolling panels for full-cockpit feel */
 @media (min-width: 1280px) {
   .cockpit-grid {
-    grid-template-columns: 310px minmax(0, 1fr) 320px;
+    grid-template-columns: minmax(0, 1fr) 340px;
     height: calc(100dvh - var(--status-bar-height) - 46px);
     overflow: hidden;
   }
@@ -258,14 +258,10 @@
   }
 }
 
-/* Tablet / Medium Laptop (860px - 1279px): 2-column top + full-width bottom */
+/* Tablet / Medium Laptop (860px - 1279px): crisp 2-column split */
 @media (max-width: 1279px) and (min-width: 860px) {
   .cockpit-grid {
-    grid-template-columns: 330px minmax(0, 1fr);
-  }
-
-  .cockpit-panel--risk {
-    grid-column: 1 / -1;
+    grid-template-columns: minmax(0, 1fr) 310px;
   }
 }
 
@@ -322,7 +318,6 @@
     border-radius: var(--radius-md);
   }
 
-  .cockpit-grid[data-active-mobile-panel="builder"] .cockpit-panel--builder,
   .cockpit-grid[data-active-mobile-panel="board"] .cockpit-panel--board,
   .cockpit-grid[data-active-mobile-panel="risk"] .cockpit-panel--risk {
     display: flex;

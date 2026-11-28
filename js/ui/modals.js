@@ -1023,6 +1023,48 @@ function renderTripPortfolioContents(state, filterStatus = 'ALL') {
   }).join('') || '<div class="empty-state">No trips match this status filter.</div>';
 }
 
+export function openAutoBuildModal() {
+  const dialog = document.getElementById('modal-auto-build');
+  if (!dialog) return;
+  if (!dialog.open) dialog.showModal();
+  const destInput = document.getElementById('rf-dest');
+  if (destInput && !destInput.value.trim() && typeof destInput.focus === 'function') {
+    destInput.focus();
+  }
+}
+
+export function closeAutoBuildModal() {
+  const dialog = document.getElementById('modal-auto-build');
+  if (dialog && dialog.open) dialog.close();
+}
+
+export function openEditTripModal(trip) {
+  const dialog = document.getElementById('modal-edit-trip');
+  if (!dialog || !trip) return;
+
+  const setVal = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.value = val;
+  };
+  const normType = normalizeTripType(trip.tripType);
+  const startDate = normalizeDateISO(trip.startDate || trip.date);
+  const retDate = normType === 'roundtrip' ? (normalizeDateISO(trip.returnDate) || (startDate ? addDaysISO(startDate, 3) : '')) : '';
+
+  setVal('edit-trip-name', trip.name || '');
+  setVal('edit-trip-type', normType);
+  setVal('edit-trip-status', trip.status === 'loose' ? 'loose' : 'firm');
+  setVal('edit-trip-party', String(Math.max(1, Number(trip.partySize) || 1)));
+  setVal('edit-trip-start-date', startDate);
+  setVal('edit-trip-return-date', retDate);
+  setVal('edit-trip-window', trip.targetWindow || '');
+  setVal('edit-trip-notes', trip.notes || '');
+
+  const retWrap = document.getElementById('edit-trip-return-wrap');
+  if (retWrap) retWrap.style.display = normType === 'roundtrip' ? '' : 'none';
+
+  dialog.showModal();
+}
+
 export function openTripManagerModal(state, handlers, filterStatus = 'ALL') {
   const dialog = document.getElementById('modal-trips');
   if (!dialog) return;

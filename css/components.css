@@ -4393,3 +4393,62 @@ input[type="date"]:hover::-webkit-calendar-picker-indicator {
   background: rgba(56, 189, 248, 0.08);
   border: 1px dashed rgba(56, 189, 248, 0.3);
 }
+
+/* ===== AUTO-BUILD ROUTES HEADER PILL & HERO EDIT/DELETE ACTIONS ===== */
+.btn--autobuild {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  font-weight: 800;
+  color: #ecfeff;
+  background: linear-gradient(135deg, rgba(8, 145, 178, 0.48), rgba(16, 185, 129, 0.34));
+  border: 1.5px solid rgba(56, 189, 248, 0.65);
+  box-shadow: 0 0 16px -4px rgba(56, 189, 248, 0.45);
+  transition: border-color 0.14s, background 0.14s, box-shadow 0.14s, transform 0.1s;
+}
+
+.btn--autobuild:hover {
+  background: linear-gradient(135deg, rgba(8, 145, 178, 0.68), rgba(16, 185, 129, 0.48));
+  border-color: #7dd3fc;
+  box-shadow: 0 0 20px -2px rgba(56, 189, 248, 0.6);
+  color: #ffffff;
+}
+
+.autobuild-pill-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: var(--radius-pill);
+  background: rgba(16, 185, 129, 0.25);
+  border: 1px solid rgba(52, 211, 153, 0.55);
+  color: #6ee7b7;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+}
+
+.autobuild-pill-tag--missing {
+  background: rgba(148, 163, 184, 0.2);
+  border-color: rgba(148, 163, 184, 0.4);
+  color: #cbd5e1;
+}
+
+.hero-trip-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+}
+
+.hero-trip-notes {
+  margin-top: 5px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  padding: 4px 8px;
+  border-left: 2px solid rgba(56, 189, 248, 0.45);
+  background: rgba(15, 23, 42, 0.55);
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+}
