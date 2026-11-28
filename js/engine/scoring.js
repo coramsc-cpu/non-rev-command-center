@@ -89,6 +89,64 @@ export function normalizeStandbyPosition(val) {
   return parsed;
 }
 
+/**
+ * Normalize multi-person standby list positions into a sorted array of unique positive integers.
+ * Falls back to legacy single standbyPosition when rawPositions is undefined/null.
+ */
+export function normalizeStandbyPositions(rawPositions, legacyPosition = null) {
+  if (Array.isArray(rawPositions)) {
+    const nums = [];
+    for (const v of rawPositions) {
+      const n = normalizeStandbyPosition(v);
+      if (n !== null && !nums.includes(n)) nums.push(n);
+    }
+    return nums.sort((a, b) => a - b);
+  }
+  if (typeof rawPositions === 'string') {
+    const trimmed = rawPositions.trim();
+    if (!trimmed) return [];
+    const nums = [];
+    for (const token of trimmed.split(/[\s,;]+/)) {
+      const n = normalizeStandbyPosition(token);
+      if (n !== null && !nums.includes(n)) nums.push(n);
+    }
+    return nums.sort((a, b) => a - b);
+  }
+  const single = normalizeStandbyPosition(legacyPosition);
+  return single !== null ? [single] : [];
+}
+
+/**
+ * Keep legacy scalar standbyPosition synced to the highest group position (or null).
+ */
+export function syncLegacyStandbyPosition(positions = []) {
+  if (!Array.isArray(positions) || positions.length === 0) return null;
+  return Math.max(...positions);
+}
+
+/**
+ * Format standby positions cleanly:
+ * - Consecutive spots: "Pos #1–#3"
+ * - Non-consecutive spots: "Pos #1, #2, #7"
+ * - Single spot: "Pos #4"
+ */
+export function formatStandbyPositionsLabel(positions = []) {
+  if (!Array.isArray(positions) || positions.length === 0) return '';
+  const sorted = [...positions].sort((a, b) => a - b);
+  if (sorted.length === 1) return `Pos #${sorted[0]}`;
+  let consecutive = true;
+  for (let i = 1; i < sorted.length; i += 1) {
+    if (sorted[i] !== sorted[i - 1] + 1) {
+      consecutive = false;
+      break;
+    }
+  }
+  if (consecutive) {
+    return `Pos #${sorted[0]}–#${sorted[sorted.length - 1]}`;
+  }
+  return `Pos ${sorted.map((p) => `#${p}`).join(', ')}`;
+}
+
 export function isLegInternational(leg) {
   if (typeof leg.isInternational === 'boolean') return leg.isInternational;
   const o = (leg.origin || '').toUpperCase();
@@ -195,7 +253,52 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
   const standby = normalizeNullableCount(leg.standby ?? leg.standbys);
   const party = Math.max(1, Number(partySize) || 1);
   const priorityMeta = getPriorityMeta(leg.priorityCode);
-  const standbyPosition = normalizeStandbyPosition(leg.standbyPosition);
+  const standbyPositions = normalizeStandbyPositions(leg.standbyPositions, leg.standbyPosition);
+  const standbyPosition = syncLegacyStandbyPosition(standbyPositions);
+  const hasMultiPositions = standbyPositions.length > 1;
+  const groupStandby = (() => {
+    if (!standbyPositions.length) return null;
+    const minPos = standbyPositions[0];
+    const maxPos = standbyPositions[standbyPositions.length - 1];
+    const count = standbyPositions.length;
+    if (totalOpen === null || totalOpen === undefined) {
+      return {
+        positions: standbyPositions,
+        count,
+        minPos,
+        maxPos,
+        clearedCount: null,
+        clearedPositions: [],
+        missedPositions: [],
+        status: 'UNKNOWN',
+        buffer: null,
+        shortfall: null,
+        minShortfall: null
+      };
+    }
+    const clearedPositions = standbyPositions.filter((p) => p <= totalOpen);
+    const missedPositions = standbyPositions.filter((p) => p > totalOpen);
+    const clearedCount = clearedPositions.length;
+    const status = totalOpen >= maxPos
+      ? 'ALL_CLEAR'
+      : totalOpen >= minPos
+        ? 'PARTIAL'
+        : 'NONE_CLEAR';
+    return {
+      positions: standbyPositions,
+      count,
+      minPos,
+      maxPos,
+      clearedCount,
+      clearedPositions,
+      missedPositions,
+      status,
+      buffer: totalOpen - maxPos,
+      shortfall: Math.max(0, maxPos - totalOpen),
+      minShortfall: Math.max(0, minPos - totalOpen)
+    };
+  })();
+
   const reasons = [];
   const breakdown = [];
   const pushFactor = (label, delta, { category = 'ops', isBase = false, tone = 'neutral', detail = '' } = {}) => {
@@ -228,6 +331,8 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
       totalOpen,
       standby,
       standbyPosition,
+      standbyPositions,
+      groupStandby,
       seatsNeeded: null,
       cushion: null,
       priorityMeta,
@@ -240,6 +345,9 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
 
   if (leg.status === 'CLEARED') {
     pushFactor('Seat already cleared', 99, { category: 'ops', isBase: true, tone: 'go', detail: 'Boarding pass issued / cleared' });
+    const clearedSeatsNeeded = hasMultiPositions
+      ? groupStandby.maxPos
+      : (standbyPosition !== null ? standbyPosition + party - 1 : null);
     return {
       verdict: 'GO',
       verdictLabel: 'CLEARED',
@@ -250,8 +358,10 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
       totalOpen,
       standby,
       standbyPosition,
-      seatsNeeded: standbyPosition !== null ? standbyPosition + party - 1 : null,
-      cushion: openY !== null && standbyPosition !== null ? totalOpen - (standbyPosition + party - 1) : null,
+      standbyPositions,
+      groupStandby,
+      seatsNeeded: clearedSeatsNeeded,
+      cushion: openY !== null && clearedSeatsNeeded !== null ? totalOpen - clearedSeatsNeeded : null,
       priorityMeta,
       connCheck,
       reasons: ['Seat already cleared'],
@@ -279,7 +389,9 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
       totalOpen,
       standby,
       standbyPosition,
-      seatsNeeded: standbyPosition !== null ? standbyPosition + party - 1 : null,
+      standbyPositions,
+      groupStandby,
+      seatsNeeded: hasMultiPositions ? groupStandby.maxPos : (standbyPosition !== null ? standbyPosition + party - 1 : null),
       cushion: null,
       priorityMeta,
       connCheck,
@@ -293,13 +405,67 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
   const demand = effectiveStandby + party;
   const ratio = Number((totalOpen / Math.max(1, demand)).toFixed(2));
   const netMargin = totalOpen - demand;
-  const seatsNeeded = standbyPosition !== null ? standbyPosition + party - 1 : null;
+  const seatsNeeded = hasMultiPositions
+    ? groupStandby.maxPos
+    : (standbyPosition !== null ? standbyPosition + party - 1 : null);
   const cushion = seatsNeeded !== null ? totalOpen - seatsNeeded : null;
 
   let score = 50;
 
-  if (standbyPosition !== null) {
-    // Checked-in actual standby list position calculation
+  if (hasMultiPositions) {
+    const posListText = standbyPositions.map((p) => `#${p}`).join(', ');
+    const groupCount = standbyPositions.length;
+
+    if (totalOpen >= groupStandby.maxPos) {
+      // Full Group Clears
+      const buffer = totalOpen - groupStandby.maxPos;
+      const bufferBonus = buffer > 0 ? Math.min(5, Math.ceil(buffer / 3)) : 0;
+      score = 95 + bufferBonus;
+      const msg = `Group Positions ${posListText} (+${buffer} seat buffer — all ${groupCount} clear)`;
+      reasons.push(msg);
+      pushFactor(msg, 95, {
+        category: 'seats',
+        isBase: true,
+        tone: 'go',
+        detail: `${totalOpen} open (J+W+Y) vs max group position #${groupStandby.maxPos}`
+      });
+      if (bufferBonus > 0) {
+        pushFactor('Group Seat Buffer Bonus', bufferBonus, {
+          category: 'seats',
+          tone: 'go',
+          detail: `+${buffer} open seat${buffer === 1 ? '' : 's'} above last group member (#${groupStandby.maxPos})`
+        });
+      }
+    } else if (totalOpen >= groupStandby.minPos) {
+      // Partial / Split Group (MARGINAL band 50-68%)
+      const clearRatio = groupStandby.clearedCount / groupCount;
+      score = Math.max(50, Math.min(68, Math.round(50 + clearRatio * 18)));
+      const clearedStr = groupStandby.clearedPositions.map((p) => `#${p}`).join(', ');
+      const missedStr = groupStandby.missedPositions.map((p) => `#${p}`).join(', ');
+      const shortfall = groupStandby.shortfall;
+      const msg = `Split Group Risk: ${groupStandby.clearedCount} of ${groupCount} clear (${clearedStr} in; ${missedStr} short by ${shortfall} seat${shortfall === 1 ? '' : 's'})`;
+      reasons.push(msg);
+      pushFactor(msg, score, {
+        category: 'seats',
+        isBase: true,
+        tone: 'caution',
+        detail: `${totalOpen} open (J+W+Y) — ${groupStandby.clearedCount} of ${groupCount} positions clear; need ${shortfall} more seat${shortfall === 1 ? '' : 's'} for #${groupStandby.maxPos}`
+      });
+    } else {
+      // None Clear (NO-GO band)
+      const minShort = groupStandby.minShortfall;
+      score = Math.max(8, 36 - minShort * 6);
+      const msg = `Group Positions ${posListText} (0 of ${groupCount} clear — #${groupStandby.minPos} short by ${minShort} seat${minShort === 1 ? '' : 's'})`;
+      reasons.push(msg);
+      pushFactor(msg, score, {
+        category: 'seats',
+        isBase: true,
+        tone: 'nogo',
+        detail: `${totalOpen} open (J+W+Y) vs first group position #${groupStandby.minPos}`
+      });
+    }
+  } else if (standbyPosition !== null) {
+    // Checked-in actual standby list position calculation (single position)
     const posDetail = `${totalOpen} open (J+W+Y) vs ${seatsNeeded} seat${seatsNeeded === 1 ? '' : 's'} needed for Pos #${standbyPosition} (party of ${party})`;
     if (cushion < 0) {
       const short = Math.abs(cushion);
@@ -521,6 +687,8 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
     totalOpen,
     standby,
     standbyPosition,
+    standbyPositions,
+    groupStandby,
     seatsNeeded,
     cushion,
     priorityMeta,

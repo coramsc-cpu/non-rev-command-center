@@ -6,7 +6,11 @@
 import { getInitialTrips, createBlankTrip, isLegacySampleTrip, normalizeTripType, makeId } from '../data/presets.js';
 import { createDefaultChecklist, createDefaultZedCarriers } from '../data/zedCarriers.js';
 import { normalizeDateISO } from '../ui/datePicker.js';
-import { normalizeStandbyPosition, normalizeNullableCount } from '../engine/scoring.js';
+import {
+  normalizeStandbyPositions,
+  syncLegacyStandbyPosition,
+  normalizeNullableCount
+} from '../engine/scoring.js';
 import {
   inferDayOffset,
   addDaysISO,
@@ -115,6 +119,8 @@ export function normalizeTrip(trip) {
     const arrDate = normalizeDateISO(leg.arrDate) || (depDate ? addDaysISO(depDate, inferDayOffset(leg)) : '');
     const scheduleSource = normalizeScheduleSource(leg.scheduleSource);
     const verifiedAt = normalizeVerifiedAt(leg.verifiedAt, scheduleSource);
+    const standbyPositions = normalizeStandbyPositions(leg.standbyPositions, leg.standbyPosition);
+    const standbyPosition = syncLegacyStandbyPosition(standbyPositions);
 
     return {
       ...leg,
@@ -127,7 +133,8 @@ export function normalizeTrip(trip) {
       openW: normalizeNullableCount(leg.openW),
       openY: normalizeNullableCount(leg.openY),
       standby: normalizeNullableCount(leg.standby ?? leg.standbys),
-      standbyPosition: normalizeStandbyPosition(leg.standbyPosition),
+      standbyPositions,
+      standbyPosition,
       priorityCode: leg.priorityCode || inferPriorityCode(leg.passType),
       terminalNote: leg.terminalNote || '',
       isLastFlightOut: Boolean(leg.isLastFlightOut),

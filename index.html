@@ -350,7 +350,7 @@
           </div>
         </div>
 
-        <div class="cabin-inputs cabin-inputs--5">
+        <div id="leg-cabin-inputs" class="cabin-inputs cabin-inputs--5">
           <div class="field">
             <label class="field__label" for="leg-open-j">Open F/J</label>
             <input id="leg-open-j" class="input input--mono" type="number" min="0" max="100" placeholder="0" />
@@ -367,9 +367,9 @@
             <label class="field__label" for="leg-standby">Listed Stby</label>
             <input id="leg-standby" class="input input--mono" type="number" min="0" max="200" placeholder="SB" />
           </div>
-          <div class="field">
+          <div id="leg-standby-pos-wrap" class="field" data-group-pos-container>
             <label class="field__label" for="leg-standby-pos">My Stby Pos</label>
-            <input id="leg-standby-pos" class="input input--mono" type="number" min="1" step="1" placeholder="Optional" />
+            <input id="leg-standby-pos" class="input input--mono" type="number" min="1" step="1" data-stby-pos-slot="0" placeholder="Optional" />
           </div>
         </div>
 
@@ -566,7 +566,7 @@
           </div>
         </div>
 
-        <div class="cabin-inputs cabin-inputs--5">
+        <div id="new-trip-cabin-inputs" class="cabin-inputs cabin-inputs--5">
           <div class="field">
             <label class="field__label" for="new-trip-open-j">Open F/J</label>
             <input id="new-trip-open-j" class="input input--mono" type="number" min="0" max="100" placeholder="J" />
@@ -583,9 +583,9 @@
             <label class="field__label" for="new-trip-standby">Listed Stby</label>
             <input id="new-trip-standby" class="input input--mono" type="number" min="0" max="200" placeholder="SB" />
           </div>
-          <div class="field">
+          <div id="new-trip-standby-pos-wrap" class="field" data-group-pos-container>
             <label class="field__label" for="new-trip-standby-pos">My Stby Pos</label>
-            <input id="new-trip-standby-pos" class="input input--mono" type="number" min="1" step="1" placeholder="Optional" />
+            <input id="new-trip-standby-pos" class="input input--mono" type="number" min="1" step="1" data-stby-pos-slot="0" placeholder="Optional" />
           </div>
         </div>
 

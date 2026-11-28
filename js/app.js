@@ -6,7 +6,12 @@
 import { getAirportProfile, registerDynamicAirport, RIPPLE_HUBS } from './data/airports.js';
 import { createBlankTrip, normalizeTripType, makeId } from './data/presets.js';
 import { PLAN_SLOTS, getPriorityMeta } from './data/zedCarriers.js';
-import { normalizeStandbyPosition, normalizeNullableCount } from './engine/scoring.js';
+import {
+  normalizeStandbyPosition,
+  normalizeStandbyPositions,
+  syncLegacyStandbyPosition,
+  normalizeNullableCount
+} from './engine/scoring.js';
 import {
   loadState,
   saveState,
@@ -73,7 +78,9 @@ import {
   getTripTypeMeta,
   nextTripType,
   setNewTripModalType,
-  createExtraLegCardHtml
+  createExtraLegCardHtml,
+  readGroupStandbyPositions,
+  syncNewTripModalPartyPositions
 } from './ui/modals.js';
 
 function hydrateDynamicAirportsFromState(appState) {
@@ -494,7 +501,11 @@ function renderAll() {
     // Capture currently focused inline input so Load Table edits/tabbing never lose focus
     const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
     const focusState = activeEl?.dataset?.inlineLeg && activeEl?.dataset?.inlineField
-      ? { legId: activeEl.dataset.inlineLeg, field: activeEl.dataset.inlineField }
+      ? {
+        legId: activeEl.dataset.inlineLeg,
+        field: activeEl.dataset.inlineField,
+        posIndex: activeEl.dataset.posIndex ?? null
+      }
       : null;
 
     renderRouteBoard(boardEl, state, activeTrip, uiState, {
@@ -573,7 +584,7 @@ function renderAll() {
         const leg = trip?.legs.find((l) => l.id === legId);
         if (!leg) return;
         const branches = [...new Set(trip.legs.map((l) => l.branch).filter(Boolean))];
-        openLegModal({ leg, defaultDate: trip.date || '', existingBranches: branches });
+        openLegModal({ leg, defaultDate: trip.date || '', existingBranches: branches, partySize: trip.partySize || 1 });
       },
       onOpenZedDrawer() {
         setDrawerOpen(true);
@@ -606,8 +617,20 @@ function renderAll() {
           }
         } else if (field === 'standbyPosition') {
           const parsed = normalizeStandbyPosition(rawValue);
-          if (leg.standbyPosition !== parsed) {
+          const nextPositions = parsed !== null ? [parsed] : [];
+          const prevPositions = normalizeStandbyPositions(leg.standbyPositions, leg.standbyPosition);
+          if (leg.standbyPosition !== parsed || prevPositions.join(',') !== nextPositions.join(',')) {
             leg.standbyPosition = parsed;
+            leg.standbyPositions = nextPositions;
+            changed = true;
+          }
+        } else if (field === 'standbyPositions') {
+          const nextPositions = normalizeStandbyPositions(rawValue);
+          const nextLegacy = syncLegacyStandbyPosition(nextPositions);
+          const prevPositions = normalizeStandbyPositions(leg.standbyPositions, leg.standbyPosition);
+          if (prevPositions.join(',') !== nextPositions.join(',') || leg.standbyPosition !== nextLegacy) {
+            leg.standbyPositions = nextPositions;
+            leg.standbyPosition = nextLegacy;
             changed = true;
           }
         } else if (field === 'connectMin') {

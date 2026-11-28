@@ -11,6 +11,8 @@ import {
   evaluateTripBranches,
   verdictClass,
   formatDuration,
+  formatStandbyPositionsLabel,
+  normalizeStandbyPositions,
   RATIO_SCORING_KEY
 } from '../engine/scoring.js';
 import { PLAN_SLOTS, PRIORITY_OPTIONS } from '../data/zedCarriers.js';
@@ -132,9 +134,38 @@ function formatLegDateChip(leg, tripDate) {
   return `<span class="leg-date-chip" title="Departure date">${escapeHtml(depD)}</span>`;
 }
 
-function renderStandbyPosPill(leg, ev) {
-  if (ev.standbyPosition === null || ev.standbyPosition === undefined) return '';
-  const pos = ev.standbyPosition;
+function renderStandbyPosPill(leg, ev, partySize = 1) {
+  const positions = Array.isArray(ev?.standbyPositions)
+    ? ev.standbyPositions
+    : normalizeStandbyPositions(leg?.standbyPositions, leg?.standbyPosition);
+  if (!positions.length) return '';
+
+  const party = Math.max(1, Number(partySize) || 1);
+  if (positions.length > 1 || party > 1) {
+    const posLabel = formatStandbyPositionsLabel(positions);
+    const total = positions.length;
+    if (ev?.totalOpen === null || ev?.totalOpen === undefined) {
+      return `<span class="pos-pill pos-pill--neutral" title="Group standby positions (${escapeHtml(posLabel)}) — enter open seats to calculate clearing status">${escapeHtml(posLabel)}</span>`;
+    }
+    const maxPos = positions[positions.length - 1];
+    const cleared = positions.filter((p) => p <= ev.totalOpen).length;
+    let statusText;
+    let cls;
+    if (ev.totalOpen >= maxPos) {
+      statusText = `All ${total} Clear`;
+      cls = 'go';
+    } else if (cleared > 0) {
+      statusText = `${cleared}/${total} Clear`;
+      cls = 'marginal';
+    } else {
+      statusText = `0/${total} Clear`;
+      cls = 'nogo';
+    }
+    const title = `${posLabel} • ${statusText} (${ev.totalOpen} open J+W+Y seats)`;
+    return `<span class="pos-pill pos-pill--${cls}" title="${escapeHtml(title)}">${escapeHtml(posLabel)} • ${escapeHtml(statusText)}</span>`;
+  }
+
+  const pos = positions[0];
   const totalStby = leg.standby !== null && leg.standby !== undefined ? Number(leg.standby) : 0;
   const posLabel = totalStby > 0 ? `Pos #${pos}/${totalStby}` : `Pos #${pos}`;
   const cushion = ev.cushion;
@@ -153,12 +184,14 @@ function renderStandbyPosPill(leg, ev) {
 
 function ratioColorClass(ev) {
   if (!ev || ev.ratio === null || ev.ratio === undefined) return 'neutral';
-  const hasGatePosClear = ev.standbyPosition !== null &&
-    ev.standbyPosition !== undefined &&
+  const positions = Array.isArray(ev.standbyPositions)
+    ? ev.standbyPositions
+    : (ev.standbyPosition !== null && ev.standbyPosition !== undefined ? [ev.standbyPosition] : []);
+  const allGroupClears = positions.length > 0 &&
     ev.totalOpen !== null &&
     ev.totalOpen !== undefined &&
-    ev.standbyPosition <= ev.totalOpen;
-  if (ev.ratio >= 1.5 || hasGatePosClear) return 'go';
+    ev.totalOpen >= Math.max(...positions);
+  if (ev.ratio >= 1.5 || allGroupClears) return 'go';
   if (ev.ratio >= 1.0) return 'caution';
   return 'nogo';
 }
@@ -576,7 +609,7 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId, verif
                         ${formatLegDateChip(leg, trip.date)}
                         <span class="leg-times">${escapeHtml(leg.dep)}–${escapeHtml(leg.arr)}</span>
                         ${renderVerificationPill(leg, verifyingLegId)}
-                        ${renderStandbyPosPill(leg, ev)}
+                        ${renderStandbyPosPill(leg, ev, trip.partySize)}
                         <span class="ratio-pill" title="Seat-to-standby demand ratio">${ratioDisplay}</span>
                         ${isBottleneck ? '<span class="badge badge--caution">BOTTLENECK</span>' : ''}
                         ${leg.isLastFlightOut ? '<span class="badge badge--nogo">LAST FLIGHT OUT</span>' : ''}
@@ -692,20 +725,48 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId, verif
                         />
                       </label>
 
-                      <label class="calc-field calc-field--num">
-                        <span class="calc-field__lbl">My Stby Pos</span>
-                        <input
-                          type="number"
-                          min="1"
-                          step="1"
-                          class="inline-num inline-num--pos"
-                          value="${leg.standbyPosition ?? ''}"
-                          placeholder="Optional"
-                          data-inline-leg="${leg.id}"
-                          data-inline-field="standbyPosition"
-                          aria-label="Current standby list position"
-                        />
-                      </label>
+                      ${(Math.max(1, Number(trip.partySize) || 1) > 1) ? `
+                        <div class="calc-field calc-field--group-pos">
+                          <span class="calc-field__lbl">Group Stby Pos (${Math.max(1, Number(trip.partySize) || 1)})</span>
+                          <div class="inline-pos-slots">
+                            ${Array.from({ length: Math.max(1, Number(trip.partySize) || 1) }, (_, pIdx) => {
+                              const posArr = normalizeStandbyPositions(leg.standbyPositions, leg.standbyPosition);
+                              return `
+                                <label class="inline-pos-slot" title="Passenger ${pIdx + 1} standby list position">
+                                  <span class="inline-pos-slot__lbl">P${pIdx + 1}</span>
+                                  <input
+                                    type="number"
+                                    min="1"
+                                    step="1"
+                                    class="inline-num inline-num--pos inline-num--pos-slot"
+                                    value="${posArr[pIdx] ?? ''}"
+                                    placeholder="—"
+                                    data-inline-leg="${leg.id}"
+                                    data-inline-field="standbyPositions"
+                                    data-pos-index="${pIdx}"
+                                    aria-label="Passenger ${pIdx + 1} standby list position"
+                                  />
+                                </label>
+                              `;
+                            }).join('')}
+                          </div>
+                        </div>
+                      ` : `
+                        <label class="calc-field calc-field--num">
+                          <span class="calc-field__lbl">My Stby Pos</span>
+                          <input
+                            type="number"
+                            min="1"
+                            step="1"
+                            class="inline-num inline-num--pos"
+                            value="${leg.standbyPosition ?? ''}"
+                            placeholder="Optional"
+                            data-inline-leg="${leg.id}"
+                            data-inline-field="standbyPosition"
+                            aria-label="Current standby list position"
+                          />
+                        </label>
+                      `}
 
                       <label class="calc-field calc-field--prio">
                         <span class="calc-field__lbl">Priority / Boarding Code</span>
@@ -901,22 +962,51 @@ function renderTableView(branches, trip, airportStates, verifyingLegId = null, e
                         aria-label="Standbys listed for ${escapeHtml(leg.flight)}"
                       />
                     </label>
-                    <label class="tbl-pill-field tbl-pill-field--pos" title="Optional current standby list position (Pos)">
-                      <span class="tbl-pill-field__lbl">Pos</span>
-                      <input
-                        type="number"
-                        min="1"
-                        step="1"
-                        class="tbl-num tbl-num--pos"
-                        placeholder="—"
-                        value="${leg.standbyPosition ?? ''}"
-                        data-inline-leg="${leg.id}"
-                        data-inline-field="standbyPosition"
-                        aria-label="My standby position for ${escapeHtml(leg.flight)}"
-                      />
-                    </label>
+                    ${(() => {
+                      const party = Math.max(1, Number(trip?.partySize) || 1);
+                      if (party <= 1) {
+                        return `
+                          <label class="tbl-pill-field tbl-pill-field--pos" title="Optional current standby list position (Pos)">
+                            <span class="tbl-pill-field__lbl">Pos</span>
+                            <input
+                              type="number"
+                              min="1"
+                              step="1"
+                              class="tbl-num tbl-num--pos"
+                              placeholder="—"
+                              value="${leg.standbyPosition ?? ''}"
+                              data-inline-leg="${leg.id}"
+                              data-inline-field="standbyPosition"
+                              aria-label="My standby position for ${escapeHtml(leg.flight)}"
+                            />
+                          </label>
+                        `;
+                      }
+                      const legPositions = normalizeStandbyPositions(leg.standbyPositions, leg.standbyPosition);
+                      return `
+                        <div class="tbl-pos-group" role="group" aria-label="Group standby positions (Party of ${party}) for ${escapeHtml(leg.flight)}">
+                          ${Array.from({ length: party }, (_, pIdx) => `
+                            <label class="tbl-pill-field tbl-pill-field--pos tbl-pill-field--pos-slot" title="Passenger ${pIdx + 1} standby list position">
+                              <span class="tbl-pill-field__lbl">P${pIdx + 1}</span>
+                              <input
+                                type="number"
+                                min="1"
+                                step="1"
+                                class="tbl-num tbl-num--pos tbl-num--pos-slot"
+                                placeholder="—"
+                                value="${legPositions[pIdx] ?? ''}"
+                                data-inline-leg="${leg.id}"
+                                data-inline-field="standbyPositions"
+                                data-pos-index="${pIdx}"
+                                aria-label="P${pIdx + 1} standby position for ${escapeHtml(leg.flight)}"
+                              />
+                            </label>
+                          `).join('')}
+                        </div>
+                      `;
+                    })()}
                     <span class="tbl-ratio-pill tbl-ratio-pill--${ratioColorClass(ev)}" title="Seat-to-standby demand ratio (colored strictly by ratio / gate position)">${ratioText}</span>
-                    ${renderStandbyPosPill(leg, ev)}
+                    ${renderStandbyPosPill(leg, ev, trip?.partySize)}
                   </div>
                 </td>
                 <td data-label="Flags">
@@ -1197,6 +1287,13 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
     const legId = input.dataset.inlineLeg;
     const field = input.dataset.inlineField;
     const commitInline = () => {
+      if (field === 'standbyPositions') {
+        const slotInputs = [...container.querySelectorAll(
+          `[data-inline-leg="${legId}"][data-inline-field="standbyPositions"]`
+        )].sort((a, b) => (Number(a.dataset.posIndex) || 0) - (Number(b.dataset.posIndex) || 0));
+        handlers.onUpdateLegInline(legId, field, slotInputs.map((el) => el.value));
+        return;
+      }
       handlers.onUpdateLegInline(legId, field, input.value);
     };
     input.addEventListener('change', commitInline);

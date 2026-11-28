@@ -6,7 +6,12 @@
  */
 
 import { formatSyncTimestamp, isSyncConfigured } from '../services/gistSync.js';
-import { evaluateTripBranches, verdictClass } from '../engine/scoring.js';
+import {
+  evaluateTripBranches,
+  verdictClass,
+  normalizeStandbyPosition,
+  normalizeStandbyPositions
+} from '../engine/scoring.js';
 import { formatSegmentChoiceText, addDaysISO } from '../services/flightSchedule.js';
 import { matchesCarrierFilter } from '../services/routeFinder.js';
 import { normalizeTripType } from '../data/presets.js';
@@ -31,6 +36,114 @@ export function nextTripType(current) {
   return 'direct';
 }
 
+export function buildSequentialPreview(firstVal, partySize = 1) {
+  const party = Math.max(1, parseInt(partySize, 10) || 1);
+  if (party <= 1) return '';
+  const start = normalizeStandbyPosition(firstVal);
+  if (start === null) return '';
+  return Array.from({ length: party }, (_, idx) => start + idx).join(', ');
+}
+
+export function renderGroupStandbyPosHtml({
+  partySize = 1,
+  positions = [],
+  idPrefix = 'leg-standby-pos'
+} = {}) {
+  const party = Math.max(1, Math.min(8, parseInt(partySize, 10) || 1));
+  const vals = Array.isArray(positions) ? positions : [];
+  if (party <= 1) {
+    const val0 = vals[0] !== undefined && vals[0] !== null ? String(vals[0]) : '';
+    const idAttr = idPrefix ? `id="${escapeHtml(idPrefix)}"` : '';
+    const forAttr = idPrefix ? `for="${escapeHtml(idPrefix)}"` : '';
+    return `
+      <label class="field__label" ${forAttr}>My Stby Pos</label>
+      <input ${idAttr} class="input input--mono" type="number" min="1" step="1" data-stby-pos-slot="0" value="${escapeHtml(val0)}" placeholder="Optional" />
+    `;
+  }
+
+  const seqPreview = buildSequentialPreview(vals[0], party);
+  return `
+    <div class="group-pos-head">
+      <span class="field__label">Group Stby Positions <span class="muted">(Party of ${party})</span></span>
+      <button
+        type="button"
+        class="seq-fill-pill ${seqPreview ? '' : 'hidden'}"
+        data-action="fill-sequential-pos"
+        data-party-size="${party}"
+        title="Auto-fill sequential standby positions starting from P1"
+      >${seqPreview ? `Fill ${escapeHtml(seqPreview)}` : ''}</button>
+    </div>
+    <div class="group-pos-grid" data-group-pos-grid data-party-size="${party}">
+      ${Array.from({ length: party }, (_, idx) => {
+        const raw = vals[idx] !== undefined && vals[idx] !== null ? String(vals[idx]) : '';
+        const slotId = idPrefix ? `id="${escapeHtml(idPrefix)}-${idx + 1}"` : '';
+        return `
+          <label class="group-pos-slot">
+            <span class="group-pos-slot__lbl">P${idx + 1}</span>
+            <input
+              ${slotId}
+              class="input input--mono group-pos-slot__input"
+              type="number"
+              min="1"
+              step="1"
+              data-stby-pos-slot="${idx}"
+              value="${escapeHtml(raw)}"
+              placeholder="—"
+              aria-label="Passenger ${idx + 1} standby position"
+            />
+          </label>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
+export function readGroupStandbyPosSlots(containerEl) {
+  if (!containerEl) return [];
+  const inputs = [...containerEl.querySelectorAll('[data-stby-pos-slot]')];
+  inputs.sort((a, b) => (Number(a.dataset.stbyPosSlot) || 0) - (Number(b.dataset.stbyPosSlot) || 0));
+  return inputs.map((el) => String(el.value || '').trim());
+}
+
+export function readGroupStandbyPositions(containerEl) {
+  return normalizeStandbyPositions(readGroupStandbyPosSlots(containerEl));
+}
+
+export function renderGroupStandbyPosField(
+  containerEl,
+  { partySize = 1, positions = [], idPrefix = 'leg-standby-pos' } = {}
+) {
+  if (!containerEl) return;
+  const party = Math.max(1, Math.min(8, parseInt(partySize, 10) || 1));
+  containerEl.innerHTML = renderGroupStandbyPosHtml({ partySize: party, positions, idPrefix });
+  containerEl.classList?.toggle('field--group-pos', party > 1);
+  const parentRow = containerEl.closest?.('.cabin-inputs, .quick-load-row');
+  if (parentRow) {
+    parentRow.classList?.toggle('cabin-inputs--group-pos', party > 1);
+  }
+}
+
+export function syncNewTripModalPartyPositions(partySizeRaw) {
+  const party = Math.max(1, Math.min(8, parseInt(partySizeRaw, 10) || 1));
+  const mainWrap = document.getElementById('new-trip-standby-pos-wrap');
+  if (mainWrap) {
+    const existing = readGroupStandbyPosSlots(mainWrap);
+    renderGroupStandbyPosField(mainWrap, {
+      partySize: party,
+      positions: existing,
+      idPrefix: 'new-trip-standby-pos'
+    });
+  }
+  document.querySelectorAll('#new-trip-extra-legs [data-extra-pos-wrap]').forEach((wrap) => {
+    const existing = readGroupStandbyPosSlots(wrap);
+    renderGroupStandbyPosField(wrap, {
+      partySize: party,
+      positions: existing,
+      idPrefix: ''
+    });
+  });
+}
+
 export function createExtraLegCardHtml({
   legNumber = 2,
   role = 'connecting',
@@ -38,8 +151,10 @@ export function createExtraLegCardHtml({
   defaultDepDate = '',
   defaultOrigin = '',
   defaultDest = '',
-  removable = false
+  removable = false,
+  partySize = 1
 } = {}) {
+  const party = Math.max(1, Math.min(8, parseInt(partySize, 10) || 1));
   return `
     <div class="extra-leg-card" data-extra-leg-card data-extra-role="${escapeHtml(role)}" data-schedule-source="manual" data-verified-at="" data-verified-snapshot="">
       <div class="extra-leg-card__head">
@@ -98,7 +213,7 @@ export function createExtraLegCardHtml({
           <input class="input input--mono" type="time" data-extra-field="arr" />
         </div>
       </div>
-      <div class="quick-load-row" style="margin-top:8px;">
+      <div class="quick-load-row ${party > 1 ? 'cabin-inputs--group-pos' : ''}" style="margin-top:8px;">
         <div class="field">
           <label class="field__label">Open Main Y</label>
           <input class="input input--mono" type="number" min="0" max="400" data-extra-field="openY" placeholder="Y" />
@@ -107,9 +222,8 @@ export function createExtraLegCardHtml({
           <label class="field__label">Listed Stby</label>
           <input class="input input--mono" type="number" min="0" max="200" data-extra-field="standby" placeholder="SB" />
         </div>
-        <div class="field">
-          <label class="field__label">My Stby Pos</label>
-          <input class="input input--mono" type="number" min="1" step="1" data-extra-field="standbyPosition" placeholder="Optional" />
+        <div class="field ${party > 1 ? 'field--group-pos' : ''}" data-extra-pos-wrap data-group-pos-container>
+          ${renderGroupStandbyPosHtml({ partySize: party, positions: [], idPrefix: '' })}
         </div>
       </div>
     </div>
@@ -155,6 +269,7 @@ export function setNewTripModalType(tripType = 'direct') {
   const leg1Origin = String(document.getElementById('new-trip-origin')?.value || '').trim().toUpperCase();
   const leg1Dest = String(document.getElementById('new-trip-dest')?.value || '').trim().toUpperCase();
   const leg1ArrDate = normalizeDateISO(document.getElementById('new-trip-arr-date')?.value) || startDateVal;
+  const partySize = Math.max(1, Math.min(8, parseInt(document.getElementById('new-trip-party')?.value, 10) || 1));
 
   if (norm === 'direct') {
     extraWrap.innerHTML = '';
@@ -170,7 +285,8 @@ export function setNewTripModalType(tripType = 'direct') {
       defaultDepDate: leg1ArrDate,
       defaultOrigin: leg1Dest,
       defaultDest: '',
-      removable: false
+      removable: false,
+      partySize
     });
   } else if (norm === 'roundtrip') {
     extraWrap.classList.remove('hidden');
@@ -183,7 +299,8 @@ export function setNewTripModalType(tripType = 'direct') {
       defaultDepDate: retDate,
       defaultOrigin: leg1Dest,
       defaultDest: leg1Origin,
-      removable: false
+      removable: false,
+      partySize
     });
   }
 }
@@ -364,6 +481,44 @@ export function wireModalClosers() {
       if (e.target === dialog) dialog.close();
     });
   });
+
+  // Live "Fill 3, 4, 5" sequential helper delegation for group standby position fields in modals
+  ['modal-new-trip', 'modal-leg'].forEach((modalId) => {
+    const dialog = document.getElementById(modalId);
+    if (!dialog) return;
+
+    dialog.addEventListener('input', (e) => {
+      const slot = e.target?.closest?.('[data-stby-pos-slot="0"]');
+      if (!slot) return;
+      const container = slot.closest('[data-group-pos-container]');
+      const pill = container?.querySelector('[data-action="fill-sequential-pos"]');
+      if (!pill) return;
+      const party = Math.max(1, parseInt(pill.dataset.partySize, 10) || 1);
+      const preview = buildSequentialPreview(slot.value, party);
+      if (preview) {
+        pill.textContent = `Fill ${preview}`;
+        pill.classList.remove('hidden');
+      } else {
+        pill.textContent = '';
+        pill.classList.add('hidden');
+      }
+    });
+
+    dialog.addEventListener('click', (e) => {
+      const pill = e.target?.closest?.('[data-action="fill-sequential-pos"]');
+      if (!pill) return;
+      const container = pill.closest('[data-group-pos-container]');
+      if (!container) return;
+      const slots = [...container.querySelectorAll('[data-stby-pos-slot]')].sort(
+        (a, b) => (Number(a.dataset.stbyPosSlot) || 0) - (Number(b.dataset.stbyPosSlot) || 0)
+      );
+      const start = normalizeStandbyPosition(slots[0]?.value);
+      if (start === null) return;
+      slots.forEach((input, idx) => {
+        input.value = String(start + idx);
+      });
+    });
+  });
 }
 
 export function openSyncModal(syncConfig) {
@@ -459,7 +614,8 @@ export function openLegModal({
   defaultSeq = 1,
   defaultOrigin = 'SEA',
   defaultDate = '',
-  existingBranches = []
+  existingBranches = [],
+  partySize = 1
 }) {
   const dialog = document.getElementById('modal-leg');
   const titleEl = document.getElementById('modal-leg-title');
@@ -495,7 +651,11 @@ export function openLegModal({
   document.getElementById('leg-open-w').value = leg?.openW ?? '';
   document.getElementById('leg-open-y').value = leg?.openY ?? '';
   document.getElementById('leg-standby').value = leg?.standby ?? '';
-  document.getElementById('leg-standby-pos').value = leg?.standbyPosition ?? '';
+  renderGroupStandbyPosField(document.getElementById('leg-standby-pos-wrap'), {
+    partySize: Math.max(1, Number(partySize) || 1),
+    positions: normalizeStandbyPositions(leg?.standbyPositions, leg?.standbyPosition),
+    idPrefix: 'leg-standby-pos'
+  });
   document.getElementById('leg-connect-min').value = leg?.connectMin ?? '';
   document.getElementById('leg-status').value = leg?.status || 'SCHEDULED';
   document.getElementById('leg-terminal-note').value = leg?.terminalNote || '';
@@ -572,7 +732,11 @@ export function openNewTripModal(defaultHomeBase = 'SEA') {
   setVal('new-trip-open-w', '');
   setVal('new-trip-open-y', '');
   setVal('new-trip-standby', '');
-  setVal('new-trip-standby-pos', '');
+  renderGroupStandbyPosField(document.getElementById('new-trip-standby-pos-wrap'), {
+    partySize: 1,
+    positions: [],
+    idPrefix: 'new-trip-standby-pos'
+  });
   setVal('new-trip-notes', '');
 
   setNewTripModalType('direct');
