@@ -100,6 +100,15 @@ const feedRuntime = {
   focusedHub: null
 };
 
+const RATIO_KEY_SESSION_KEY = 'nrfcc_ratio_key_open';
+function loadRatioKeyOpen() {
+  try {
+    return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(RATIO_KEY_SESSION_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 const uiState = {
   boardView: 'table',    // 'table' (default) | 'tree'
   boardFilter: 'ALL',    // 'ALL' | 'GO' | 'PRIMARY'
@@ -109,7 +118,8 @@ const uiState = {
   drawerSearch: '',
   drawerShowForm: false,
   drawerEditingCarrierId: null,
-  verifyingLegId: null
+  verifyingLegId: null,
+  ratioKeyOpen: loadRatioKeyOpen()
 };
 
 let autoSyncTimer = null;
@@ -446,6 +456,17 @@ function renderAll() {
       },
       onVerifyLeg(legId) {
         handleVerifyManualLeg(legId);
+      },
+      onToggleRatioKey() {
+        uiState.ratioKeyOpen = !uiState.ratioKeyOpen;
+        try {
+          if (typeof sessionStorage !== 'undefined') {
+            sessionStorage.setItem(RATIO_KEY_SESSION_KEY, uiState.ratioKeyOpen ? '1' : '0');
+          }
+        } catch {
+          // ignore storage unavailability
+        }
+        renderAll();
       },
       onChangeFilter(filter) {
         uiState.boardFilter = filter;

@@ -10,7 +10,8 @@
 import {
   evaluateTripBranches,
   verdictClass,
-  formatDuration
+  formatDuration,
+  RATIO_SCORING_KEY
 } from '../engine/scoring.js';
 import { PLAN_SLOTS, PRIORITY_OPTIONS } from '../data/zedCarriers.js';
 import { evaluateWindowDisruption } from '../services/weather.js';
@@ -73,6 +74,41 @@ export function renderTripVerificationBadge(trip) {
   }
 
   return `<span class="verif-summary-pill verif-summary-pill--unverified" title="${unverified} of ${total} flight(s) manually entered — click any MANUAL ENTRY badge to verify via AeroDataBox">⚠ ${unverified}/${total} UNVERIFIED</span>`;
+}
+
+export function renderRatioKeyDrawer(isOpen = false) {
+  if (!isOpen) return '';
+  return `
+    <section id="ratio-key-drawer" class="ratio-key-drawer" aria-label="Ratio and Load Scoring Key">
+      <div class="ratio-key-drawer__head">
+        <div class="ratio-key-drawer__formula-wrap">
+          <span class="ratio-key-drawer__eyebrow">RATIO &amp; LOAD SCORING KEY</span>
+          <code class="ratio-key-drawer__formula">${escapeHtml(RATIO_SCORING_KEY.formula)}</code>
+        </div>
+        <button type="button" class="btn btn--ghost btn--xs" data-action="toggle-ratio-key" aria-label="Close Ratio Key">
+          ✕ Hide
+        </button>
+      </div>
+
+      <div class="ratio-key-grid">
+        ${RATIO_SCORING_KEY.tiers.map((t) => `
+          <div class="ratio-tier ratio-tier--${t.tone}">
+            <div class="ratio-tier__top">
+              <span class="ratio-tier__range mono">${escapeHtml(t.range)}</span>
+              <span class="ratio-tier__verdict">${escapeHtml(t.verdict)}</span>
+            </div>
+            <div class="ratio-tier__title">${escapeHtml(t.label)}</div>
+            <p class="ratio-tier__desc">${escapeHtml(t.detail)}</p>
+          </div>
+        `).join('')}
+      </div>
+
+      <div class="ratio-key-drawer__footer">
+        <span class="ratio-key-pos-badge">Pos (Gate Position)</span>
+        <span>${escapeHtml(RATIO_SCORING_KEY.gatePositionNote)}</span>
+      </div>
+    </section>
+  `;
 }
 
 function formatLegDateChip(leg, tripDate) {
@@ -522,7 +558,18 @@ function renderTableView(branches, airportStates, verifyingLegId = null) {
             <th>Route &amp; Times</th>
             <th>WX / FAA</th>
             <th>Open (J / W / Y)</th>
-            <th>Stby / Pos / Ratio</th>
+            <th>
+              Stby / Pos /
+              <button
+                type="button"
+                class="th-ratio-trigger"
+                data-action="toggle-ratio-key"
+                title="Click to expand Ratio & Load Scoring Key"
+              >
+                <span>Ratio</span>
+                <span class="th-info-dot" aria-hidden="true">?</span>
+              </button>
+            </th>
             <th>Flags</th>
             <th style="text-align:right;">Edit</th>
           </tr>
@@ -752,10 +799,25 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
           Plan A Only
         </button>
       </div>
-      <button type="button" class="btn btn--subtle btn--sm" data-action="open-zed-drawer">
-        ZED Partners &amp; Checklist
-      </button>
+      <div class="board-toolbar__right">
+        <button
+          type="button"
+          class="btn btn--subtle btn--sm ratio-key-trigger ${uiState.ratioKeyOpen ? 'is-active' : ''}"
+          data-action="toggle-ratio-key"
+          aria-expanded="${Boolean(uiState.ratioKeyOpen)}"
+          aria-controls="ratio-key-drawer"
+          title="Toggle Ratio & Load Scoring Key"
+        >
+          <span class="ratio-key-trigger__q" aria-hidden="true">?</span>
+          <span>Ratio Key</span>
+        </button>
+        <button type="button" class="btn btn--subtle btn--sm" data-action="open-zed-drawer">
+          ZED Partners &amp; Checklist
+        </button>
+      </div>
     </div>
+
+    ${renderRatioKeyDrawer(Boolean(uiState.ratioKeyOpen))}
 
     ${uiState.boardView === 'table'
       ? renderTableView(filteredBranches, state.airportStates, uiState.verifyingLegId || null)
@@ -770,6 +832,12 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
   container.querySelectorAll('[data-action="verify-leg"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (handlers.onVerifyLeg) handlers.onVerifyLeg(btn.dataset.legId);
+    });
+  });
+
+  container.querySelectorAll('[data-action="toggle-ratio-key"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (handlers.onToggleRatioKey) handlers.onToggleRatioKey();
     });
   });
 

@@ -11,6 +11,41 @@ import { getPriorityMeta } from '../data/zedCarriers.js';
 export const MIN_CONN_DOMESTIC_MIN = 90;
 export const MIN_CONN_INTL_MIN = 150; // 2.5 hours
 
+export const RATIO_SCORING_KEY = {
+  formula: 'Ratio = Total Open Seats (J + W + Y) ÷ (Listed Standbys + Party Size)',
+  tiers: [
+    {
+      range: '2.5x+',
+      label: 'Strong Cushion',
+      verdict: 'GO',
+      tone: 'go',
+      detail: 'Plenty of open seats per standby; high clearing probability even if late listings arrive.'
+    },
+    {
+      range: '1.5x – 2.49x',
+      label: 'Solid Buffer',
+      verdict: 'GO',
+      tone: 'go-soft',
+      detail: 'Favorable odds, though watch for last-minute revenue sales or misconnects.'
+    },
+    {
+      range: '1.0x – 1.49x',
+      label: 'Tight / Cutoff Battle',
+      verdict: 'MARG',
+      tone: 'caution',
+      detail: 'Roughly one seat per standby; clearing depends on boarding priority (S2/SA1 vs. ZED) and gate list order.'
+    },
+    {
+      range: '< 1.0x',
+      label: 'Oversubscribed',
+      verdict: 'NO-GO Risk',
+      tone: 'nogo',
+      detail: 'More standbys than open seats—only viable if your confirmed gate Pos # is ≤ total open seats.'
+    }
+  ],
+  gatePositionNote: 'Once checked in, entering your actual waitlist spot (Pos #1, Pos #4, etc.) compares your exact place in line against open seats (J + W + Y) regardless of how many lower-priority standbys are behind you.'
+};
+
 const KNOWN_DOMESTIC_US = new Set([
   'SEA', 'PAE', 'DTW', 'PHX', 'TPA', 'SRQ', 'SFO', 'LAX', 'HNL',
   'ATL', 'ORD', 'DFW', 'DEN', 'JFK', 'EWR', 'LAS', 'MCO', 'MIA',
@@ -229,18 +264,15 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
     if (totalOpen < party) {
       score = 12;
       reasons.push(`Only ${totalOpen} open seat(s) for party of ${party}`);
-    } else if (effectiveRatio >= 2.4 && netMargin >= 10) {
+    } else if (effectiveRatio >= 2.5 && netMargin >= 6) {
       score = 92;
-      reasons.push(`Strong ratio ${ratio}x (+${netMargin} net)`);
-    } else if (effectiveRatio >= 1.6 && netMargin >= 5) {
+      reasons.push(`Strong cushion ${ratio}x (+${netMargin} net)`);
+    } else if (effectiveRatio >= 1.5 && netMargin >= 2) {
       score = 81;
-      reasons.push(`Healthy ratio ${ratio}x (+${netMargin} net)`);
-    } else if (effectiveRatio >= 1.15 && netMargin >= 1) {
-      score = 68;
-      reasons.push(`Moderate ratio ${ratio}x (+${netMargin} net)`);
-    } else if (effectiveRatio >= 0.85) {
-      score = 52;
-      reasons.push(`Tight ratio ${ratio}x (${totalOpen} open / ${effectiveStandby} stby)`);
+      reasons.push(`Solid buffer ${ratio}x (+${netMargin} net)`);
+    } else if (effectiveRatio >= 1.0) {
+      score = netMargin >= 2 ? 66 : 58;
+      reasons.push(`Tight cutoff ${ratio}x (${totalOpen} open / ${effectiveStandby} stby)`);
     } else {
       score = 30;
       reasons.push(`Oversubscribed ${ratio}x (${totalOpen} open / ${effectiveStandby} stby)`);
