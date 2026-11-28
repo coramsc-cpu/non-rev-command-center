@@ -151,6 +151,18 @@ function renderStandbyPosPill(leg, ev) {
   return `<span class="pos-pill pos-pill--${cls}" title="${escapeHtml(title)}">${escapeHtml(posLabel)} • ${escapeHtml(bufferLabel)}</span>`;
 }
 
+function ratioColorClass(ev) {
+  if (!ev || ev.ratio === null || ev.ratio === undefined) return 'neutral';
+  const hasGatePosClear = ev.standbyPosition !== null &&
+    ev.standbyPosition !== undefined &&
+    ev.totalOpen !== null &&
+    ev.totalOpen !== undefined &&
+    ev.standbyPosition <= ev.totalOpen;
+  if (ev.ratio >= 1.5 || hasGatePosClear) return 'go';
+  if (ev.ratio >= 1.0) return 'caution';
+  return 'nogo';
+}
+
 function formatVerdictBadgeText(verdict, score) {
   if (verdict === 'AWAITING' || score === null || score === undefined) {
     return 'AWAITING LOADS';
@@ -171,27 +183,77 @@ function formatScoreTooltip(ev) {
   return lines.join('\n');
 }
 
-export function renderLegScoreBreakdownCard(leg, ev, { branchFormula = null, closeAction = 'toggle-score-breakdown' } = {}) {
+export function renderLegScoreBreakdownCard(
+  leg,
+  ev,
+  { branchFormula = null, isHeroContext = false, closeAction = 'toggle-score-breakdown' } = {}
+) {
   if (!ev || ev.awaitingLoads || ev.score === null || ev.score === undefined) return '';
-  const vCls = verdictClass(ev.verdict);
+  const hasMultiLegBranch = Boolean(branchFormula && branchFormula.legCount > 1);
+  const displayScore = isHeroContext && hasMultiLegBranch ? branchFormula.branchScore : ev.score;
+  const displayVerdict = isHeroContext && hasMultiLegBranch ? branchFormula.branchVerdict : ev.verdict;
+  const vCls = verdictClass(displayVerdict);
+  const legCls = verdictClass(ev.verdict);
   const factors = Array.isArray(ev.breakdown) ? ev.breakdown : [];
   const hasWxOrFaaPenalty = factors.some((f) => (f.category === 'weather' || f.category === 'faa') && f.delta < 0);
+
+  const headerEyebrow = isHeroContext && hasMultiLegBranch
+    ? `PLAN ${escapeHtml(branchFormula.branchSlot || 'A')} CONFIDENCE BREAKDOWN • BOTTLENECK: ${escapeHtml(leg.flight)} (${ev.score}%)`
+    : `CONFIDENCE SCORE BREAKDOWN • ${escapeHtml(leg.flight)} (${escapeHtml(leg.origin)} → ${escapeHtml(leg.dest)})`;
+
+  const branchRollupHtml = hasMultiLegBranch ? `
+    <div class="score-rollup">
+      <div class="score-rollup__title mono">PLAN ${escapeHtml(branchFormula.branchSlot || 'A')} BRANCH ROLL-UP</div>
+      ${(branchFormula.legs || []).map((l) => `
+        <div class="score-ledger__row score-ledger__row--sub">
+          <span class="score-delta mono score-delta--${verdictClass(l.verdict)}">${l.score}%</span>
+          <div class="score-ledger__body">
+            <div class="score-ledger__label">Leg ${l.legNum}${l.isBottleneck ? ' Bottleneck' : ''} — ${escapeHtml(l.flight)} (${escapeHtml(l.origin)} → ${escapeHtml(l.dest)})</div>
+            <div class="score-ledger__detail">${l.isBottleneck ? 'Lowest-scoring leg carries 82% weight in branch roll-up' : 'Contributes to 18% branch leg average'}</div>
+          </div>
+        </div>
+      `).join('')}
+      <div class="score-ledger__row score-ledger__row--sub">
+        <span class="score-delta mono score-delta--neutral">${branchFormula.weightedScore}%</span>
+        <div class="score-ledger__body">
+          <div class="score-ledger__label">Weighted Multi-Leg Score</div>
+          <div class="score-ledger__detail">82% × bottleneck (${branchFormula.minScore}%) + 18% × leg avg (${branchFormula.avgScore}%)</div>
+        </div>
+      </div>
+      ${branchFormula.chainPenalty ? `
+        <div class="score-ledger__row score-ledger__row--sub">
+          <span class="score-delta mono score-delta--caution">-${branchFormula.chainPenalty}</span>
+          <div class="score-ledger__body">
+            <div class="score-ledger__label">Multi-Leg Connection Chain Adjustment</div>
+            <div class="score-ledger__detail">-4 pts per connecting segment (compounding misconnect risk)</div>
+          </div>
+        </div>
+      ` : ''}
+      <div class="score-ledger__row score-ledger__row--total">
+        <span class="score-delta mono score-delta--total score-delta--${verdictClass(branchFormula.branchVerdict)}">= ${branchFormula.branchScore}%</span>
+        <div class="score-ledger__body">
+          <div class="score-ledger__label">Final Branch Confidence (${escapeHtml(branchFormula.branchVerdict)})</div>
+          <div class="score-ledger__detail">Matches top Hero Card (${branchFormula.branchScore}% CONF) • GO ≥ 72% • MARGINAL 45–71% • NO-GO &lt; 45%</div>
+        </div>
+      </div>
+    </div>
+  ` : '';
 
   return `
     <div class="score-breakdown-card score-breakdown-card--${vCls}" role="region" aria-label="Confidence score breakdown for ${escapeHtml(leg.flight)}">
       <div class="score-breakdown__head">
         <div class="score-breakdown__title-wrap">
-          <span class="score-breakdown__eyebrow">CONFIDENCE SCORE BREAKDOWN • ${escapeHtml(leg.flight)} (${escapeHtml(leg.origin)} → ${escapeHtml(leg.dest)})</span>
-          <span class="badge badge--${vCls}">${escapeHtml(ev.verdict)} ${ev.score}%</span>
+          <span class="score-breakdown__eyebrow">${headerEyebrow}</span>
+          <span class="badge badge--${vCls}">${escapeHtml(displayVerdict)} ${displayScore}%</span>
         </div>
         <button type="button" class="btn btn--ghost btn--xs" data-action="${escapeHtml(closeAction)}" data-leg-id="${escapeHtml(leg.id)}" aria-label="Close breakdown">
           ✕ Hide
         </button>
       </div>
 
-      <div class="score-meter" aria-label="Confidence gauge ${ev.score} percent">
+      <div class="score-meter" aria-label="Confidence gauge ${displayScore} percent">
         <div class="score-meter__track">
-          <div class="score-meter__fill score-meter__fill--${vCls}" style="width:${Math.max(2, Math.min(100, ev.score))}%;"></div>
+          <div class="score-meter__fill score-meter__fill--${vCls}" style="width:${Math.max(2, Math.min(100, displayScore))}%;"></div>
           <span class="score-meter__tick" style="left:45%;" title="45% NO-GO cutoff"><span>45%</span></span>
           <span class="score-meter__tick" style="left:72%;" title="72% GO threshold"><span>72%</span></span>
         </div>
@@ -220,20 +282,16 @@ export function renderLegScoreBreakdownCard(leg, ev, { branchFormula = null, clo
             </div>
           `;
         }).join('')}
-        <div class="score-ledger__row score-ledger__row--total">
-          <span class="score-delta mono score-delta--total score-delta--${vCls}">= ${ev.score}%</span>
+        <div class="score-ledger__row ${hasMultiLegBranch ? 'score-ledger__row--leg-subtotal' : 'score-ledger__row--total'}">
+          <span class="score-delta mono score-delta--total score-delta--${legCls}">= ${ev.score}%</span>
           <div class="score-ledger__body">
-            <div class="score-ledger__label">Final Leg Confidence (${escapeHtml(ev.verdict)})</div>
+            <div class="score-ledger__label">${hasMultiLegBranch ? `Leg Score — ${escapeHtml(leg.flight)} (${escapeHtml(ev.verdict)})` : `Final Leg Confidence (${escapeHtml(ev.verdict)})`}</div>
             <div class="score-ledger__detail">Clamped 0–100% • GO ≥ 72% • MARGINAL 45–71% • NO-GO &lt; 45%</div>
           </div>
         </div>
       </div>
 
-      ${branchFormula && branchFormula.legCount > 1 ? `
-        <div class="score-branch-note mono">
-          Branch Formula: 82% × bottleneck (${branchFormula.minScore}%) + 18% × leg avg (${branchFormula.avgScore}%)${branchFormula.chainPenalty ? ` − ${branchFormula.chainPenalty} multi-leg chain penalty` : ''}
-        </div>
-      ` : ''}
+      ${branchRollupHtml}
 
       ${ev.overrideNote ? `
         <div class="score-override-note">
@@ -256,7 +314,11 @@ export function renderHeroScoreBreakdown(evaluation) {
   if (!bn || !bn.eval || bn.eval.awaitingLoads) return '';
   return `
     <div id="hero-score-breakdown" class="hero-score-breakdown">
-      ${renderLegScoreBreakdownCard(bn.leg, bn.eval, { branchFormula: targetBranch?.branchFormula || null, closeAction: 'toggle-hero-breakdown' })}
+      ${renderLegScoreBreakdownCard(bn.leg, bn.eval, {
+        branchFormula: targetBranch?.branchFormula || null,
+        isHeroContext: true,
+        closeAction: 'toggle-hero-breakdown'
+      })}
     </div>
   `;
 }
@@ -538,7 +600,7 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId, verif
                     </div>
 
                     <!-- EXPANDABLE CONFIDENCE SCORE BREAKDOWN -->
-                    ${expandedScoreLegId === leg.id ? renderLegScoreBreakdownCard(leg, ev) : ''}
+                    ${expandedScoreLegId === leg.id ? renderLegScoreBreakdownCard(leg, ev, { branchFormula: branch.branchFormula }) : ''}
 
                     <!-- DEP / ARR WINDOW HUB DISRUPTION RISK -->
                     ${renderWindowRiskStrip(leg, airportStates)}
@@ -853,7 +915,7 @@ function renderTableView(branches, trip, airportStates, verifyingLegId = null, e
                         aria-label="My standby position for ${escapeHtml(leg.flight)}"
                       />
                     </label>
-                    <span class="tbl-ratio-pill tbl-ratio-pill--${vCls}" title="Seat-to-standby demand ratio">${ratioText}</span>
+                    <span class="tbl-ratio-pill tbl-ratio-pill--${ratioColorClass(ev)}" title="Seat-to-standby demand ratio (colored strictly by ratio / gate position)">${ratioText}</span>
                     ${renderStandbyPosPill(leg, ev)}
                   </div>
                 </td>
@@ -861,7 +923,7 @@ function renderTableView(branches, trip, airportStates, verifyingLegId = null, e
                   <div class="tbl-flags-cell">
                     ${isReturnRow && ev.connCheck.stayLabel ? `<span class="stay-chip" title="Destination stay before return leg">${escapeHtml(ev.connCheck.stayLabel)}</span>` : ''}
                     ${leg.isLastFlightOut ? '<span class="badge badge--nogo">LFO</span>' : ''}
-                    ${!isReturnRow && (ev.connCheck.status === 'WARN' || ev.connCheck.status === 'CRITICAL') ? '<span class="badge badge--caution">CONN</span>' : ''}
+                    ${!isReturnRow && (ev.connCheck.status === 'WARN' || ev.connCheck.status === 'CRITICAL') ? `<span class="badge badge--caution" title="${escapeHtml(ev.connCheck.warning || 'Tight connection buffer')}">TIGHT LAYOVER</span>` : ''}
                     ${!isReturnRow && !leg.isLastFlightOut && ev.connCheck.status !== 'WARN' && ev.connCheck.status !== 'CRITICAL' ? '<span class="muted">—</span>' : ''}
                   </div>
                 </td>
@@ -958,9 +1020,11 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
         <p class="decision-summary__meta">${escapeHtml(evaluation.summary)}</p>
         ${bn ? `
           <div class="bottleneck-strip">
-            <span class="bottleneck-strip__label">PLAN A BOTTLENECK (${evaluation.bottleneckScore !== null ? `${evaluation.bottleneckScore}%` : '—'}):</span>
+            <span class="bottleneck-strip__label">
+              BOTTLENECK: ${escapeHtml(bn.leg.flight)} (${bn.eval.score !== null ? `${bn.eval.score}%` : '—'})${evaluation.primaryBranch && evaluation.primaryBranch.legs.length > 1 && evaluation.primaryBranch.score !== null ? ` • BRANCH: ${evaluation.primaryBranch.score}%` : ''}
+            </span>
             <span class="mono">
-              <strong>${escapeHtml(bn.leg.flight)}</strong> ${escapeHtml(bn.leg.origin)}→${escapeHtml(bn.leg.dest)}
+              ${escapeHtml(bn.leg.origin)}→${escapeHtml(bn.leg.dest)}
               • Ratio ${bn.eval.ratio !== null ? `${bn.eval.ratio.toFixed(2)}x` : '—'}
               ${bn.leg.isLastFlightOut ? '• ⚠ LAST FLIGHT OUT' : ''}
             </span>

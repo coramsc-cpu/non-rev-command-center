@@ -3252,6 +3252,12 @@ input[type="date"]:hover::-webkit-calendar-picker-indicator {
   color: #fb7185;
 }
 
+.tbl-ratio-pill--neutral {
+  background: rgba(30, 41, 59, 0.85);
+  border-color: rgba(148, 163, 184, 0.28);
+  color: var(--text-secondary);
+}
+
 .tbl-flags-cell {
   display: flex;
   align-items: center;
@@ -4279,6 +4285,30 @@ input[type="date"]:hover::-webkit-calendar-picker-indicator {
 .score-ledger__row--total {
   background: rgba(14, 34, 56, 0.55);
   border-color: rgba(56, 189, 248, 0.3);
+}
+
+.score-ledger__row--leg-subtotal {
+  background: rgba(15, 23, 42, 0.92);
+  border-color: rgba(148, 163, 184, 0.26);
+}
+
+.score-rollup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(56, 189, 248, 0.32);
+}
+
+.score-rollup__title {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--cyan);
+}
+
+.score-ledger__row--sub {
+  background: rgba(11, 20, 36, 0.72);
 }
 
 .score-delta {

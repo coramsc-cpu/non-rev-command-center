@@ -502,30 +502,13 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
 
   let verdict = 'GO';
   let overrideNote = null;
-  if (
-    score < 45 ||
-    totalOpen < party ||
-    connCheck.status === 'CRITICAL' ||
-    activeGroundStop ||
-    (standbyPosition !== null && cushion < 0)
-  ) {
+  if (score < 45 || activeGroundStop) {
     verdict = 'NO-GO';
-    if (score >= 45) {
-      if (activeGroundStop) overrideNote = 'Active FAA Ground Stop / airport closure overrides score to NO-GO.';
-      else if (connCheck.status === 'CRITICAL') overrideNote = 'Critical connection buffer overrides score to NO-GO.';
-      else if (standbyPosition !== null && cushion < 0) overrideNote = `Gate Pos #${standbyPosition} exceeds total open seats (${totalOpen}) — overrides to NO-GO.`;
-      else if (totalOpen < party) overrideNote = `Fewer open seats (${totalOpen}) than party size (${party}) — overrides to NO-GO.`;
+    if (score >= 45 && activeGroundStop) {
+      overrideNote = 'Active commercial FAA Ground Stop / full airfield closure overrides score to NO-GO.';
     }
-  } else if (
-    score < 72 ||
-    connCheck.status === 'WARN' ||
-    (standbyPosition !== null && (cushion === 0 || cushion === 1))
-  ) {
+  } else if (score < 72) {
     verdict = 'MARGINAL';
-    if (score >= 72) {
-      if (connCheck.status === 'WARN') overrideNote = 'Tight connection buffer caps verdict at MARGINAL.';
-      else if (standbyPosition !== null && cushion <= 1) overrideNote = `Thin gate position buffer (+${cushion} seat${cushion === 1 ? '' : 's'}) caps verdict at MARGINAL.`;
-    }
   }
 
   return {
@@ -542,6 +525,7 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
     cushion,
     priorityMeta,
     connCheck,
+    activeGroundStop,
     reasons,
     breakdown,
     overrideNote,
@@ -594,21 +578,41 @@ export function evaluateTripBranches(trip, airportStates = {}) {
       // Do not penalize separate-day round-trip outbound + return turnarounds as connecting domino chains
       const nonReturnConnections = scoredLegs.filter((s, idx) => idx > 0 && s.eval.connCheck.status !== 'RETURN').length;
       const chainPenalty = nonReturnConnections > 0 ? nonReturnConnections * 4 : 0;
+      const weightedScore = Math.round(minScore * 0.82 + avgScore * 0.18);
       branchScore = Math.max(0, Math.min(100, Math.round(minScore * 0.82 + avgScore * 0.18 - chainPenalty)));
+
+      const hasActiveCommercialGs = evaluatedLegs.some((s) => Boolean(s.eval.activeGroundStop));
+      if (branchScore < 45 || hasActiveCommercialGs) {
+        verdict = 'NO-GO';
+      } else if (branchScore < 72) {
+        verdict = 'MARGINAL';
+      } else {
+        verdict = 'GO';
+      }
+
       branchFormula = {
+        branchSlot: group.slot,
+        branchName: name,
+        branchScore,
+        branchVerdict: verdict,
         legCount: evaluatedLegs.length,
         minScore,
         avgScore,
+        weightedScore,
         chainPenalty,
-        bottleneckFlight: bottleneckItem.leg.flight
+        bottleneckFlight: bottleneckItem.leg.flight,
+        bottleneckLegId: bottleneckItem.leg.id,
+        legs: evaluatedLegs.map((s, idx) => ({
+          legNum: idx + 1,
+          id: s.leg.id,
+          flight: s.leg.flight,
+          origin: s.leg.origin,
+          dest: s.leg.dest,
+          score: s.eval.score,
+          verdict: s.eval.verdict,
+          isBottleneck: s.leg.id === bottleneckItem.leg.id
+        }))
       };
-
-      verdict = 'GO';
-      if (evaluatedLegs.some((s) => s.eval.verdict === 'NO-GO') || branchScore < 45) {
-        verdict = 'NO-GO';
-      } else if (evaluatedLegs.some((s) => s.eval.verdict === 'MARGINAL') || branchScore < 72) {
-        verdict = 'MARGINAL';
-      }
     }
 
     const pathNodes = [];
@@ -686,7 +690,7 @@ export function evaluateTripBranches(trip, airportStates = {}) {
     bestBranch,
     primaryBranch: primaryBranchObj,
     bottleneck: activeBottleneck,
-    bottleneckScore: primaryBranchObj?.score ?? overallScore,
+    bottleneckScore: activeBottleneck?.eval?.score ?? overallScore,
     overallVerdict,
     overallScore,
     goCount,
