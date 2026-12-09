@@ -598,7 +598,7 @@ async function fetchOpenMeteoBatch(iataCodes) {
 
   const lats = withCoords.map((x) => x.prof.lat).join(',');
   const lons = withCoords.map((x) => x.prof.lon).join(',');
-  const url = `${OPEN_METEO_URL}?latitude=${lats}&longitude=${lons}&current=temperature_2m,dew_point_2m,precipitation,snowfall,weather_code,cloud_cover,wind_speed_10m,wind_gusts_10m,wind_direction_10m,visibility&hourly=temperature_2m,dew_point_2m,precipitation,snowfall,weather_code,wind_speed_10m,wind_gusts_10m,visibility&daily=weather_code,wind_gusts_10m_max,snowfall_sum,precipitation_sum&wind_speed_unit=kn&forecast_days=16&timezone=auto`;
+  const url = `${OPEN_METEO_URL}?latitude=${lats}&longitude=${lons}&current=temperature_2m,dew_point_2m,precipitation,snowfall,weather_code,cloud_cover,wind_speed_10m,wind_gusts_10m,wind_direction_10m,visibility&hourly=temperature_2m,dew_point_2m,precipitation,snowfall,weather_code,wind_speed_10m,wind_gusts_10m,visibility&daily=weather_code,wind_gusts_10m_max,snowfall_sum,precipitation_sum&wind_speed_unit=kn&forecast_days=16&forecast_hours=24&timezone=auto`;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
@@ -684,14 +684,17 @@ async function fetchOpenMeteoBatch(iataCodes) {
  * Combined live weather fetcher: pulls AviationWeather.gov METAR/TAF + Open-Meteo in parallel,
  * merges them with any FAA NAS alerts, and produces full Hub Disruption Risk assessments.
  */
-export async function fetchCombinedAviationWeather(iataCodes = [], { feedConfig = {}, faaByAirport = {} } = {}) {
+export async function fetchCombinedAviationWeather(iataCodes = [], { feedConfig = {}, faaByAirport = {}, faaPromise = null } = {}) {
   const unique = [...new Set(iataCodes.map((c) => (c || '').trim().toUpperCase()).filter(Boolean))];
   if (!unique.length) return { ok: true, results: {}, sources: [] };
 
-  const [awc, om] = await Promise.all([
+  const [awc, om, resolvedFaa] = await Promise.all([
     fetchAwcMetarTaf(unique, feedConfig),
-    fetchOpenMeteoBatch(unique)
+    fetchOpenMeteoBatch(unique),
+    faaPromise ? Promise.resolve(faaPromise).catch(() => null) : Promise.resolve(null)
   ]);
+
+  const effectiveFaaByAirport = resolvedFaa?.byAirport || faaByAirport || {};
 
   const sources = [];
   if (awc.ok) sources.push('AviationWeather.gov');
@@ -705,7 +708,7 @@ export async function fetchCombinedAviationWeather(iataCodes = [], { feedConfig 
     const m = awc.metars[code] || null;
     const t = awc.tafs[code] || null;
     const o = om.results[code] || null;
-    const faa = lookupFaaForAirport(faaByAirport, code, prof?.icao) || null;
+    const faa = lookupFaaForAirport(effectiveFaaByAirport, code, prof?.icao) || null;
 
     if (!m && !t && !o && !faa) continue;
 

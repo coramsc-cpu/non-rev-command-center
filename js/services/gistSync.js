@@ -66,7 +66,7 @@ export async function createPrivateGist(config, statePayload) {
       public: false,
       files: {
         [filename]: {
-          content: JSON.stringify(statePayload, null, 2)
+          content: JSON.stringify(statePayload)
         }
       }
     })
@@ -99,7 +99,7 @@ export async function pushToGist(config, statePayload) {
       description: 'Non-Rev Flight Command Center — Cross-Device Sync Store',
       files: {
         [filename]: {
-          content: JSON.stringify(statePayload, null, 2)
+          content: JSON.stringify(statePayload)
         }
       }
     })

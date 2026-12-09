@@ -196,6 +196,69 @@ export function buildAirportCarrierCards({
   return cards;
 }
 
+function renderZedCardsHtml(cards, selectedAirport) {
+  if (!cards.length) {
+    return `
+      <div class="empty-state">
+        <p><strong>No airlines matched at ${escapeHtml(selectedAirport)}.</strong></p>
+        <p class="muted">Tap <strong>↻ Scan ${escapeHtml(selectedAirport)}</strong> to fetch live AeroDataBox departures, or switch to <strong>All Reference</strong>.</p>
+      </div>
+    `;
+  }
+  return cards.map((c) => `
+    <article class="zed-card ${c.inPlans ? 'zed-card--in-plan' : ''}">
+      <div class="zed-card__header">
+        <div class="zed-card__title">
+          <span class="zed-code">${escapeHtml(c.code)}</span>
+          <strong>${escapeHtml(c.name)}</strong>
+          ${c.planTags.map((t) => `<span class="badge badge--cyan">${escapeHtml(t)}</span>`).join('')}
+          ${c.alliance === 'oneworld' ? '<span class="zed-alliance-pill">oneworld</span>' : ''}
+          <span class="badge ${agreementBadgeClass(c.agreement)}">${escapeHtml(c.agreement)}</span>
+          ${c.flightCount !== null ? `<span class="zed-deps-pill mono" title="Live non-codeshare departures in 12h window">${c.flightCount} dep${c.flightCount === 1 ? '' : 's'}</span>` : ''}
+          ${c.isCustom ? '<span class="badge badge--custom">CUSTOM</span>' : ''}
+        </div>
+        <div class="btn-row">
+          <button
+            type="button"
+            class="btn btn--ghost btn--xs"
+            data-action="edit-zed-code"
+            data-code="${escapeHtml(c.code)}"
+            data-name="${escapeHtml(c.name)}"
+          >Edit Tips</button>
+          ${c.isCustom && c.id ? `<button type="button" class="btn btn--danger-ghost btn--xs" data-action="delete-zed" data-id="${escapeHtml(c.id)}" title="Reset to default reference">Reset</button>` : ''}
+        </div>
+      </div>
+
+      ${c.dressCode ? `
+        <div class="zed-card__row zed-card__row--dress">
+          <span class="zed-field-lbl">Dress Code:</span>
+          <span>${escapeHtml(c.dressCode)}</span>
+        </div>
+      ` : ''}
+
+      ${c.baggageRules ? `
+        <div class="zed-card__row">
+          <span class="zed-field-lbl">Check-In &amp; Bags:</span>
+          <span>${escapeHtml(c.baggageRules)}</span>
+        </div>
+      ` : ''}
+
+      ${c.nonRevTip ? `
+        <div class="zed-card__row">
+          <span class="zed-field-lbl">Gate Tip:</span>
+          <span>${escapeHtml(c.nonRevTip)}</span>
+        </div>
+      ` : ''}
+
+      ${c.sampleDests && c.sampleDests.length ? `
+        <div class="zed-card__dests mono">
+          <span>Departing ${escapeHtml(selectedAirport)} → ${escapeHtml(c.sampleDests.join(', '))}</span>
+        </div>
+      ` : ''}
+    </article>
+  `).join('');
+}
+
 export function renderZedDrawer(container, state, activeTrip, drawerState, handlers) {
   const discoveryState = drawerState.discoveryState || null;
   const selectedAirport = String(
@@ -373,63 +436,7 @@ export function renderZedDrawer(container, state, activeTrip, drawerState, handl
       ` : ''}
 
       <div class="zed-list">
-        ${cards.map((c) => `
-          <article class="zed-card ${c.inPlans ? 'zed-card--in-plan' : ''}">
-            <div class="zed-card__header">
-              <div class="zed-card__title">
-                <span class="zed-code">${escapeHtml(c.code)}</span>
-                <strong>${escapeHtml(c.name)}</strong>
-                ${c.planTags.map((t) => `<span class="badge badge--cyan">${escapeHtml(t)}</span>`).join('')}
-                ${c.alliance === 'oneworld' ? '<span class="zed-alliance-pill">oneworld</span>' : ''}
-                <span class="badge ${agreementBadgeClass(c.agreement)}">${escapeHtml(c.agreement)}</span>
-                ${c.flightCount !== null ? `<span class="zed-deps-pill mono" title="Live non-codeshare departures in 12h window">${c.flightCount} dep${c.flightCount === 1 ? '' : 's'}</span>` : ''}
-                ${c.isCustom ? '<span class="badge badge--custom">CUSTOM</span>' : ''}
-              </div>
-              <div class="btn-row">
-                <button
-                  type="button"
-                  class="btn btn--ghost btn--xs"
-                  data-action="edit-zed-code"
-                  data-code="${escapeHtml(c.code)}"
-                  data-name="${escapeHtml(c.name)}"
-                >Edit Tips</button>
-                ${c.isCustom && c.id ? `<button type="button" class="btn btn--danger-ghost btn--xs" data-action="delete-zed" data-id="${escapeHtml(c.id)}" title="Reset to default reference">Reset</button>` : ''}
-              </div>
-            </div>
-
-            ${c.dressCode ? `
-              <div class="zed-card__row zed-card__row--dress">
-                <span class="zed-field-lbl">Dress Code:</span>
-                <span>${escapeHtml(c.dressCode)}</span>
-              </div>
-            ` : ''}
-
-            ${c.baggageRules ? `
-              <div class="zed-card__row">
-                <span class="zed-field-lbl">Check-In &amp; Bags:</span>
-                <span>${escapeHtml(c.baggageRules)}</span>
-              </div>
-            ` : ''}
-
-            ${c.nonRevTip ? `
-              <div class="zed-card__row">
-                <span class="zed-field-lbl">Gate Tip:</span>
-                <span>${escapeHtml(c.nonRevTip)}</span>
-              </div>
-            ` : ''}
-
-            ${c.sampleDests && c.sampleDests.length ? `
-              <div class="zed-card__dests mono">
-                <span>Departing ${escapeHtml(selectedAirport)} → ${escapeHtml(c.sampleDests.join(', '))}</span>
-              </div>
-            ` : ''}
-          </article>
-        `).join('') || `
-          <div class="empty-state">
-            <p><strong>No airlines matched at ${escapeHtml(selectedAirport)}.</strong></p>
-            <p class="muted">Tap <strong>↻ Scan ${escapeHtml(selectedAirport)}</strong> to fetch live AeroDataBox departures, or switch to <strong>All Reference</strong>.</p>
-          </div>
-        `}
+        ${renderZedCardsHtml(cards, selectedAirport)}
       </div>
     </div>
   `;
@@ -466,20 +473,40 @@ export function renderZedDrawer(container, state, activeTrip, drawerState, handl
     btn.addEventListener('click', () => handlers.onChangeFilter?.(btn.dataset.zedFilter));
   });
 
+  const zedListEl = container.querySelector('.zed-list');
+  zedListEl?.addEventListener('click', (e) => {
+    const editBtn = e.target?.closest?.('[data-action="edit-zed-code"]');
+    if (editBtn) {
+      handlers.onEditCarrierByCode?.(editBtn.dataset.code, editBtn.dataset.name);
+      return;
+    }
+    const delBtn = e.target?.closest?.('[data-action="delete-zed"]');
+    if (delBtn) {
+      handlers.onDeleteCarrier?.(delBtn.dataset.id);
+    }
+  });
+
   const searchInput = container.querySelector('#zed-search-input');
   if (searchInput) {
-    searchInput.addEventListener('input', () => handlers.onSearchCarriers?.(searchInput.value));
+    searchInput.addEventListener('input', () => {
+      const q = searchInput.value;
+      handlers.onSearchCarriers?.(q);
+      if (zedListEl) {
+        const filtered = buildAirportCarrierCards({
+          airport: selectedAirport,
+          savedCarriers: state.zedCarriers || [],
+          liveScan,
+          planCarrierMap,
+          scope,
+          filter,
+          search: q
+        });
+        zedListEl.innerHTML = renderZedCardsHtml(filtered, selectedAirport);
+      }
+    });
   }
 
   container.querySelector('[data-action="toggle-zed-form"]')?.addEventListener('click', handlers.onToggleCarrierForm);
-
-  container.querySelectorAll('[data-action="edit-zed-code"]').forEach((btn) => {
-    btn.addEventListener('click', () => handlers.onEditCarrierByCode?.(btn.dataset.code, btn.dataset.name));
-  });
-
-  container.querySelectorAll('[data-action="delete-zed"]').forEach((btn) => {
-    btn.addEventListener('click', () => handlers.onDeleteCarrier?.(btn.dataset.id));
-  });
 
   const carrierForm = container.querySelector('#zed-carrier-form');
   if (carrierForm) {

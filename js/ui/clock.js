@@ -21,6 +21,8 @@ export function startAviationClock() {
   const localEl = document.getElementById('clock-local');
   const tzEl = document.getElementById('clock-local-tz');
 
+  let lastTzMinute = -1;
+
   function tick() {
     const now = new Date();
     const utcStr = `${pad(now.getUTCHours())}:${pad(now.getUTCMinutes())}:${pad(now.getUTCSeconds())}Z`;
@@ -28,7 +30,11 @@ export function startAviationClock() {
 
     if (utcEl) utcEl.textContent = utcStr;
     if (localEl) localEl.textContent = localStr;
-    if (tzEl) tzEl.textContent = getLocalTzShort(now);
+    const curMinute = now.getMinutes();
+    if (tzEl && curMinute !== lastTzMinute) {
+      lastTzMinute = curMinute;
+      tzEl.textContent = getLocalTzShort(now);
+    }
   }
 
   tick();

@@ -737,6 +737,34 @@ export async function lookupFlightSchedule(arg1, arg2, arg3) {
 
   const normalizedDepDate = normalizeDateISO(depDate);
 
+  // Fast-path cache hit: when not forcing a live refresh, reuse an exact verified flight+date cache entry
+  if (!forceLive && normalizedDepDate) {
+    const exactDateKey = `${norm.compact}_${normalizedDepDate}`;
+    const exactEntry = learnedSchedules?.[exactDateKey];
+    if (exactEntry && exactEntry.source !== 'preset' && isVerifiedScheduleSource(exactEntry.scheduleSource || exactEntry.source)) {
+      const rawList = Array.isArray(exactEntry.segments) && exactEntry.segments.length ? exactEntry.segments : [exactEntry];
+      const segments = rawList
+        .filter((s) => (s.dep || s.depTime) && (s.arr || s.arrTime))
+        .map((s) => normalizeCachedSegment(s, norm, normalizedDepDate, exactEntry.scheduleSource || exactEntry.source, exactEntry.verifiedAt || exactEntry.updatedAt));
+      if (segments.length > 0) {
+        const multiple = segments.length > 1;
+        return {
+          found: true,
+          source: 'cache',
+          scheduleSource: segments[0].scheduleSource,
+          verifiedAt: segments[0].verifiedAt,
+          learnedUpdated: false,
+          multiple,
+          schedules: segments,
+          message: multiple
+            ? `Multiple flights found for ${norm.display} — click a segment to select:`
+            : formatScheduleSuccessSummary(segments[0]),
+          schedule: segments[0]
+        };
+      }
+    }
+  }
+
   // Tier 0 (Primary): AeroDataBox RapidAPI when X-RapidAPI-Key is configured
   const adb = await fetchAeroDataBoxFlight(norm, normalizedDepDate, scheduleApiConfig, feedConfig);
   if (adb.ok && Array.isArray(adb.schedules) && adb.schedules.length > 0) {

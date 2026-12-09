@@ -222,37 +222,50 @@ export async function resolvePublicFlightSchedule(flightRaw, dateStr = '') {
     }
   ];
 
-  for (const src of sources) {
+  const controllers = [];
+  const attempts = sources.map((src) => {
     const controller = new AbortController();
+    controllers.push(controller);
     const timer = setTimeout(() => controller.abort(), 6500);
-    try {
-      const res = await fetch(src.url, {
-        signal: controller.signal,
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (compatible; NonRevFlightCommandCenter/1.9; +https://pages.cloudflare.com)',
-          Accept: 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8'
-        }
-      });
-      clearTimeout(timer);
-      if (!res.ok) continue;
-      const html = await res.text();
-      const parsed = parsePublicScheduleHtml(html, parts.display);
-      if (parsed && parsed.origin && parsed.dest && parsed.depTime && parsed.arrTime) {
-        return {
-          found: true,
-          source: src.name,
-          ...parsed
-        };
+    return fetch(src.url, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; NonRevFlightCommandCenter/1.9; +https://pages.cloudflare.com)',
+        Accept: 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8'
       }
-    } catch {
-      clearTimeout(timer);
-    }
-  }
+    })
+      .then(async (res) => {
+        clearTimeout(timer);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const html = await res.text();
+        const parsed = parsePublicScheduleHtml(html, parts.display);
+        if (parsed && parsed.origin && parsed.dest && parsed.depTime && parsed.arrTime) {
+          return {
+            found: true,
+            source: src.name,
+            ...parsed
+          };
+        }
+        throw new Error('No schedule in HTML');
+      })
+      .catch((err) => {
+        clearTimeout(timer);
+        throw err;
+      });
+  });
 
-  return {
-    found: false,
-    reason: 'No public schedule found for this flight/date'
-  };
+  try {
+    const winner = await Promise.any(attempts);
+    for (const c of controllers) {
+      try { c.abort(); } catch { /* ignore */ }
+    }
+    return winner;
+  } catch {
+    return {
+      found: false,
+      reason: 'No public schedule found for this flight/date'
+    };
+  }
 }
 
 export async function onRequestOptions() {
@@ -308,9 +321,21 @@ export async function onRequestGet(context) {
       upstreamHeaders['X-RapidAPI-Host'] = rapidHost;
     }
 
-    const upstream = await fetch(parsedTarget.toString(), {
-      headers: upstreamHeaders
-    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    const isPrivateUpstream = parsedTarget.hostname === 'aerodatabox.p.rapidapi.com';
+    let upstream;
+    try {
+      upstream = await fetch(parsedTarget.toString(), {
+        signal: controller.signal,
+        headers: upstreamHeaders,
+        cf: isPrivateUpstream
+          ? { cacheTtl: 0, cacheEverything: false }
+          : { cacheTtl: 60, cacheEverything: true }
+      });
+    } finally {
+      clearTimeout(timer);
+    }
 
     const body = await upstream.text();
     const contentType = upstream.headers.get('Content-Type') || 'text/plain; charset=utf-8';

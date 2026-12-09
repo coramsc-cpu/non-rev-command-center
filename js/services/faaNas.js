@@ -283,11 +283,25 @@ export function parseFaaNasXml(xmlText) {
   return { updateTime, byAirport };
 }
 
+const FAA_CACHE_TTL_MS = 120000;
+let faaNasCache = { url: '', fetchedAt: 0, result: null };
+
 /**
  * Fetch live FAA NAS Status with graceful fallback if CORS blocks direct browser request.
+ * Caches successful responses for 2 minutes unless forceRefresh is true.
  */
-export async function fetchFaaNasStatus(feedConfig = {}) {
+export async function fetchFaaNasStatus(feedConfig = {}, { forceRefresh = false } = {}) {
   const url = buildFeedUrl(FAA_NAS_XML_URL, feedConfig);
+  const now = Date.now();
+  if (
+    !forceRefresh &&
+    faaNasCache.result &&
+    faaNasCache.url === url &&
+    now - faaNasCache.fetchedAt < FAA_CACHE_TTL_MS
+  ) {
+    return { ...faaNasCache.result, cached: true };
+  }
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
 
@@ -304,25 +318,29 @@ export async function fetchFaaNasStatus(feedConfig = {}) {
     }
 
     const text = await res.text();
+    let result;
     // Handle either XML or JSON responses gracefully
     if (text.trim().startsWith('<')) {
       const parsed = parseFaaNasXml(text);
-      return {
+      result = {
         ok: true,
         viaProxy: Boolean(feedConfig?.useProxy && feedConfig?.proxyUrl),
         updateTime: parsed.updateTime,
         byAirport: parsed.byAirport
       };
+    } else {
+      // Fallback JSON parse if a custom worker pre-parses JSON
+      const json = JSON.parse(text);
+      result = {
+        ok: true,
+        viaProxy: Boolean(feedConfig?.useProxy && feedConfig?.proxyUrl),
+        updateTime: json.updateTime || new Date().toISOString(),
+        byAirport: json.byAirport || {}
+      };
     }
 
-    // Fallback JSON parse if a custom worker pre-parses JSON
-    const json = JSON.parse(text);
-    return {
-      ok: true,
-      viaProxy: Boolean(feedConfig?.useProxy && feedConfig?.proxyUrl),
-      updateTime: json.updateTime || new Date().toISOString(),
-      byAirport: json.byAirport || {}
-    };
+    faaNasCache = { url, fetchedAt: Date.now(), result };
+    return result;
   } catch (err) {
     clearTimeout(timer);
     return {

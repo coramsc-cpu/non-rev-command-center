@@ -15,6 +15,7 @@ import {
 import {
   loadState,
   saveState,
+  buildSyncPayload,
   normalizeTrip,
   buildTripBranchesMap,
   purgeLegacySampleTrips,
@@ -193,8 +194,15 @@ function commitState({ markDirty = true, rerender = true } = {}) {
     scheduleAutoSync();
   }
 
-  if (rerender) {
+  if (rerender === true) {
     renderAll();
+  } else if (rerender === 'board') {
+    renderSyncBar();
+    renderBoardOnly();
+  } else if (rerender === 'risk') {
+    renderSyncBar();
+    renderRipplePanel();
+    renderRiskOnly();
   } else {
     renderSyncBar();
     renderHeaderChecklistBadge();
@@ -448,12 +456,6 @@ function renderDrawer() {
       },
       onSearchCarriers(query) {
         uiState.drawerSearch = query;
-        renderDrawer();
-        const input = drawerEl.querySelector('#zed-search-input');
-        if (input) {
-          input.focus();
-          input.setSelectionRange(query.length, query.length);
-        }
       },
       onToggleCarrierForm() {
         uiState.drawerShowForm = !uiState.drawerShowForm;
@@ -532,336 +534,358 @@ function syncBoardViewButtons() {
   });
 }
 
-function renderAll() {
-  const activeTrip = getActiveTrip();
-  renderTripSelector();
-  renderHeaderChecklistBadge();
-  renderSyncBar();
-  syncBoardViewButtons();
-
+function renderRipplePanel() {
   const rippleEl = document.getElementById('hub-ripple-bar');
-  if (rippleEl) {
-    renderHubRippleStrip(rippleEl, state, feedRuntime, {
-      onSelectRippleHub(hubCode) {
-        feedRuntime.focusedHub = hubCode;
-        switchMobilePanel('risk');
-        renderAll();
-        const card = document.getElementById(`airport-card-${hubCode}`);
-        if (card) card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      },
-      onRefreshFeeds() {
-        handleRefreshFeeds({ silent: false });
-      }
-    });
-  }
+  if (!rippleEl) return;
+  renderHubRippleStrip(rippleEl, state, feedRuntime, {
+    onSelectRippleHub(hubCode) {
+      feedRuntime.focusedHub = hubCode;
+      switchMobilePanel('risk');
+      renderRiskOnly();
+      const card = document.getElementById(`airport-card-${hubCode}`);
+      if (card) card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    },
+    onRefreshFeeds() {
+      handleRefreshFeeds({ silent: false });
+    }
+  });
+}
 
+function renderBuilderOnly() {
+  const activeTrip = getActiveTrip();
   const autoBuildEl = document.getElementById('auto-build-content');
-  const boardEl = document.getElementById('board-content');
-  const riskEl = document.getElementById('risk-content');
-
   const autoBuildKeyPill = document.getElementById('autobuild-key-pill');
   if (autoBuildKeyPill) {
     const hasKey = Boolean((scheduleApiConfig.rapidApiKey || state.rapidApiKey || '').trim());
     autoBuildKeyPill.textContent = hasKey ? 'ADB' : 'KEY';
     autoBuildKeyPill.classList.toggle('autobuild-pill-tag--missing', !hasKey);
   }
+  if (!autoBuildEl) return;
+  renderBuilderPanel(autoBuildEl, state, activeTrip, {
+    onDiscoverRoutes(params) {
+      handleDiscoverRoutes(params);
+    },
+    onApplyDiscoveredRoutes(selectedIds) {
+      handleApplyDiscoveredRoutes(selectedIds);
+    },
+    onOpenScheduleApi() {
+      closeAutoBuildModal();
+      openScheduleApiModal(scheduleApiConfig, Object.keys(state.learnedSchedules || {}).length);
+    }
+  }, discoveryState);
+}
 
-  if (autoBuildEl) {
-    renderBuilderPanel(autoBuildEl, state, activeTrip, {
-      onDiscoverRoutes(params) {
-        handleDiscoverRoutes(params);
-      },
-      onApplyDiscoveredRoutes(selectedIds) {
-        handleApplyDiscoveredRoutes(selectedIds);
-      },
-      onOpenScheduleApi() {
-        closeAutoBuildModal();
-        openScheduleApiModal(scheduleApiConfig, Object.keys(state.learnedSchedules || {}).length);
+function renderBoardOnly() {
+  const activeTrip = getActiveTrip();
+  const boardEl = document.getElementById('board-content');
+  syncBoardViewButtons();
+  if (!boardEl) return;
+
+  // Capture currently focused inline input so Load Table edits/tabbing never lose focus
+  const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+  const focusState = activeEl?.dataset?.inlineLeg && activeEl?.dataset?.inlineField
+    ? {
+      legId: activeEl.dataset.inlineLeg,
+      field: activeEl.dataset.inlineField,
+      posIndex: activeEl.dataset.posIndex ?? null
+    }
+    : null;
+
+  const boardUiState = {
+    ...uiState,
+    hasRapidApiKey: Boolean((scheduleApiConfig.rapidApiKey || state.rapidApiKey || '').trim())
+  };
+
+  renderRouteBoard(boardEl, state, activeTrip, boardUiState, {
+    onSwitchBoardView(view) {
+      if (!view || uiState.boardView === view) return;
+      uiState.boardView = view;
+      renderBoardOnly();
+    },
+    onOpenAddLegTop() {
+      openAddLeg();
+    },
+    onOpenAutoBuild() {
+      const active = getActiveTrip();
+      if (!discoveryState.origin) discoveryState.origin = state.homeBase || 'SEA';
+      if (!discoveryState.depDate && active) {
+        discoveryState.depDate = normalizeDateISO(active.startDate || active.date);
       }
-    }, discoveryState);
-  }
-
-  if (boardEl) {
-    // Capture currently focused inline input so Load Table edits/tabbing never lose focus
-    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
-    const focusState = activeEl?.dataset?.inlineLeg && activeEl?.dataset?.inlineField
-      ? {
-        legId: activeEl.dataset.inlineLeg,
-        field: activeEl.dataset.inlineField,
-        posIndex: activeEl.dataset.posIndex ?? null
+      renderBuilderOnly();
+      openAutoBuildModal();
+    },
+    onOpenScheduleApi() {
+      openScheduleApiModal(scheduleApiConfig, Object.keys(state.learnedSchedules || {}).length);
+    },
+    onToggleTripStatus() {
+      const trip = getActiveTrip();
+      if (trip) toggleTripStatus(trip.id);
+    },
+    onCycleTripType() {
+      const trip = getActiveTrip();
+      if (trip) cycleTripType(trip.id);
+    },
+    onOpenEditTripModal() {
+      const trip = getActiveTrip();
+      if (trip) openEditTripModal(trip);
+    },
+    onDeleteTrip(tripId) {
+      deleteTripById(tripId);
+    },
+    onVerifyLeg(legId) {
+      handleVerifyManualLeg(legId);
+    },
+    onToggleRatioKey() {
+      uiState.ratioKeyOpen = !uiState.ratioKeyOpen;
+      try {
+        if (typeof sessionStorage !== 'undefined') {
+          sessionStorage.setItem(RATIO_KEY_SESSION_KEY, uiState.ratioKeyOpen ? '1' : '0');
+        }
+      } catch {
+        // ignore storage unavailability
       }
-      : null;
-
-    const boardUiState = {
-      ...uiState,
-      hasRapidApiKey: Boolean((scheduleApiConfig.rapidApiKey || state.rapidApiKey || '').trim())
-    };
-
-    renderRouteBoard(boardEl, state, activeTrip, boardUiState, {
-      onSwitchBoardView(view) {
-        if (!view || uiState.boardView === view) return;
-        uiState.boardView = view;
-        renderAll();
-      },
-      onOpenAddLegTop() {
-        openAddLeg();
-      },
-      onOpenAutoBuild() {
-        const active = getActiveTrip();
-        if (!discoveryState.origin) discoveryState.origin = state.homeBase || 'SEA';
-        if (!discoveryState.depDate && active) {
-          discoveryState.depDate = normalizeDateISO(active.startDate || active.date);
+      renderBoardOnly();
+    },
+    onToggleHeroBreakdown() {
+      uiState.heroBreakdownOpen = !uiState.heroBreakdownOpen;
+      renderBoardOnly();
+    },
+    onToggleScoreBreakdown(legId) {
+      uiState.expandedScoreLegId = uiState.expandedScoreLegId === legId ? null : legId;
+      renderBoardOnly();
+    },
+    onChangeFilter(filter) {
+      uiState.boardFilter = filter;
+      renderBoardOnly();
+    },
+    onAddPlanSlot(slotCode) {
+      const slotMeta = PLAN_SLOTS.find((s) => s.code === slotCode);
+      const branchName = slotMeta ? slotMeta.defaultName : `Plan ${slotCode}`;
+      openAddLeg(branchName, slotCode, 1);
+    },
+    onDeletePlanSlot(slotCode, branchName = '') {
+      const trip = getActiveTrip();
+      if (!trip || !Array.isArray(trip.legs)) return;
+      const before = trip.legs.length;
+      trip.legs = trip.legs.filter((l) => {
+        if (slotCode && l.planSlot === slotCode) return false;
+        if (!slotCode && branchName && l.branch === branchName) return false;
+        return true;
+      });
+      const removed = before - trip.legs.length;
+      if (removed <= 0) return;
+      if (trip.primaryBranch && !trip.legs.some((l) => l.branch === trip.primaryBranch)) {
+        trip.primaryBranch = trip.legs[0]?.branch || '';
+      }
+      commitState();
+      showToast(`Deleted Plan ${slotCode || branchName} (${removed} leg${removed === 1 ? '' : 's'} removed).`, 'caution');
+    },
+    onPromoteToPlanA(branchName) {
+      const trip = getActiveTrip();
+      if (!trip) return;
+      const targetLeg = trip.legs.find((l) => l.branch === branchName);
+      if (!targetLeg) return;
+      const oldSlot = targetLeg.planSlot || 'B';
+      for (const leg of trip.legs) {
+        if (leg.branch === branchName) {
+          leg.planSlot = 'A';
+        } else if (leg.planSlot === 'A') {
+          leg.planSlot = oldSlot === 'A' ? 'B' : oldSlot;
         }
-        renderAll();
-        openAutoBuildModal();
-      },
-      onOpenScheduleApi() {
-        openScheduleApiModal(scheduleApiConfig, Object.keys(state.learnedSchedules || {}).length);
-      },
-      onToggleTripStatus() {
-        const trip = getActiveTrip();
-        if (trip) toggleTripStatus(trip.id);
-      },
-      onCycleTripType() {
-        const trip = getActiveTrip();
-        if (trip) cycleTripType(trip.id);
-      },
-      onOpenEditTripModal() {
-        const trip = getActiveTrip();
-        if (trip) openEditTripModal(trip);
-      },
-      onDeleteTrip(tripId) {
-        deleteTripById(tripId);
-      },
-      onVerifyLeg(legId) {
-        handleVerifyManualLeg(legId);
-      },
-      onToggleRatioKey() {
-        uiState.ratioKeyOpen = !uiState.ratioKeyOpen;
-        try {
-          if (typeof sessionStorage !== 'undefined') {
-            sessionStorage.setItem(RATIO_KEY_SESSION_KEY, uiState.ratioKeyOpen ? '1' : '0');
-          }
-        } catch {
-          // ignore storage unavailability
-        }
-        renderAll();
-      },
-      onToggleHeroBreakdown() {
-        uiState.heroBreakdownOpen = !uiState.heroBreakdownOpen;
-        renderAll();
-      },
-      onToggleScoreBreakdown(legId) {
-        uiState.expandedScoreLegId = uiState.expandedScoreLegId === legId ? null : legId;
-        renderAll();
-      },
-      onChangeFilter(filter) {
-        uiState.boardFilter = filter;
-        renderAll();
-      },
-      onAddPlanSlot(slotCode) {
-        const slotMeta = PLAN_SLOTS.find((s) => s.code === slotCode);
-        const branchName = slotMeta ? slotMeta.defaultName : `Plan ${slotCode}`;
-        openAddLeg(branchName, slotCode, 1);
-      },
-      onDeletePlanSlot(slotCode, branchName = '') {
-        const trip = getActiveTrip();
-        if (!trip || !Array.isArray(trip.legs)) return;
-        const before = trip.legs.length;
-        trip.legs = trip.legs.filter((l) => {
-          if (slotCode && l.planSlot === slotCode) return false;
-          if (!slotCode && branchName && l.branch === branchName) return false;
-          return true;
-        });
-        const removed = before - trip.legs.length;
-        if (removed <= 0) return;
-        if (trip.primaryBranch && !trip.legs.some((l) => l.branch === trip.primaryBranch)) {
-          trip.primaryBranch = trip.legs[0]?.branch || '';
-        }
-        commitState();
-        showToast(`Deleted Plan ${slotCode || branchName} (${removed} leg${removed === 1 ? '' : 's'} removed).`, 'caution');
-      },
-      onPromoteToPlanA(branchName) {
-        const trip = getActiveTrip();
-        if (!trip) return;
-        const targetLeg = trip.legs.find((l) => l.branch === branchName);
-        if (!targetLeg) return;
-        const oldSlot = targetLeg.planSlot || 'B';
-        for (const leg of trip.legs) {
-          if (leg.branch === branchName) {
-            leg.planSlot = 'A';
-          } else if (leg.planSlot === 'A') {
-            leg.planSlot = oldSlot === 'A' ? 'B' : oldSlot;
-          }
-        }
-        trip.primaryBranch = branchName;
-        commitState();
-        showToast(`Promoted "${branchName}" to Plan A.`, 'go');
-      },
-      onOpenAddLegModal(branchName, slotCode) {
-        const trip = getActiveTrip();
-        const existingInBranch = (trip?.legs || []).filter((l) => l.branch === branchName);
-        const nextSeq = Math.min(3, existingInBranch.length + 1);
-        const lastLeg = existingInBranch[existingInBranch.length - 1];
-        openAddLeg(branchName, slotCode || lastLeg?.planSlot || 'A', nextSeq, lastLeg?.dest || state.homeBase);
-      },
-      onOpenEditLegModal(legId) {
-        const trip = getActiveTrip();
-        const leg = trip?.legs.find((l) => l.id === legId);
-        if (!leg) return;
-        const branches = [...new Set(trip.legs.map((l) => l.branch).filter(Boolean))];
-        openLegModal({ leg, defaultDate: trip.date || '', existingBranches: branches, partySize: trip.partySize || 1 });
-      },
-      onOpenZedDrawer() {
-        setDrawerOpen(true);
-      },
-      onToggleLastFlightOut(legId) {
-        const trip = getActiveTrip();
-        const leg = trip?.legs.find((l) => l.id === legId);
-        if (!leg) return;
-        leg.isLastFlightOut = !leg.isLastFlightOut;
-        commitState();
-        showToast(
-          leg.isLastFlightOut
-            ? `${leg.flight} flagged as Last Flight Out (stranding risk)`
-            : `${leg.flight} Last Flight Out flag cleared`,
-          leg.isLastFlightOut ? 'caution' : 'go'
-        );
-      },
-      onUpdateLegInline(legId, field, rawValue) {
-        const trip = getActiveTrip();
-        const leg = trip?.legs.find((l) => l.id === legId);
-        if (!leg) return;
+      }
+      trip.primaryBranch = branchName;
+      commitState({ rerender: 'board' });
+      showToast(`Promoted "${branchName}" to Plan A.`, 'go');
+    },
+    onOpenAddLegModal(branchName, slotCode) {
+      const trip = getActiveTrip();
+      const existingInBranch = (trip?.legs || []).filter((l) => l.branch === branchName);
+      const nextSeq = Math.min(3, existingInBranch.length + 1);
+      const lastLeg = existingInBranch[existingInBranch.length - 1];
+      openAddLeg(branchName, slotCode || lastLeg?.planSlot || 'A', nextSeq, lastLeg?.dest || state.homeBase);
+    },
+    onOpenEditLegModal(legId) {
+      const trip = getActiveTrip();
+      const leg = trip?.legs.find((l) => l.id === legId);
+      if (!leg) return;
+      const branches = [...new Set(trip.legs.map((l) => l.branch).filter(Boolean))];
+      openLegModal({ leg, defaultDate: trip.date || '', existingBranches: branches, partySize: trip.partySize || 1 });
+    },
+    onOpenZedDrawer() {
+      setDrawerOpen(true);
+    },
+    onToggleLastFlightOut(legId) {
+      const trip = getActiveTrip();
+      const leg = trip?.legs.find((l) => l.id === legId);
+      if (!leg) return;
+      leg.isLastFlightOut = !leg.isLastFlightOut;
+      commitState({ rerender: 'board' });
+      showToast(
+        leg.isLastFlightOut
+          ? `${leg.flight} flagged as Last Flight Out (stranding risk)`
+          : `${leg.flight} Last Flight Out flag cleared`,
+        leg.isLastFlightOut ? 'caution' : 'go'
+      );
+    },
+    onUpdateLegInline(legId, field, rawValue) {
+      const trip = getActiveTrip();
+      const leg = trip?.legs.find((l) => l.id === legId);
+      if (!leg) return;
 
-        let changed = false;
+      let changed = false;
 
-        if (['openJ', 'openW', 'openY', 'standby'].includes(field)) {
-          const parsed = normalizeNullableCount(rawValue);
-          if (leg[field] !== parsed) {
-            leg[field] = parsed;
-            changed = true;
-          }
-        } else if (field === 'standbyPosition') {
-          const parsed = normalizeStandbyPosition(rawValue);
-          const nextPositions = parsed !== null ? [parsed] : [];
-          const prevPositions = normalizeStandbyPositions(leg.standbyPositions, leg.standbyPosition);
-          if (leg.standbyPosition !== parsed || prevPositions.join(',') !== nextPositions.join(',')) {
-            leg.standbyPosition = parsed;
-            leg.standbyPositions = nextPositions;
-            changed = true;
-          }
-        } else if (field === 'standbyPositions') {
-          const nextPositions = normalizeStandbyPositions(rawValue);
-          const nextLegacy = syncLegacyStandbyPosition(nextPositions);
-          const prevPositions = normalizeStandbyPositions(leg.standbyPositions, leg.standbyPosition);
-          if (prevPositions.join(',') !== nextPositions.join(',') || leg.standbyPosition !== nextLegacy) {
-            leg.standbyPositions = nextPositions;
-            leg.standbyPosition = nextLegacy;
-            changed = true;
-          }
-        } else if (field === 'connectMin') {
-          const parsed = String(rawValue).trim() === '' ? null : Math.max(0, Number(rawValue));
-          if (leg.connectMin !== parsed) {
-            leg.connectMin = parsed;
-            changed = true;
-          }
-        } else if (field === 'flight') {
-          const clean = String(rawValue || '').trim().toUpperCase();
-          if (clean) {
-            const norm = normalizeFlightCode(clean);
-            const nextFlight = norm.display || clean;
-            if (leg.flight !== nextFlight) {
-              leg.flight = nextFlight;
-              if (norm.carrier) leg.carrier = norm.carrier;
-              leg.scheduleSource = 'manual';
-              leg.verifiedAt = null;
-              if (!state.learnedSchedules) state.learnedSchedules = {};
-              recordLearnedSchedule(state.learnedSchedules, leg);
-              changed = true;
-            }
-          }
-        } else if (field === 'aircraft') {
-          const nextAc = String(rawValue || '').trim().toUpperCase();
-          if (leg.aircraft !== nextAc) {
-            leg.aircraft = nextAc;
+      if (['openJ', 'openW', 'openY', 'standby'].includes(field)) {
+        const parsed = normalizeNullableCount(rawValue);
+        if (leg[field] !== parsed) {
+          leg[field] = parsed;
+          changed = true;
+        }
+      } else if (field === 'standbyPosition') {
+        const parsed = normalizeStandbyPosition(rawValue);
+        const nextPositions = parsed !== null ? [parsed] : [];
+        const prevPositions = normalizeStandbyPositions(leg.standbyPositions, leg.standbyPosition);
+        if (leg.standbyPosition !== parsed || prevPositions.join(',') !== nextPositions.join(',')) {
+          leg.standbyPosition = parsed;
+          leg.standbyPositions = nextPositions;
+          changed = true;
+        }
+      } else if (field === 'standbyPositions') {
+        const nextPositions = normalizeStandbyPositions(rawValue);
+        const nextLegacy = syncLegacyStandbyPosition(nextPositions);
+        const prevPositions = normalizeStandbyPositions(leg.standbyPositions, leg.standbyPosition);
+        if (prevPositions.join(',') !== nextPositions.join(',') || leg.standbyPosition !== nextLegacy) {
+          leg.standbyPositions = nextPositions;
+          leg.standbyPosition = nextLegacy;
+          changed = true;
+        }
+      } else if (field === 'connectMin') {
+        const parsed = String(rawValue).trim() === '' ? null : Math.max(0, Number(rawValue));
+        if (leg.connectMin !== parsed) {
+          leg.connectMin = parsed;
+          changed = true;
+        }
+      } else if (field === 'flight') {
+        const clean = String(rawValue || '').trim().toUpperCase();
+        if (clean) {
+          const norm = normalizeFlightCode(clean);
+          const nextFlight = norm.display || clean;
+          if (leg.flight !== nextFlight) {
+            leg.flight = nextFlight;
+            if (norm.carrier) leg.carrier = norm.carrier;
+            leg.scheduleSource = 'manual';
+            leg.verifiedAt = null;
             if (!state.learnedSchedules) state.learnedSchedules = {};
             recordLearnedSchedule(state.learnedSchedules, leg);
             changed = true;
           }
-        } else if (field === 'priorityCode') {
-          if (leg.priorityCode !== rawValue) {
-            leg.priorityCode = rawValue;
-            leg.passType = getPriorityMeta(rawValue).label;
-            changed = true;
-          }
         }
-
-        if (changed) {
-          commitState();
+      } else if (field === 'aircraft') {
+        const nextAc = String(rawValue || '').trim().toUpperCase();
+        if (leg.aircraft !== nextAc) {
+          leg.aircraft = nextAc;
+          if (!state.learnedSchedules) state.learnedSchedules = {};
+          recordLearnedSchedule(state.learnedSchedules, leg);
+          changed = true;
         }
-      },
-      onStepLegField(legId, field, delta) {
-        const trip = getActiveTrip();
-        const leg = trip?.legs.find((l) => l.id === legId);
-        if (!leg) return;
-        leg[field] = Math.max(0, (Number(leg[field]) || 0) + delta);
-        commitState();
+      } else if (field === 'priorityCode') {
+        if (leg.priorityCode !== rawValue) {
+          leg.priorityCode = rawValue;
+          leg.passType = getPriorityMeta(rawValue).label;
+          changed = true;
+        }
       }
-    });
 
-    // Restore focus cleanly if the user was typing/tabbing inside an inline input
-    if (focusState) {
-      const posSelector = focusState.posIndex !== null && focusState.posIndex !== undefined
-        ? `[data-pos-index="${focusState.posIndex}"]`
-        : '';
-      const targetInput = boardEl.querySelector?.(
-        `[data-inline-leg="${focusState.legId}"][data-inline-field="${focusState.field}"]${posSelector}`
-      );
-      if (targetInput && typeof targetInput.focus === 'function') {
-        targetInput.focus({ preventScroll: true });
+      if (changed) {
+        commitState({ rerender: 'board' });
       }
+    },
+    onStepLegField(legId, field, delta) {
+      const trip = getActiveTrip();
+      const leg = trip?.legs.find((l) => l.id === legId);
+      if (!leg) return;
+      leg[field] = Math.max(0, (Number(leg[field]) || 0) + delta);
+      commitState({ rerender: 'board' });
+    }
+  });
+
+  // Restore focus cleanly if the user was typing/tabbing inside an inline input
+  if (focusState) {
+    const posSelector = focusState.posIndex !== null && focusState.posIndex !== undefined
+      ? `[data-pos-index="${focusState.posIndex}"]`
+      : '';
+    const targetInput = boardEl.querySelector?.(
+      `[data-inline-leg="${focusState.legId}"][data-inline-field="${focusState.field}"]${posSelector}`
+    );
+    if (targetInput && typeof targetInput.focus === 'function') {
+      targetInput.focus({ preventScroll: true });
+    }
+  }
+}
+
+function renderRiskOnly() {
+  const activeTrip = getActiveTrip();
+  const riskEl = document.getElementById('risk-content');
+  if (!riskEl) return;
+
+  renderAirportRiskPanel(riskEl, state, activeTrip, feedRuntime, {
+    onSelectBase(baseCode) {
+      if (state.homeBase === baseCode) return;
+      state.homeBase = baseCode;
+      if (activeTrip) activeTrip.homeBase = baseCode;
+      discoveryState.origin = baseCode;
+      commitState();
+      showToast(`Home base switched to ${baseCode}.`, 'go');
+    },
+    onCheckManualAirport(rawCode) {
+      handleCheckManualAirport(rawCode);
+    },
+    onRemoveCustomAirport(code) {
+      handleRemoveCustomAirport(code);
+    },
+    onOpenFeedSettings() {
+      openFeedSettingsModal(feedConfig, feedRuntime, scheduleApiConfig.rapidApiKey || state.rapidApiKey || '');
+    },
+    onSetAirportRisk(code, riskLevel) {
+      state.airportStates[code] = {
+        ...(state.airportStates[code] || {}),
+        risk: riskLevel,
+        manualRiskOverride: riskLevel
+      };
+      commitState();
+      showToast(`${code} disruption risk set to ${riskLevel}`, riskLevel === 'HIGH' ? 'nogo' : riskLevel === 'MOD' ? 'caution' : 'go');
+    },
+    onSetAirportNote(code, note) {
+      const prev = state.airportStates[code]?.note || '';
+      if (prev === note) return;
+      state.airportStates[code] = {
+        ...(state.airportStates[code] || {}),
+        note
+      };
+      commitState({ rerender: false });
+    }
+  });
+}
+
+function renderAll() {
+  renderTripSelector();
+  renderHeaderChecklistBadge();
+  renderSyncBar();
+  renderRipplePanel();
+
+  const autoBuildDialog = document.getElementById('modal-auto-build');
+  if (autoBuildDialog?.open) {
+    renderBuilderOnly();
+  } else {
+    const autoBuildKeyPill = document.getElementById('autobuild-key-pill');
+    if (autoBuildKeyPill) {
+      const hasKey = Boolean((scheduleApiConfig.rapidApiKey || state.rapidApiKey || '').trim());
+      autoBuildKeyPill.textContent = hasKey ? 'ADB' : 'KEY';
+      autoBuildKeyPill.classList.toggle('autobuild-pill-tag--missing', !hasKey);
     }
   }
 
-  if (riskEl) {
-    renderAirportRiskPanel(riskEl, state, activeTrip, feedRuntime, {
-      onSelectBase(baseCode) {
-        if (state.homeBase === baseCode) return;
-        state.homeBase = baseCode;
-        if (activeTrip) activeTrip.homeBase = baseCode;
-        discoveryState.origin = baseCode;
-        commitState();
-        showToast(`Home base switched to ${baseCode}.`, 'go');
-      },
-      onCheckManualAirport(rawCode) {
-        handleCheckManualAirport(rawCode);
-      },
-      onRemoveCustomAirport(code) {
-        handleRemoveCustomAirport(code);
-      },
-      onOpenFeedSettings() {
-        openFeedSettingsModal(feedConfig, feedRuntime, scheduleApiConfig.rapidApiKey || state.rapidApiKey || '');
-      },
-      onSetAirportRisk(code, riskLevel) {
-        state.airportStates[code] = {
-          ...(state.airportStates[code] || {}),
-          risk: riskLevel,
-          manualRiskOverride: riskLevel
-        };
-        commitState();
-        showToast(`${code} disruption risk set to ${riskLevel}`, riskLevel === 'HIGH' ? 'nogo' : riskLevel === 'MOD' ? 'caution' : 'go');
-      },
-      onSetAirportNote(code, note) {
-        const prev = state.airportStates[code]?.note || '';
-        if (prev === note) return;
-        state.airportStates[code] = {
-          ...(state.airportStates[code] || {}),
-          note
-        };
-        commitState({ rerender: false });
-      }
-    });
-  }
+  renderBoardOnly();
+  renderRiskOnly();
 
   if (uiState.drawerOpen) {
     renderDrawer();
@@ -878,7 +902,7 @@ async function handleDiscoverRoutes({ origin, dest, depDate, carrierFilter }) {
   discoveryState.statusKind = 'busy';
   discoveryState.statusMessage = `Scanning AeroDataBox departures from ${origin} & arrivals into ${dest} for ${depDate}...`;
   discoveryState.result = null;
-  renderAll();
+  renderBuilderOnly();
 
   const res = await discoverRouteOptions(origin, dest, depDate, carrierFilter, {
     rapidApiKey: scheduleApiConfig.rapidApiKey || state.rapidApiKey || '',
@@ -890,14 +914,14 @@ async function handleDiscoverRoutes({ origin, dest, depDate, carrierFilter }) {
     discoveryState.statusKind = 'miss';
     discoveryState.statusMessage = res.error || 'Route discovery failed.';
     discoveryState.needsKey = Boolean(res.needsKey);
-    renderAll();
+    renderBuilderOnly();
     return;
   }
 
   discoveryState.result = res;
   discoveryState.statusKind = 'ok';
   discoveryState.statusMessage = `✓ Found ${res.direct.length} nonstop & ${res.oneStops.length} 1-stop option(s) (${res.origin} → ${res.dest})`;
-  renderAll();
+  renderBuilderOnly();
 }
 
 function handleApplyDiscoveredRoutes(selectedIds = []) {
@@ -940,7 +964,7 @@ async function handleVerifyManualLeg(legId) {
 
   const queryDate = normalizeDateISO(leg.depDate) || normalizeDateISO(trip.startDate || trip.date);
   uiState.verifyingLegId = legId;
-  renderAll();
+  renderBoardOnly();
 
   const result = await lookupFlightSchedule(leg.flight, queryDate, {
     learnedSchedules: state.learnedSchedules || {},
@@ -977,7 +1001,7 @@ async function handleVerifyManualLeg(legId) {
     commitState();
     showToast(`✓ Verified ${leg.flight} via live AeroDataBox (${leg.origin}→${leg.dest} ${leg.dep}–${leg.arr})`, 'go');
   } else {
-    renderAll();
+    renderBoardOnly();
     showToast(result?.message || 'No live flights returned from AeroDataBox — verify RapidAPI key or date', 'caution');
   }
 }
@@ -996,19 +1020,56 @@ async function handleScheduleLookup(flight, depDate) {
   return result;
 }
 
-function applySegmentToLegModal(seg, { overwrite = true, resultSource = 'aerodatabox', resultVerifiedAt = null, updateBranch = false } = {}) {
-  const flightInput = document.getElementById('leg-flight');
-  const carrierInput = document.getElementById('leg-carrier');
-  const branchInput = document.getElementById('leg-branch');
-  const slotInput = document.getElementById('leg-plan-slot');
-  const originInput = document.getElementById('leg-origin');
-  const destInput = document.getElementById('leg-dest');
-  const aircraftInput = document.getElementById('leg-aircraft');
-  const depDateInput = document.getElementById('leg-dep-date');
-  const arrDateInput = document.getElementById('leg-arr-date');
-  const depInput = document.getElementById('leg-dep');
-  const arrInput = document.getElementById('leg-arr');
-  const legForm = document.getElementById('leg-editor-form');
+function resolveSnapshotProvenance(el, currentSnap) {
+  let scheduleSource = 'manual';
+  let verifiedAt = null;
+  if (el && (el.dataset.scheduleSource === 'aerodatabox' || el.dataset.scheduleSource === 'cached')) {
+    try {
+      const snap = el.dataset.verifiedSnapshot ? JSON.parse(el.dataset.verifiedSnapshot) : null;
+      if (
+        snap &&
+        snap.flight === currentSnap.flight &&
+        snap.origin === currentSnap.origin &&
+        snap.dest === currentSnap.dest &&
+        snap.depDate === currentSnap.depDate &&
+        snap.arrDate === currentSnap.arrDate &&
+        snap.dep === currentSnap.dep &&
+        snap.arr === currentSnap.arr
+      ) {
+        scheduleSource = el.dataset.scheduleSource;
+        verifiedAt = el.dataset.verifiedAt || new Date().toISOString();
+      }
+    } catch {
+      scheduleSource = 'manual';
+      verifiedAt = null;
+    }
+  }
+  return { scheduleSource, verifiedAt };
+}
+
+function clearProvenance(el) {
+  if (!el) return;
+  el.dataset.scheduleSource = 'manual';
+  el.dataset.verifiedAt = '';
+  el.dataset.verifiedSnapshot = '';
+}
+
+function applySegmentToFields(target, seg, { overwrite = true, resultSource = 'aerodatabox', resultVerifiedAt = null, updateBranch = false } = {}) {
+  if (!target || !seg) return;
+  const {
+    flightInput,
+    carrierInput,
+    originInput,
+    destInput,
+    aircraftInput,
+    depDateInput,
+    arrDateInput,
+    depInput,
+    arrInput,
+    provenanceEl,
+    clearAutoSynced = false,
+    onAfterApply = null
+  } = target;
 
   const norm = normalizeFlightCode(seg.flight || seg.flightNumber || flightInput?.value || '');
   if (flightInput && norm.display) flightInput.value = norm.display;
@@ -1018,22 +1079,23 @@ function applySegmentToLegModal(seg, { overwrite = true, resultSource = 'aerodat
   if (depInput && (seg.dep || seg.depTime)) depInput.value = seg.dep || seg.depTime;
   if (arrInput && (seg.arr || seg.arrTime)) arrInput.value = seg.arr || seg.arrTime;
   if (arrDateInput && seg.arrDate) arrDateInput.value = seg.arrDate;
-  if (originInput && seg.origin && (overwrite || !originInput.value.trim())) originInput.value = seg.origin;
-  if (destInput && seg.dest && (overwrite || !destInput.value.trim())) destInput.value = seg.dest;
+  if (originInput && seg.origin && (overwrite || !originInput.value.trim())) {
+    originInput.value = seg.origin;
+    if (clearAutoSynced) originInput.dataset.autoSynced = '0';
+  }
+  if (destInput && seg.dest && (overwrite || !destInput.value.trim())) {
+    destInput.value = seg.dest;
+    if (clearAutoSynced) destInput.dataset.autoSynced = '0';
+  }
   if (aircraftInput && (overwrite || !aircraftInput.value.trim())) aircraftInput.value = seg.aircraft || '';
 
-  if (updateBranch && branchInput && seg.origin && seg.dest && isDefaultBranchPlaceholder(branchInput.value)) {
-    const slot = slotInput?.value || 'A';
-    branchInput.value = `Plan ${slot}: ${norm.display || seg.flight} (${seg.origin} → ${seg.dest})`;
-  }
-
-  if (legForm) {
+  if (provenanceEl) {
     const nextSource = (seg.scheduleSource === 'aerodatabox' || seg.scheduleSource === 'cached')
       ? seg.scheduleSource
       : (resultSource === 'aerodatabox' || resultSource === 'cached' ? resultSource : 'manual');
-    legForm.dataset.scheduleSource = nextSource;
-    legForm.dataset.verifiedAt = nextSource !== 'manual' ? (seg.verifiedAt || resultVerifiedAt || new Date().toISOString()) : '';
-    legForm.dataset.verifiedSnapshot = nextSource !== 'manual'
+    provenanceEl.dataset.scheduleSource = nextSource;
+    provenanceEl.dataset.verifiedAt = nextSource !== 'manual' ? (seg.verifiedAt || resultVerifiedAt || new Date().toISOString()) : '';
+    provenanceEl.dataset.verifiedSnapshot = nextSource !== 'manual'
       ? JSON.stringify({
         flight: String(flightInput?.value || '').trim().toUpperCase(),
         origin: String(originInput?.value || '').trim().toUpperCase(),
@@ -1045,25 +1107,127 @@ function applySegmentToLegModal(seg, { overwrite = true, resultSource = 'aerodat
       })
       : '';
   }
+
+  if (typeof onAfterApply === 'function') {
+    onAfterApply(seg, norm, { updateBranch });
+  }
 }
 
-async function runLegModalLookup({ overwrite = false } = {}) {
-  const flightInput = document.getElementById('leg-flight');
-  const originInput = document.getElementById('leg-origin');
-  const destInput = document.getElementById('leg-dest');
-  const depDateInput = document.getElementById('leg-dep-date');
-  const statusEl = document.getElementById('leg-lookup-status');
-  const choicesEl = document.getElementById('leg-lookup-choices');
-  const btn = document.getElementById('btn-leg-lookup');
-  const legForm = document.getElementById('leg-editor-form');
+async function runRouteSearchForTarget(target) {
+  if (!target) return;
+  const { originInput, destInput, depDateInput, statusEl, choicesEl, searchBtn, emptyRouteHint } = target;
+
+  const orig = String(originInput?.value || '').trim().toUpperCase();
+  const dst = String(destInput?.value || '').trim().toUpperCase();
+  const depDateVal = normalizeDateISO(depDateInput?.value);
+
+  if (orig.length !== 3 || dst.length !== 3 || orig === dst) {
+    if (statusEl) {
+      statusEl.className = 'lookup-status lookup-status--miss';
+      statusEl.textContent = emptyRouteHint || 'Enter 3-letter Origin and Destination IATA codes first (e.g. SEA and DTW).';
+    }
+    renderRouteFlightPicker(choicesEl, []);
+    return;
+  }
+  if (!depDateVal) {
+    if (statusEl) {
+      statusEl.className = 'lookup-status lookup-status--miss';
+      statusEl.textContent = 'Select a Departure Date first.';
+    }
+    renderRouteFlightPicker(choicesEl, []);
+    return;
+  }
+
+  if (statusEl) {
+    statusEl.className = 'lookup-status lookup-status--busy';
+    statusEl.textContent = `Searching AeroDataBox flights for ${orig} → ${dst} on ${depDateVal}...`;
+  }
+  if (searchBtn) searchBtn.disabled = true;
+
+  const res = await searchRouteFlights(orig, dst, depDateVal, {
+    rapidApiKey: scheduleApiConfig.rapidApiKey || state.rapidApiKey || '',
+    feedConfig
+  });
+  if (searchBtn) searchBtn.disabled = false;
+
+  if (!res.ok || !res.flights.length) {
+    renderRouteFlightPicker(choicesEl, []);
+    if (statusEl) {
+      statusEl.className = 'lookup-status lookup-status--miss';
+      statusEl.textContent = res.error || 'No live flights returned from AeroDataBox — verify RapidAPI key or date';
+    }
+    return;
+  }
+
+  let currentFilter = 'all';
+  let selectedKey = '';
+
+  const rerenderPicker = () => {
+    renderRouteFlightPicker(choicesEl, res.flights, {
+      selectedKey,
+      origin: res.origin,
+      dest: res.dest,
+      depDate: res.depDate,
+      activeFilter: currentFilter,
+      onFilterChange(nextFilter) {
+        currentFilter = nextFilter;
+        rerenderPicker();
+      },
+      onSelect(seg, key) {
+        selectedKey = key;
+        applySegmentToFields(target, seg, {
+          overwrite: true,
+          resultSource: 'aerodatabox',
+          resultVerifiedAt: seg.verifiedAt || res.verifiedAt
+        });
+        if (!state.learnedSchedules) state.learnedSchedules = {};
+        recordLearnedSchedule(state.learnedSchedules, seg);
+        rerenderPicker();
+        if (statusEl) {
+          statusEl.className = 'lookup-status lookup-status--ok';
+          statusEl.textContent = `${formatScheduleSuccessSummary(seg)} (click another flight to switch)`;
+        }
+      }
+    });
+  };
+
+  if (statusEl) {
+    statusEl.className = 'lookup-status lookup-status--ok';
+    statusEl.textContent = `Found ${res.flights.length} AeroDataBox flight${res.flights.length === 1 ? '' : 's'} for ${res.origin} → ${res.dest} — click one to select:`;
+  }
+  rerenderPicker();
+}
+
+async function runFlightLookupForTarget(target, { overwrite = false } = {}) {
+  if (!target) return;
+  const {
+    flightInput,
+    originInput,
+    destInput,
+    depDateInput,
+    statusEl,
+    choicesEl,
+    lookupBtn,
+    provenanceEl,
+    emptyFlightHint,
+    fallbackToRouteSearch = false,
+    useTripCorridor = false
+  } = target;
 
   const flightVal = flightInput?.value.trim() || '';
   const depDateVal = normalizeDateISO(depDateInput?.value);
 
   if (!flightVal) {
+    if (fallbackToRouteSearch && overwrite) {
+      const origVal = String(originInput?.value || '').trim().toUpperCase();
+      const destVal = String(destInput?.value || '').trim().toUpperCase();
+      if (origVal.length === 3 && destVal.length === 3) {
+        return runRouteSearchForTarget(target);
+      }
+    }
     if (overwrite && statusEl) {
       statusEl.className = 'lookup-status lookup-status--miss';
-      statusEl.textContent = 'Enter a Flight # first (e.g. AS 313, AS 622, or DL 167)';
+      statusEl.textContent = emptyFlightHint || 'Enter a Flight # first (e.g. AS 313, AS 622, or DL 167)';
     }
     renderLookupSegmentPicker(choicesEl, []);
     return;
@@ -1074,10 +1238,10 @@ async function runLegModalLookup({ overwrite = false } = {}) {
     statusEl.className = 'lookup-status lookup-status--busy';
     statusEl.textContent = `Looking up ${flightVal.toUpperCase()}...`;
   }
-  if (btn) btn.disabled = true;
+  if (lookupBtn) lookupBtn.disabled = true;
 
   const result = await handleScheduleLookup(flightVal, depDateVal);
-  if (btn) btn.disabled = false;
+  if (lookupBtn) lookupBtn.disabled = false;
 
   const segments = Array.isArray(result?.schedules) && result.schedules.length
     ? result.schedules
@@ -1085,7 +1249,7 @@ async function runLegModalLookup({ overwrite = false } = {}) {
 
   if (result?.found && segments.length === 1) {
     renderLookupSegmentPicker(choicesEl, []);
-    applySegmentToLegModal(segments[0], {
+    applySegmentToFields(target, segments[0], {
       overwrite,
       resultSource: result.scheduleSource,
       resultVerifiedAt: result.verifiedAt,
@@ -1096,18 +1260,19 @@ async function runLegModalLookup({ overwrite = false } = {}) {
       statusEl.textContent = result.message;
     }
   } else if (result?.found && segments.length > 1) {
-    const activeTrip = getActiveTrip();
-    const tripOrigins = (activeTrip?.legs || []).map((l) => l.origin);
-    const tripDests = (activeTrip?.legs || []).map((l) => l.dest);
-    const preferredIdx = findPreferredSegmentIndex(segments, {
+    const corridorOpts = {
       typedOrigin: originInput?.value || '',
-      typedDest: destInput?.value || '',
-      tripOrigins,
-      tripDests
-    });
+      typedDest: destInput?.value || ''
+    };
+    if (useTripCorridor) {
+      const activeTrip = getActiveTrip();
+      corridorOpts.tripOrigins = (activeTrip?.legs || []).map((l) => l.origin);
+      corridorOpts.tripDests = (activeTrip?.legs || []).map((l) => l.dest);
+    }
+    const preferredIdx = findPreferredSegmentIndex(segments, corridorOpts);
 
     const handlePick = (seg, idx) => {
-      applySegmentToLegModal(seg, {
+      applySegmentToFields(target, seg, {
         overwrite: true,
         resultSource: result.scheduleSource,
         resultVerifiedAt: result.verifiedAt,
@@ -1125,7 +1290,7 @@ async function runLegModalLookup({ overwrite = false } = {}) {
     };
 
     if (preferredIdx >= 0) {
-      applySegmentToLegModal(segments[preferredIdx], {
+      applySegmentToFields(target, segments[preferredIdx], {
         overwrite: true,
         resultSource: result.scheduleSource,
         resultVerifiedAt: result.verifiedAt,
@@ -1136,11 +1301,7 @@ async function runLegModalLookup({ overwrite = false } = {}) {
         statusEl.textContent = `${formatScheduleSuccessSummary(segments[preferredIdx])} — ${segments.length} segments found`;
       }
     } else {
-      if (legForm) {
-        legForm.dataset.scheduleSource = 'manual';
-        legForm.dataset.verifiedAt = '';
-        legForm.dataset.verifiedSnapshot = '';
-      }
+      clearProvenance(provenanceEl);
       if (statusEl) {
         statusEl.className = 'lookup-status lookup-status--ok';
         statusEl.textContent = result.message || `Multiple flights found for ${segments[0].flight} — click a segment to select:`;
@@ -1154,16 +1315,44 @@ async function runLegModalLookup({ overwrite = false } = {}) {
     });
   } else {
     renderLookupSegmentPicker(choicesEl, []);
-    if (legForm) {
-      legForm.dataset.scheduleSource = 'manual';
-      legForm.dataset.verifiedAt = '';
-      legForm.dataset.verifiedSnapshot = '';
-    }
+    clearProvenance(provenanceEl);
     if (statusEl) {
       statusEl.className = 'lookup-status lookup-status--miss';
       statusEl.textContent = result?.message || 'No live flights returned from AeroDataBox — verify RapidAPI key or date';
     }
   }
+}
+
+function getLegModalLookupTarget() {
+  const branchInput = document.getElementById('leg-branch');
+  const slotInput = document.getElementById('leg-plan-slot');
+  return {
+    flightInput: document.getElementById('leg-flight'),
+    carrierInput: document.getElementById('leg-carrier'),
+    originInput: document.getElementById('leg-origin'),
+    destInput: document.getElementById('leg-dest'),
+    aircraftInput: document.getElementById('leg-aircraft'),
+    depDateInput: document.getElementById('leg-dep-date'),
+    arrDateInput: document.getElementById('leg-arr-date'),
+    depInput: document.getElementById('leg-dep'),
+    arrInput: document.getElementById('leg-arr'),
+    statusEl: document.getElementById('leg-lookup-status'),
+    choicesEl: document.getElementById('leg-lookup-choices'),
+    lookupBtn: document.getElementById('btn-leg-lookup'),
+    provenanceEl: document.getElementById('leg-editor-form'),
+    emptyFlightHint: 'Enter a Flight # first (e.g. AS 313, AS 622, or DL 167)',
+    useTripCorridor: true,
+    onAfterApply(seg, norm, { updateBranch }) {
+      if (updateBranch && branchInput && seg.origin && seg.dest && isDefaultBranchPlaceholder(branchInput.value)) {
+        const slot = slotInput?.value || 'A';
+        branchInput.value = `Plan ${slot}: ${norm.display || seg.flight} (${seg.origin} → ${seg.dest})`;
+      }
+    }
+  };
+}
+
+function runLegModalLookup(opts = {}) {
+  return runFlightLookupForTarget(getLegModalLookupTarget(), opts);
 }
 
 function openAddLeg(branchName = null, slotCode = 'A', seq = 1, originOverride = null) {
@@ -1191,19 +1380,18 @@ async function handleRefreshFeeds({ silent = false } = {}) {
 
   feedRuntime.loading = true;
   if (btn) btn.disabled = true;
-  renderAll();
+  renderRipplePanel();
+  renderRiskOnly();
   if (!silent) showToast(`Fetching live FAA NAS + WX for ${allCodes.length} airports...`);
 
-  // 1. Fetch FAA NAS Status first (or in parallel, then merge)
-  const faaRes = await fetchFaaNasStatus(feedConfig);
+  // Fetch FAA NAS Status and AviationWeather.gov + Open-Meteo in parallel
+  const faaPromise = fetchFaaNasStatus(feedConfig, { forceRefresh: !silent });
+  const [faaRes, wxRes] = await Promise.all([
+    faaPromise,
+    fetchCombinedAviationWeather(allCodes, { feedConfig, faaPromise })
+  ]);
   feedRuntime.faaOk = faaRes.ok;
   feedRuntime.faaNotice = faaRes.ok ? '' : (faaRes.error || '');
-
-  // 2. Fetch combined AviationWeather.gov METAR/TAF + Open-Meteo
-  const wxRes = await fetchCombinedAviationWeather(allCodes, {
-    feedConfig,
-    faaByAirport: faaRes.byAirport || {}
-  });
 
   const activeSources = [];
   if (faaRes.ok) activeSources.push(faaRes.viaProxy ? 'FAA NAS (Proxy)' : 'FAA NAS');
@@ -1214,7 +1402,8 @@ async function handleRefreshFeeds({ silent = false } = {}) {
   if (btn) btn.disabled = false;
 
   if (!faaRes.ok && !wxRes.ok) {
-    renderAll();
+    renderRipplePanel();
+    renderRiskOnly();
     if (!silent) showToast('Live feeds unavailable (offline or blocked). Manual risk controls remain active.', 'caution');
     return;
   }
@@ -1258,7 +1447,7 @@ async function handleCheckManualAirport(rawInput) {
   if (!cleaned) {
     feedRuntime.manualLookupKind = 'miss';
     feedRuntime.manualLookupStatus = 'Enter a 3-letter IATA or 4-letter ICAO airport code (e.g. SFO, DEN, HND).';
-    renderAll();
+    renderRiskOnly();
     return;
   }
 
@@ -1266,14 +1455,14 @@ async function handleCheckManualAirport(rawInput) {
   feedRuntime.manualLookupLoading = true;
   feedRuntime.manualLookupKind = 'busy';
   feedRuntime.manualLookupStatus = `Resolving ${cleaned} station metadata...`;
-  renderAll();
+  renderRiskOnly();
 
   const resolved = await resolveAirportStation(cleaned, feedConfig);
   if (!resolved.ok) {
     feedRuntime.manualLookupLoading = false;
     feedRuntime.manualLookupKind = 'miss';
     feedRuntime.manualLookupStatus = resolved.error || `Airport "${cleaned}" not found.`;
-    renderAll();
+    renderRiskOnly();
     return;
   }
 
@@ -1306,17 +1495,16 @@ async function handleCheckManualAirport(rawInput) {
 
   feedRuntime.focusedHub = code;
   feedRuntime.manualLookupStatus = `Fetching live WX & FAA NAS for ${code} (${stationMeta?.icao || code})...`;
-  renderAll();
+  renderRiskOnly();
 
-  const faaRes = await fetchFaaNasStatus(feedConfig);
+  const faaPromise = fetchFaaNasStatus(feedConfig);
+  const [faaRes, wxRes] = await Promise.all([
+    faaPromise,
+    fetchCombinedAviationWeather([code], { feedConfig, faaPromise })
+  ]);
   feedRuntime.faaOk = faaRes.ok;
   if (!faaRes.ok && faaRes.error) feedRuntime.faaNotice = faaRes.error;
   else if (faaRes.ok) feedRuntime.faaNotice = '';
-
-  const wxRes = await fetchCombinedAviationWeather([code], {
-    feedConfig,
-    faaByAirport: faaRes.byAirport || {}
-  });
 
   const activeSources = [];
   if (faaRes.ok) activeSources.push(faaRes.viaProxy ? 'FAA NAS (Proxy)' : 'FAA NAS');
@@ -1405,7 +1593,7 @@ async function handlePushSync({ silent = false } = {}) {
   updateSyncModalDiagnostic(syncConfig, 'Pushing trips, route trees, checklists & ZED notes to GitHub Gist...');
 
   try {
-    const payload = saveState(state);
+    const payload = buildSyncPayload(state);
     const result = await pushToGist(syncConfig, payload);
     syncConfig.lastSyncedAt = result.syncedAt;
     syncConfig.lastSyncAction = 'PUSH';
@@ -1435,8 +1623,25 @@ async function handlePullSync({ silent = false } = {}) {
   updateSyncModalDiagnostic(syncConfig, 'Pulling remote trip plans from GitHub Gist...');
 
   try {
+    const prevAirportStates = state.airportStates || {};
     const result = await pullFromGist(syncConfig);
     state = result.payload;
+    // Preserve locally fetched live WX/FAA snapshots when remote Gist omits transient weather
+    for (const [code, prevEntry] of Object.entries(prevAirportStates)) {
+      if (!prevEntry) continue;
+      const remoteEntry = state.airportStates[code] || {};
+      if (!remoteEntry.wx && prevEntry.wx) {
+        state.airportStates[code] = {
+          ...prevEntry,
+          ...remoteEntry,
+          wx: prevEntry.wx,
+          faa: remoteEntry.faa || prevEntry.faa || null,
+          metar: remoteEntry.metar || prevEntry.metar || '',
+          wxCat: remoteEntry.wxCat || prevEntry.wxCat || '',
+          risk: remoteEntry.manualRiskOverride || prevEntry.risk || 'LOW'
+        };
+      }
+    }
     hydrateDynamicAirportsFromState(state);
     if (state.rapidApiKey) {
       scheduleApiConfig.rapidApiKey = state.rapidApiKey;
@@ -1473,7 +1678,7 @@ async function handleCreateGist() {
   updateSyncModalDiagnostic(syncConfig, 'Creating new secret GitHub Gist...');
 
   try {
-    const payload = saveState(state);
+    const payload = buildSyncPayload(state);
     const created = await createPrivateGist({ pat, filename }, payload);
     syncConfig = {
       ...syncConfig,
@@ -1533,14 +1738,18 @@ function wireEvents() {
     openFeedSettingsModal(feedConfig, feedRuntime, scheduleApiConfig.rapidApiKey || state.rapidApiKey || '');
   });
 
-  document.getElementById('btn-toggle-feed-rapid-key')?.addEventListener('click', () => {
-    const keyInput = document.getElementById('feed-rapidapi-key');
-    const toggleBtn = document.getElementById('btn-toggle-feed-rapid-key');
-    if (!keyInput || !toggleBtn) return;
-    const showing = keyInput.type === 'text';
-    keyInput.type = showing ? 'password' : 'text';
-    toggleBtn.textContent = showing ? 'Show' : 'Hide';
-  });
+  const wirePasswordToggle = (btnId, inputId) => {
+    document.getElementById(btnId)?.addEventListener('click', () => {
+      const keyInput = document.getElementById(inputId);
+      const toggleBtn = document.getElementById(btnId);
+      if (!keyInput || !toggleBtn) return;
+      const showing = keyInput.type === 'text';
+      keyInput.type = showing ? 'password' : 'text';
+      toggleBtn.textContent = showing ? 'Show' : 'Hide';
+    });
+  };
+
+  wirePasswordToggle('btn-toggle-feed-rapid-key', 'feed-rapidapi-key');
 
   // Auto-Build Routes Modal Trigger
   document.getElementById('btn-open-auto-build')?.addEventListener('click', () => {
@@ -1549,7 +1758,7 @@ function wireEvents() {
     if (!discoveryState.depDate && active) {
       discoveryState.depDate = normalizeDateISO(active.startDate || active.date);
     }
-    renderAll();
+    renderBuilderOnly();
     openAutoBuildModal();
   });
 
@@ -1599,21 +1808,8 @@ function wireEvents() {
     openScheduleApiModal(scheduleApiConfig, Object.keys(state.learnedSchedules || {}).length);
   });
 
-  document.getElementById('btn-toggle-rapid-key')?.addEventListener('click', () => {
-    const keyInput = document.getElementById('sched-rapidapi-key');
-    const toggleBtn = document.getElementById('btn-toggle-rapid-key');
-    const showing = keyInput.type === 'text';
-    keyInput.type = showing ? 'password' : 'text';
-    toggleBtn.textContent = showing ? 'Show' : 'Hide';
-  });
-
-  document.getElementById('btn-toggle-sched-key')?.addEventListener('click', () => {
-    const keyInput = document.getElementById('sched-api-key');
-    const toggleBtn = document.getElementById('btn-toggle-sched-key');
-    const showing = keyInput.type === 'text';
-    keyInput.type = showing ? 'password' : 'text';
-    toggleBtn.textContent = showing ? 'Show' : 'Hide';
-  });
+  wirePasswordToggle('btn-toggle-rapid-key', 'sched-rapidapi-key');
+  wirePasswordToggle('btn-toggle-sched-key', 'sched-api-key');
 
   document.getElementById('btn-sched-clear')?.addEventListener('click', () => {
     scheduleApiConfig = { ...scheduleApiConfig, rapidApiKey: '', apiKey: '' };
@@ -1822,514 +2018,67 @@ function wireEvents() {
     }
   }
 
-  function applySegmentToExtraLegCard(card, seg, { overwrite = true, resultSource = 'aerodatabox', resultVerifiedAt = null } = {}) {
-    if (!card || !seg) return;
+  function getExtraLegLookupTarget(card) {
+    if (!card) return null;
     const f = (name) => card.querySelector(`[data-extra-field="${name}"]`);
-    const flightInput = f('flight');
-    const carrierInput = f('carrier');
-    const originInput = f('origin');
-    const destInput = f('dest');
-    const aircraftInput = f('aircraft');
-    const depDateInput = f('depDate');
-    const arrDateInput = f('arrDate');
-    const depInput = f('dep');
-    const arrInput = f('arr');
-
-    const norm = normalizeFlightCode(seg.flight || seg.flightNumber || flightInput?.value || '');
-    if (flightInput && norm.display) flightInput.value = norm.display;
-    if (carrierInput && (seg.carrier || norm.carrier) && (overwrite || !carrierInput.value.trim())) {
-      carrierInput.value = seg.carrier || norm.carrier;
-    }
-    if (depInput && (seg.dep || seg.depTime)) depInput.value = seg.dep || seg.depTime;
-    if (arrInput && (seg.arr || seg.arrTime)) arrInput.value = seg.arr || seg.arrTime;
-    if (arrDateInput && seg.arrDate) arrDateInput.value = seg.arrDate;
-    if (originInput && seg.origin && (overwrite || !originInput.value.trim())) {
-      originInput.value = seg.origin;
-      originInput.dataset.autoSynced = '0';
-    }
-    if (destInput && seg.dest && (overwrite || !destInput.value.trim())) {
-      destInput.value = seg.dest;
-      destInput.dataset.autoSynced = '0';
-    }
-    if (aircraftInput && (overwrite || !aircraftInput.value.trim())) aircraftInput.value = seg.aircraft || '';
-
-    const nextSource = (seg.scheduleSource === 'aerodatabox' || seg.scheduleSource === 'cached')
-      ? seg.scheduleSource
-      : (resultSource === 'aerodatabox' || resultSource === 'cached' ? resultSource : 'manual');
-    card.dataset.scheduleSource = nextSource;
-    card.dataset.verifiedAt = nextSource !== 'manual' ? (seg.verifiedAt || resultVerifiedAt || new Date().toISOString()) : '';
-    card.dataset.verifiedSnapshot = nextSource !== 'manual'
-      ? JSON.stringify({
-        flight: String(flightInput?.value || '').trim().toUpperCase(),
-        origin: String(originInput?.value || '').trim().toUpperCase(),
-        dest: String(destInput?.value || '').trim().toUpperCase(),
-        depDate: normalizeDateISO(depDateInput?.value),
-        arrDate: normalizeDateISO(arrDateInput?.value),
-        dep: String(depInput?.value || '').trim(),
-        arr: String(arrInput?.value || '').trim()
-      })
-      : '';
+    return {
+      flightInput: f('flight'),
+      carrierInput: f('carrier'),
+      originInput: f('origin'),
+      destInput: f('dest'),
+      aircraftInput: f('aircraft'),
+      depDateInput: f('depDate'),
+      arrDateInput: f('arrDate'),
+      depInput: f('dep'),
+      arrInput: f('arr'),
+      statusEl: card.querySelector('[data-extra-status]'),
+      choicesEl: card.querySelector('[data-extra-choices]'),
+      lookupBtn: card.querySelector('[data-extra-action="lookup"]'),
+      searchBtn: card.querySelector('[data-extra-action="route-search"]'),
+      provenanceEl: card,
+      clearAutoSynced: true,
+      fallbackToRouteSearch: true,
+      emptyFlightHint: 'Enter Origin & Destination (click Find Flights) or enter a Flight #',
+      emptyRouteHint: 'Enter 3-letter Origin and Destination IATA codes first (e.g. DTW and SEA).'
+    };
   }
 
-  async function runExtraLegLookup(card, { overwrite = false } = {}) {
-    if (!card) return;
-    const flightInput = card.querySelector('[data-extra-field="flight"]');
-    const originInput = card.querySelector('[data-extra-field="origin"]');
-    const destInput = card.querySelector('[data-extra-field="dest"]');
-    const depDateInput = card.querySelector('[data-extra-field="depDate"]');
-    const statusEl = card.querySelector('[data-extra-status]');
-    const choicesEl = card.querySelector('[data-extra-choices]');
-    const btn = card.querySelector('[data-extra-action="lookup"]');
-
-    const flightVal = flightInput?.value.trim() || '';
-    const depDateVal = normalizeDateISO(depDateInput?.value);
-
-    if (!flightVal) {
-      const origVal = String(originInput?.value || '').trim().toUpperCase();
-      const destVal = String(destInput?.value || '').trim().toUpperCase();
-      if (overwrite && origVal.length === 3 && destVal.length === 3) {
-        return runExtraLegRouteSearch(card);
-      }
-      if (overwrite && statusEl) {
-        statusEl.className = 'lookup-status lookup-status--miss';
-        statusEl.textContent = 'Enter Origin & Destination (click Find Flights) or enter a Flight #';
-      }
-      renderLookupSegmentPicker(choicesEl, []);
-      return;
-    }
-    if (!overwrite && !depDateVal) return;
-
-    if (statusEl) {
-      statusEl.className = 'lookup-status lookup-status--busy';
-      statusEl.textContent = `Looking up ${flightVal.toUpperCase()}...`;
-    }
-    if (btn) btn.disabled = true;
-
-    const result = await handleScheduleLookup(flightVal, depDateVal);
-    if (btn) btn.disabled = false;
-
-    const segments = Array.isArray(result?.schedules) && result.schedules.length
-      ? result.schedules
-      : (result?.schedule ? [result.schedule] : []);
-
-    if (result?.found && segments.length === 1) {
-      renderLookupSegmentPicker(choicesEl, []);
-      applySegmentToExtraLegCard(card, segments[0], {
-        overwrite,
-        resultSource: result.scheduleSource,
-        resultVerifiedAt: result.verifiedAt
-      });
-      if (statusEl) {
-        statusEl.className = 'lookup-status lookup-status--ok';
-        statusEl.textContent = result.message;
-      }
-    } else if (result?.found && segments.length > 1) {
-      const preferredIdx = findPreferredSegmentIndex(segments, {
-        typedOrigin: originInput?.value || '',
-        typedDest: destInput?.value || ''
-      });
-
-      const handlePick = (seg, idx) => {
-        applySegmentToExtraLegCard(card, seg, {
-          overwrite: true,
-          resultSource: result.scheduleSource,
-          resultVerifiedAt: result.verifiedAt
-        });
-        renderLookupSegmentPicker(choicesEl, segments, {
-          selectedIdx: idx,
-          flightLabel: seg.flight,
-          onSelect: handlePick
-        });
-        if (statusEl) {
-          statusEl.className = 'lookup-status lookup-status--ok';
-          statusEl.textContent = `${formatScheduleSuccessSummary(seg)} (click another segment to switch)`;
-        }
-      };
-
-      if (preferredIdx >= 0) {
-        applySegmentToExtraLegCard(card, segments[preferredIdx], {
-          overwrite: true,
-          resultSource: result.scheduleSource,
-          resultVerifiedAt: result.verifiedAt
-        });
-        if (statusEl) {
-          statusEl.className = 'lookup-status lookup-status--ok';
-          statusEl.textContent = `${formatScheduleSuccessSummary(segments[preferredIdx])} — ${segments.length} segments found`;
-        }
-      } else {
-        card.dataset.scheduleSource = 'manual';
-        card.dataset.verifiedAt = '';
-        card.dataset.verifiedSnapshot = '';
-        if (statusEl) {
-          statusEl.className = 'lookup-status lookup-status--ok';
-          statusEl.textContent = result.message || `Multiple flights found for ${segments[0].flight} — click a segment to select:`;
-        }
-      }
-
-      renderLookupSegmentPicker(choicesEl, segments, {
-        selectedIdx: preferredIdx,
-        flightLabel: segments[0].flight,
-        onSelect: handlePick
-      });
-    } else {
-      renderLookupSegmentPicker(choicesEl, []);
-      card.dataset.scheduleSource = 'manual';
-      card.dataset.verifiedAt = '';
-      card.dataset.verifiedSnapshot = '';
-      if (statusEl) {
-        statusEl.className = 'lookup-status lookup-status--miss';
-        statusEl.textContent = result?.message || 'No live flights returned from AeroDataBox — verify RapidAPI key or date';
-      }
-    }
-  }
-
-  function applySegmentToNewTripModal(seg, { overwrite = true, resultSource = 'aerodatabox', resultVerifiedAt = null } = {}) {
-    const flightInput = document.getElementById('new-trip-flight');
-    const carrierInput = document.getElementById('new-trip-carrier');
-    const originInput = document.getElementById('new-trip-origin');
-    const destInput = document.getElementById('new-trip-dest');
-    const aircraftInput = document.getElementById('new-trip-aircraft');
-    const depDateInput = document.getElementById('new-trip-start-date');
-    const arrDateInput = document.getElementById('new-trip-arr-date');
-    const depInput = document.getElementById('new-trip-dep');
-    const arrInput = document.getElementById('new-trip-arr');
+  function getNewTripLookupTarget() {
     const nameInput = document.getElementById('new-trip-name');
-    const form = document.getElementById('new-trip-form');
-
-    const norm = normalizeFlightCode(seg.flight || seg.flightNumber || flightInput?.value || '');
-    if (flightInput && norm.display) flightInput.value = norm.display;
-    if (carrierInput && (seg.carrier || norm.carrier) && (overwrite || !carrierInput.value.trim())) {
-      carrierInput.value = seg.carrier || norm.carrier;
-    }
-    if (depInput && (seg.dep || seg.depTime)) depInput.value = seg.dep || seg.depTime;
-    if (arrInput && (seg.arr || seg.arrTime)) arrInput.value = seg.arr || seg.arrTime;
-    if (arrDateInput && seg.arrDate) arrDateInput.value = seg.arrDate;
-    if (originInput && seg.origin && (overwrite || !originInput.value.trim())) originInput.value = seg.origin;
-    if (destInput && seg.dest && (overwrite || !destInput.value.trim())) destInput.value = seg.dest;
-    if (aircraftInput && (overwrite || !aircraftInput.value.trim())) aircraftInput.value = seg.aircraft || '';
-    if (nameInput && !nameInput.value.trim() && seg.origin && seg.dest) {
-      const tType = normalizeTripType(document.getElementById('new-trip-type')?.value);
-      nameInput.placeholder = tType === 'roundtrip'
-        ? `${seg.origin} ⇄ ${seg.dest}`
-        : `${seg.origin} → ${seg.dest} (${norm.display || seg.flight})`;
-    }
-
-    if (form) {
-      const nextSource = (seg.scheduleSource === 'aerodatabox' || seg.scheduleSource === 'cached')
-        ? seg.scheduleSource
-        : (resultSource === 'aerodatabox' || resultSource === 'cached' ? resultSource : 'manual');
-      form.dataset.scheduleSource = nextSource;
-      form.dataset.verifiedAt = nextSource !== 'manual' ? (seg.verifiedAt || resultVerifiedAt || new Date().toISOString()) : '';
-      form.dataset.verifiedSnapshot = nextSource !== 'manual'
-        ? JSON.stringify({
-          flight: String(flightInput?.value || '').trim().toUpperCase(),
-          origin: String(originInput?.value || '').trim().toUpperCase(),
-          dest: String(destInput?.value || '').trim().toUpperCase(),
-          depDate: normalizeDateISO(depDateInput?.value),
-          arrDate: normalizeDateISO(arrDateInput?.value),
-          dep: String(depInput?.value || '').trim(),
-          arr: String(arrInput?.value || '').trim()
-        })
-        : '';
-    }
-
-    syncExtraLegsFromLeg1();
-  }
-
-  async function runExtraLegRouteSearch(card) {
-    if (!card) return;
-    const originInput = card.querySelector('[data-extra-field="origin"]');
-    const destInput = card.querySelector('[data-extra-field="dest"]');
-    const depDateInput = card.querySelector('[data-extra-field="depDate"]');
-    const statusEl = card.querySelector('[data-extra-status]');
-    const choicesEl = card.querySelector('[data-extra-choices]');
-    const searchBtn = card.querySelector('[data-extra-action="route-search"]');
-
-    const orig = String(originInput?.value || '').trim().toUpperCase();
-    const dst = String(destInput?.value || '').trim().toUpperCase();
-    const depDateVal = normalizeDateISO(depDateInput?.value);
-
-    if (orig.length !== 3 || dst.length !== 3 || orig === dst) {
-      if (statusEl) {
-        statusEl.className = 'lookup-status lookup-status--miss';
-        statusEl.textContent = 'Enter 3-letter Origin and Destination IATA codes first (e.g. DTW and SEA).';
-      }
-      renderRouteFlightPicker(choicesEl, []);
-      return;
-    }
-    if (!depDateVal) {
-      if (statusEl) {
-        statusEl.className = 'lookup-status lookup-status--miss';
-        statusEl.textContent = 'Select a Departure Date first.';
-      }
-      renderRouteFlightPicker(choicesEl, []);
-      return;
-    }
-
-    if (statusEl) {
-      statusEl.className = 'lookup-status lookup-status--busy';
-      statusEl.textContent = `Searching AeroDataBox flights for ${orig} → ${dst} on ${depDateVal}...`;
-    }
-    if (searchBtn) searchBtn.disabled = true;
-
-    const res = await searchRouteFlights(orig, dst, depDateVal, {
-      rapidApiKey: scheduleApiConfig.rapidApiKey || state.rapidApiKey || '',
-      feedConfig
-    });
-    if (searchBtn) searchBtn.disabled = false;
-
-    if (!res.ok || !res.flights.length) {
-      renderRouteFlightPicker(choicesEl, []);
-      if (statusEl) {
-        statusEl.className = 'lookup-status lookup-status--miss';
-        statusEl.textContent = res.error || 'No live flights returned from AeroDataBox — verify RapidAPI key or date';
-      }
-      return;
-    }
-
-    let currentFilter = 'all';
-    let selectedKey = '';
-
-    const rerenderPicker = () => {
-      renderRouteFlightPicker(choicesEl, res.flights, {
-        selectedKey,
-        origin: res.origin,
-        dest: res.dest,
-        depDate: res.depDate,
-        activeFilter: currentFilter,
-        onFilterChange(nextFilter) {
-          currentFilter = nextFilter;
-          rerenderPicker();
-        },
-        onSelect(seg, key) {
-          selectedKey = key;
-          applySegmentToExtraLegCard(card, seg, {
-            overwrite: true,
-            resultSource: 'aerodatabox',
-            resultVerifiedAt: seg.verifiedAt || res.verifiedAt
-          });
-          if (!state.learnedSchedules) state.learnedSchedules = {};
-          recordLearnedSchedule(state.learnedSchedules, seg);
-          rerenderPicker();
-          if (statusEl) {
-            statusEl.className = 'lookup-status lookup-status--ok';
-            statusEl.textContent = `${formatScheduleSuccessSummary(seg)} (click another flight to switch)`;
-          }
+    return {
+      flightInput: document.getElementById('new-trip-flight'),
+      carrierInput: document.getElementById('new-trip-carrier'),
+      originInput: document.getElementById('new-trip-origin'),
+      destInput: document.getElementById('new-trip-dest'),
+      aircraftInput: document.getElementById('new-trip-aircraft'),
+      depDateInput: document.getElementById('new-trip-start-date'),
+      arrDateInput: document.getElementById('new-trip-arr-date'),
+      depInput: document.getElementById('new-trip-dep'),
+      arrInput: document.getElementById('new-trip-arr'),
+      statusEl: document.getElementById('new-trip-lookup-status'),
+      choicesEl: document.getElementById('new-trip-lookup-choices'),
+      lookupBtn: document.getElementById('btn-new-trip-lookup'),
+      searchBtn: document.getElementById('btn-new-trip-route-search'),
+      provenanceEl: document.getElementById('new-trip-form'),
+      fallbackToRouteSearch: true,
+      emptyFlightHint: 'Enter Origin & Destination (click Find Flights) or enter a Flight # (e.g. AS 313)',
+      emptyRouteHint: 'Enter 3-letter Origin and Destination IATA codes first (e.g. SEA and DTW).',
+      onAfterApply(seg, norm) {
+        if (nameInput && !nameInput.value.trim() && seg.origin && seg.dest) {
+          const tType = normalizeTripType(document.getElementById('new-trip-type')?.value);
+          nameInput.placeholder = tType === 'roundtrip'
+            ? `${seg.origin} ⇄ ${seg.dest}`
+            : `${seg.origin} → ${seg.dest} (${norm.display || seg.flight})`;
         }
-      });
+        syncExtraLegsFromLeg1();
+      }
     };
-
-    if (statusEl) {
-      statusEl.className = 'lookup-status lookup-status--ok';
-      statusEl.textContent = `Found ${res.flights.length} AeroDataBox flight${res.flights.length === 1 ? '' : 's'} for ${res.origin} → ${res.dest} — click one to select:`;
-    }
-    rerenderPicker();
   }
 
-  async function runNewTripRouteSearch() {
-    const originInput = document.getElementById('new-trip-origin');
-    const destInput = document.getElementById('new-trip-dest');
-    const depDateInput = document.getElementById('new-trip-start-date');
-    const statusEl = document.getElementById('new-trip-lookup-status');
-    const choicesEl = document.getElementById('new-trip-lookup-choices');
-    const searchBtn = document.getElementById('btn-new-trip-route-search');
-
-    const orig = String(originInput?.value || '').trim().toUpperCase();
-    const dst = String(destInput?.value || '').trim().toUpperCase();
-    const depDateVal = normalizeDateISO(depDateInput?.value);
-
-    if (orig.length !== 3 || dst.length !== 3 || orig === dst) {
-      if (statusEl) {
-        statusEl.className = 'lookup-status lookup-status--miss';
-        statusEl.textContent = 'Enter 3-letter Origin and Destination IATA codes first (e.g. SEA and DTW).';
-      }
-      renderRouteFlightPicker(choicesEl, []);
-      return;
-    }
-    if (!depDateVal) {
-      if (statusEl) {
-        statusEl.className = 'lookup-status lookup-status--miss';
-        statusEl.textContent = 'Select a Departure Date first.';
-      }
-      renderRouteFlightPicker(choicesEl, []);
-      return;
-    }
-
-    if (statusEl) {
-      statusEl.className = 'lookup-status lookup-status--busy';
-      statusEl.textContent = `Searching AeroDataBox flights for ${orig} → ${dst} on ${depDateVal}...`;
-    }
-    if (searchBtn) searchBtn.disabled = true;
-
-    const res = await searchRouteFlights(orig, dst, depDateVal, {
-      rapidApiKey: scheduleApiConfig.rapidApiKey || state.rapidApiKey || '',
-      feedConfig
-    });
-    if (searchBtn) searchBtn.disabled = false;
-
-    if (!res.ok || !res.flights.length) {
-      renderRouteFlightPicker(choicesEl, []);
-      if (statusEl) {
-        statusEl.className = 'lookup-status lookup-status--miss';
-        statusEl.textContent = res.error || 'No live flights returned from AeroDataBox — verify RapidAPI key or date';
-      }
-      return;
-    }
-
-    let currentFilter = 'all';
-    let selectedKey = '';
-
-    const rerenderPicker = () => {
-      renderRouteFlightPicker(choicesEl, res.flights, {
-        selectedKey,
-        origin: res.origin,
-        dest: res.dest,
-        depDate: res.depDate,
-        activeFilter: currentFilter,
-        onFilterChange(nextFilter) {
-          currentFilter = nextFilter;
-          rerenderPicker();
-        },
-        onSelect(seg, key) {
-          selectedKey = key;
-          applySegmentToNewTripModal(seg, {
-            overwrite: true,
-            resultSource: 'aerodatabox',
-            resultVerifiedAt: seg.verifiedAt || res.verifiedAt
-          });
-          if (!state.learnedSchedules) state.learnedSchedules = {};
-          recordLearnedSchedule(state.learnedSchedules, seg);
-          rerenderPicker();
-          if (statusEl) {
-            statusEl.className = 'lookup-status lookup-status--ok';
-            statusEl.textContent = `${formatScheduleSuccessSummary(seg)} (click another flight to switch)`;
-          }
-        }
-      });
-    };
-
-    if (statusEl) {
-      statusEl.className = 'lookup-status lookup-status--ok';
-      statusEl.textContent = `Found ${res.flights.length} AeroDataBox flight${res.flights.length === 1 ? '' : 's'} for ${res.origin} → ${res.dest} — click one to select:`;
-    }
-    rerenderPicker();
-  }
-
-  async function runNewTripModalLookup({ overwrite = false } = {}) {
-    const flightInput = document.getElementById('new-trip-flight');
-    const originInput = document.getElementById('new-trip-origin');
-    const destInput = document.getElementById('new-trip-dest');
-    const depDateInput = document.getElementById('new-trip-start-date');
-    const statusEl = document.getElementById('new-trip-lookup-status');
-    const choicesEl = document.getElementById('new-trip-lookup-choices');
-    const btn = document.getElementById('btn-new-trip-lookup');
-    const form = document.getElementById('new-trip-form');
-
-    const flightVal = flightInput?.value.trim() || '';
-    const depDateVal = normalizeDateISO(depDateInput?.value);
-
-    if (!flightVal) {
-      const origVal = String(originInput?.value || '').trim().toUpperCase();
-      const destVal = String(destInput?.value || '').trim().toUpperCase();
-      if (overwrite && origVal.length === 3 && destVal.length === 3) {
-        return runNewTripRouteSearch();
-      }
-      if (overwrite && statusEl) {
-        statusEl.className = 'lookup-status lookup-status--miss';
-        statusEl.textContent = 'Enter Origin & Destination (click Find Flights) or enter a Flight # (e.g. AS 313)';
-      }
-      renderLookupSegmentPicker(choicesEl, []);
-      return;
-    }
-    if (!overwrite && !depDateVal) return;
-
-    if (statusEl) {
-      statusEl.className = 'lookup-status lookup-status--busy';
-      statusEl.textContent = `Looking up ${flightVal.toUpperCase()}...`;
-    }
-    if (btn) btn.disabled = true;
-
-    const result = await handleScheduleLookup(flightVal, depDateVal);
-    if (btn) btn.disabled = false;
-
-    const segments = Array.isArray(result?.schedules) && result.schedules.length
-      ? result.schedules
-      : (result?.schedule ? [result.schedule] : []);
-
-    if (result?.found && segments.length === 1) {
-      renderLookupSegmentPicker(choicesEl, []);
-      applySegmentToNewTripModal(segments[0], {
-        overwrite,
-        resultSource: result.scheduleSource,
-        resultVerifiedAt: result.verifiedAt
-      });
-      if (statusEl) {
-        statusEl.className = 'lookup-status lookup-status--ok';
-        statusEl.textContent = result.message;
-      }
-    } else if (result?.found && segments.length > 1) {
-      const preferredIdx = findPreferredSegmentIndex(segments, {
-        typedOrigin: originInput?.value || '',
-        typedDest: destInput?.value || ''
-      });
-
-      const handlePick = (seg, idx) => {
-        applySegmentToNewTripModal(seg, {
-          overwrite: true,
-          resultSource: result.scheduleSource,
-          resultVerifiedAt: result.verifiedAt
-        });
-        renderLookupSegmentPicker(choicesEl, segments, {
-          selectedIdx: idx,
-          flightLabel: seg.flight,
-          onSelect: handlePick
-        });
-        if (statusEl) {
-          statusEl.className = 'lookup-status lookup-status--ok';
-          statusEl.textContent = `${formatScheduleSuccessSummary(seg)} (click another segment to switch)`;
-        }
-      };
-
-      if (preferredIdx >= 0) {
-        applySegmentToNewTripModal(segments[preferredIdx], {
-          overwrite: true,
-          resultSource: result.scheduleSource,
-          resultVerifiedAt: result.verifiedAt
-        });
-        if (statusEl) {
-          statusEl.className = 'lookup-status lookup-status--ok';
-          statusEl.textContent = `${formatScheduleSuccessSummary(segments[preferredIdx])} — ${segments.length} segments found`;
-        }
-      } else {
-        if (form) {
-          form.dataset.scheduleSource = 'manual';
-          form.dataset.verifiedAt = '';
-          form.dataset.verifiedSnapshot = '';
-        }
-        if (statusEl) {
-          statusEl.className = 'lookup-status lookup-status--ok';
-          statusEl.textContent = result.message || `Multiple flights found for ${segments[0].flight} — click a segment to select:`;
-        }
-      }
-
-      renderLookupSegmentPicker(choicesEl, segments, {
-        selectedIdx: preferredIdx,
-        flightLabel: segments[0].flight,
-        onSelect: handlePick
-      });
-    } else {
-      renderLookupSegmentPicker(choicesEl, []);
-      if (form) {
-        form.dataset.scheduleSource = 'manual';
-        form.dataset.verifiedAt = '';
-        form.dataset.verifiedSnapshot = '';
-      }
-      if (statusEl) {
-        statusEl.className = 'lookup-status lookup-status--miss';
-        statusEl.textContent = result?.message || 'No live flights returned from AeroDataBox — verify RapidAPI key or date';
-      }
-    }
-  }
+  const runExtraLegLookup = (card, opts) => runFlightLookupForTarget(getExtraLegLookupTarget(card), opts);
+  const runExtraLegRouteSearch = (card) => runRouteSearchForTarget(getExtraLegLookupTarget(card));
+  const runNewTripModalLookup = (opts) => runFlightLookupForTarget(getNewTripLookupTarget(), opts);
+  const runNewTripRouteSearch = () => runRouteSearchForTarget(getNewTripLookupTarget());
 
   // + New Trip Modal Trigger, Lookup Wiring & Form Submission (Top Bar)
   document.getElementById('btn-new-trip')?.addEventListener('click', () => {
@@ -2465,13 +2214,6 @@ function wireEvents() {
         runExtraLegLookup(card, { overwrite: false });
       }
     });
-
-    extraLegsContainer.addEventListener('focusout', (e) => {
-      if (e.target?.dataset?.extraField === 'flight') {
-        const card = e.target.closest?.('[data-extra-leg-card]');
-        if (card) runExtraLegLookup(card, { overwrite: false });
-      }
-    });
   }
 
   document.getElementById('btn-new-trip-route-search')?.addEventListener('click', () => {
@@ -2481,9 +2223,6 @@ function wireEvents() {
     runNewTripModalLookup({ overwrite: true });
   });
   document.getElementById('new-trip-flight')?.addEventListener('change', () => {
-    runNewTripModalLookup({ overwrite: false });
-  });
-  document.getElementById('new-trip-flight')?.addEventListener('blur', () => {
     runNewTripModalLookup({ overwrite: false });
   });
   document.getElementById('new-trip-start-date')?.addEventListener('change', (e) => {
@@ -2501,33 +2240,6 @@ function wireEvents() {
       runNewTripModalLookup({ overwrite: false });
     }
   });
-
-  function resolveSnapshotProvenance(el, currentSnap) {
-    let scheduleSource = 'manual';
-    let verifiedAt = null;
-    if (el && (el.dataset.scheduleSource === 'aerodatabox' || el.dataset.scheduleSource === 'cached')) {
-      try {
-        const snap = el.dataset.verifiedSnapshot ? JSON.parse(el.dataset.verifiedSnapshot) : null;
-        if (
-          snap &&
-          snap.flight === currentSnap.flight &&
-          snap.origin === currentSnap.origin &&
-          snap.dest === currentSnap.dest &&
-          snap.depDate === currentSnap.depDate &&
-          snap.arrDate === currentSnap.arrDate &&
-          snap.dep === currentSnap.dep &&
-          snap.arr === currentSnap.arr
-        ) {
-          scheduleSource = el.dataset.scheduleSource;
-          verifiedAt = el.dataset.verifiedAt || new Date().toISOString();
-        }
-      } catch {
-        scheduleSource = 'manual';
-        verifiedAt = null;
-      }
-    }
-    return { scheduleSource, verifiedAt };
-  }
 
   document.getElementById('new-trip-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -2819,7 +2531,7 @@ function wireEvents() {
     btn.addEventListener('click', () => {
       uiState.boardView = btn.dataset.view;
       document.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('is-active', b === btn));
-      renderAll();
+      renderBoardOnly();
     });
   });
 
@@ -2839,13 +2551,7 @@ function wireEvents() {
   });
   document.getElementById('btn-gist-create')?.addEventListener('click', () => handleCreateGist());
 
-  document.getElementById('btn-toggle-pat')?.addEventListener('click', () => {
-    const patInput = document.getElementById('gist-pat');
-    const toggleBtn = document.getElementById('btn-toggle-pat');
-    const showing = patInput.type === 'text';
-    patInput.type = showing ? 'password' : 'text';
-    toggleBtn.textContent = showing ? 'Show' : 'Hide';
-  });
+  wirePasswordToggle('btn-toggle-pat', 'gist-pat');
 
   document.getElementById('btn-gist-clear')?.addEventListener('click', () => {
     syncConfig = {
@@ -2877,9 +2583,6 @@ function wireEvents() {
     runLegModalLookup({ overwrite: true });
   });
   document.getElementById('leg-flight')?.addEventListener('change', () => {
-    runLegModalLookup({ overwrite: false });
-  });
-  document.getElementById('leg-flight')?.addEventListener('blur', () => {
     runLegModalLookup({ overwrite: false });
   });
   document.getElementById('leg-dep-date')?.addEventListener('change', (e) => {
@@ -2918,29 +2621,15 @@ function wireEvents() {
 
     // Resolve provenance: preserve aerodatabox/cached only if schedule fields still match the verified snapshot
     const legForm = document.getElementById('leg-editor-form');
-    let scheduleSource = 'manual';
-    let verifiedAt = null;
-    if (legForm && (legForm.dataset.scheduleSource === 'aerodatabox' || legForm.dataset.scheduleSource === 'cached')) {
-      try {
-        const snap = legForm.dataset.verifiedSnapshot ? JSON.parse(legForm.dataset.verifiedSnapshot) : null;
-        if (
-          snap &&
-          snap.flight === submittedFlight &&
-          snap.origin === submittedOrigin &&
-          snap.dest === submittedDest &&
-          snap.depDate === depDate &&
-          snap.arrDate === arrDate &&
-          snap.dep === submittedDep &&
-          snap.arr === submittedArr
-        ) {
-          scheduleSource = legForm.dataset.scheduleSource;
-          verifiedAt = legForm.dataset.verifiedAt || new Date().toISOString();
-        }
-      } catch {
-        scheduleSource = 'manual';
-        verifiedAt = null;
-      }
-    }
+    const { scheduleSource, verifiedAt } = resolveSnapshotProvenance(legForm, {
+      flight: submittedFlight,
+      origin: submittedOrigin,
+      dest: submittedDest,
+      depDate,
+      arrDate,
+      dep: submittedDep,
+      arr: submittedArr
+    });
 
     const legObj = {
       id: existingId || makeId('leg'),

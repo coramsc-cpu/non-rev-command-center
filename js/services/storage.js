@@ -274,6 +274,62 @@ export function loadState() {
   }
 }
 
+const LEARNED_SCHEDULES_MAX_ENTRIES = 120;
+const LEARNED_SCHEDULES_MAX_AGE_MS = 45 * 24 * 60 * 60 * 1000; // 45 days
+
+/**
+ * Prune stale or excess learnedSchedules entries so localStorage and Gist payloads stay bounded.
+ */
+export function pruneLearnedSchedules(learnedSchedules, nowMs = Date.now()) {
+  if (!learnedSchedules || typeof learnedSchedules !== 'object') return {};
+  const entries = [];
+  for (const [key, val] of Object.entries(learnedSchedules)) {
+    if (!val || typeof val !== 'object' || val.source === 'preset') continue;
+    const ts = Date.parse(val.updatedAt || val.verifiedAt || '') || 0;
+    if (ts > 0 && nowMs - ts > LEARNED_SCHEDULES_MAX_AGE_MS) continue;
+    entries.push([key, val, ts]);
+  }
+  if (entries.length > LEARNED_SCHEDULES_MAX_ENTRIES) {
+    entries.sort((a, b) => b[2] - a[2]);
+    entries.length = LEARNED_SCHEDULES_MAX_ENTRIES;
+  }
+  const pruned = {};
+  for (const [key, val] of entries) {
+    pruned[key] = val;
+  }
+  return pruned;
+}
+
+/**
+ * Build a lean payload for GitHub Gist sync: omits transient live weather/FAA blobs
+ * while preserving user station notes, manual risk overrides, and custom station metadata.
+ */
+export function buildSyncPayload(state) {
+  const savedPayload = saveState(state);
+  const syncAirportStates = {};
+
+  for (const [code, entry] of Object.entries(savedPayload.airportStates || {})) {
+    if (!entry || typeof entry !== 'object') continue;
+    const kept = {};
+    if (entry.note) kept.note = entry.note;
+    if (entry.manualRiskOverride) {
+      kept.manualRiskOverride = entry.manualRiskOverride;
+      kept.risk = entry.manualRiskOverride;
+    }
+    if (entry.stationMeta?.icao) {
+      kept.stationMeta = entry.stationMeta;
+    }
+    if (Object.keys(kept).length > 0) {
+      syncAirportStates[code] = kept;
+    }
+  }
+
+  return {
+    ...savedPayload,
+    airportStates: syncAirportStates
+  };
+}
+
 export function saveState(state) {
   // Strip bulky transient hourly forecast arrays before writing to localStorage / Gist
   const cleanAirportStates = {};
@@ -324,13 +380,16 @@ export function saveState(state) {
     };
   });
 
+  const prunedSchedules = pruneLearnedSchedules(state.learnedSchedules);
+  state.learnedSchedules = prunedSchedules;
+
   const payload = {
     schemaVersion: SCHEMA_VERSION,
     homeBase: state.homeBase,
     activeTripId: state.activeTripId,
     trips: normalizedTrips,
     zedCarriers: state.zedCarriers || createDefaultZedCarriers(),
-    learnedSchedules: state.learnedSchedules || {},
+    learnedSchedules: prunedSchedules,
     rapidApiKey: typeof state.rapidApiKey === 'string' ? state.rapidApiKey.trim() : '',
     customWxAirports: normalizeCustomWxAirports(state.customWxAirports),
     airportStates: cleanAirportStates,

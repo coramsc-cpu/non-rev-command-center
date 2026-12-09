@@ -126,10 +126,38 @@ export function parseFidsResponse(rawFids, stationIata, direction = 'Departure')
   return results;
 }
 
+const FIDS_CACHE_TTL_MS = 180000; // 3 minutes
+const FIDS_CACHE_MAX_ENTRIES = 40;
+const fidsWindowCache = new Map();
+
+function getCachedFidsWindow(cacheKey) {
+  const entry = fidsWindowCache.get(cacheKey);
+  if (!entry) return null;
+  if (Date.now() - entry.fetchedAt > FIDS_CACHE_TTL_MS) {
+    fidsWindowCache.delete(cacheKey);
+    return null;
+  }
+  return entry.result;
+}
+
+function setCachedFidsWindow(cacheKey, result) {
+  if (fidsWindowCache.size >= FIDS_CACHE_MAX_ENTRIES) {
+    const oldestKey = fidsWindowCache.keys().next().value;
+    if (oldestKey !== undefined) fidsWindowCache.delete(oldestKey);
+  }
+  fidsWindowCache.set(cacheKey, { fetchedAt: Date.now(), result });
+}
+
 /**
  * Fetch a single <= 12-hour FIDS window from AeroDataBox (proxy first, direct browser fallback).
  */
-async function fetchFidsWindow(iata, fromLocal, toLocal, direction, rapidApiKey, feedConfig) {
+async function fetchFidsWindow(iata, fromLocal, toLocal, direction, rapidApiKey, feedConfig, { forceRefresh = false } = {}) {
+  const cacheKey = `${iata}|${fromLocal}|${toLocal}|${direction}`;
+  if (!forceRefresh) {
+    const cached = getCachedFidsWindow(cacheKey);
+    if (cached) return cached;
+  }
+
   const targetUrl = `${AERODATABOX_FIDS_BASE}/${encodeURIComponent(iata)}/${fromLocal}/${toLocal}?direction=${encodeURIComponent(direction)}&withLeg=true&withCancelled=false&withCodeshared=false`;
   const proxyCfg = {
     useProxy: true,
@@ -157,14 +185,18 @@ async function fetchFidsWindow(iata, fromLocal, toLocal, direction, rapidApiKey,
         return { ok: false, rateLimited: true, error: 'AeroDataBox RapidAPI rate limit reached (429). Wait a moment and retry.' };
       }
       if (res.status === 204) {
-        return { ok: true, data: { departures: [], arrivals: [] } };
+        const emptyRes = { ok: true, data: { departures: [], arrivals: [] } };
+        setCachedFidsWindow(cacheKey, emptyRes);
+        return emptyRes;
       }
       if (!res.ok) {
         lastError = `HTTP ${res.status}`;
         continue;
       }
       const data = await res.json();
-      return { ok: true, data };
+      const okRes = { ok: true, data };
+      setCachedFidsWindow(cacheKey, okRes);
+      return okRes;
     } catch (err) {
       clearTimeout(timer);
       lastError = err.message || 'Network/CORS error';
@@ -299,10 +331,13 @@ export async function discoverRouteOptions(origin, dest, depDate, carrierFilter 
 
   const nextDate = addDaysISO(cleanDate, 1);
 
-  // 1. Fetch origin departures in two 12-hour windows (00:00–11:59 and 12:00–23:59)
-  const [depAm, depPm] = await Promise.all([
+  // Fetch origin departures (AM/PM) and destination arrivals (AM/PM/+1d AM) in parallel
+  const [depAm, depPm, arrAm, arrPm, arrNextAm] = await Promise.all([
     fetchFidsWindow(orig, `${cleanDate}T00:00`, `${cleanDate}T11:59`, 'Departure', key, feedConfig),
-    fetchFidsWindow(orig, `${cleanDate}T12:00`, `${cleanDate}T23:59`, 'Departure', key, feedConfig)
+    fetchFidsWindow(orig, `${cleanDate}T12:00`, `${cleanDate}T23:59`, 'Departure', key, feedConfig),
+    fetchFidsWindow(dst, `${cleanDate}T00:00`, `${cleanDate}T11:59`, 'Arrival', key, feedConfig),
+    fetchFidsWindow(dst, `${cleanDate}T12:00`, `${cleanDate}T23:59`, 'Arrival', key, feedConfig),
+    fetchFidsWindow(dst, `${nextDate}T00:00`, `${nextDate}T11:59`, 'Arrival', key, feedConfig)
   ]);
 
   if (!depAm.ok && !depPm.ok) {
@@ -317,13 +352,6 @@ export async function discoverRouteOptions(origin, dest, depDate, carrierFilter 
     ...(depAm.ok ? parseFidsResponse(depAm.data, orig, 'Departure') : []),
     ...(depPm.ok ? parseFidsResponse(depPm.data, orig, 'Departure') : [])
   ];
-
-  // 2. Fetch destination arrivals (depDate AM, depDate PM, and +1 day morning for red-eyes / Date Line)
-  const [arrAm, arrPm, arrNextAm] = await Promise.all([
-    fetchFidsWindow(dst, `${cleanDate}T00:00`, `${cleanDate}T11:59`, 'Arrival', key, feedConfig),
-    fetchFidsWindow(dst, `${cleanDate}T12:00`, `${cleanDate}T23:59`, 'Arrival', key, feedConfig),
-    fetchFidsWindow(dst, `${nextDate}T00:00`, `${nextDate}T11:59`, 'Arrival', key, feedConfig)
-  ]);
 
   const destArrivals = [
     ...(arrAm.ok ? parseFidsResponse(arrAm.data, dst, 'Arrival') : []),
@@ -546,7 +574,7 @@ export async function fetchAirportCarriers(
   }
 
   // Query peak 12-hour departure window (06:00 to 18:00 local) to capture all major operating airlines
-  const res = await fetchFidsWindow(iata, `${date}T06:00`, `${date}T18:00`, 'Departure', key, feedConfig);
+  const res = await fetchFidsWindow(iata, `${date}T06:00`, `${date}T18:00`, 'Departure', key, feedConfig, { forceRefresh });
   if (!res.ok) {
     return { ok: false, error: res.error || `Unable to scan departures at ${iata}.` };
   }
