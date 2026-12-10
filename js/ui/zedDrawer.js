@@ -7,12 +7,19 @@
 
 import {
   AIRPORT_KNOWN_CARRIERS,
+  ZED_PORTAL_OPTIONS,
+  DEFAULT_ZED_PORTAL_URLS,
+  normalizeZedPortalUrls,
+  normalizeZedPortal,
   getCarrierReference,
   getAllKnownReferenceCarriers
 } from '../data/zedCarriers.js';
 import { escapeHtml } from './builder.js';
 
 const AGREEMENT_OPTIONS = [
+  'myIDTravel',
+  'ID90 Travel',
+  'ID90 / myIDTravel',
   'ZED Low',
   'ZED Medium',
   'ZED High',
@@ -22,12 +29,12 @@ const AGREEMENT_OPTIONS = [
   'No Agreement'
 ];
 
-const ALASKA_CODES = new Set(['AS', 'QX']);
+const ALASKA_CODES = new Set(['AS', 'QX', 'HA']);
 
 function agreementBadgeClass(status) {
   const s = String(status || '').toLowerCase();
   if (s.includes('low') || s.includes('own metal')) return 'badge--go';
-  if (s.includes('med')) return 'badge--cyan';
+  if (s.includes('med') || s.includes('myid')) return 'badge--cyan';
   if (s.includes('high') || s.includes('id90')) return 'badge--caution';
   if (s.includes('check')) return 'badge--neutral';
   return 'badge--nogo';
@@ -82,16 +89,17 @@ export function collectActivePlanCarriers(activeTrip, discoveryState = null) {
 export function buildAirportCarrierCards({
   airport,
   savedCarriers = [],
+  portalUrls = null,
   liveScan = null,
   planCarrierMap = new Map(),
   scope = 'airport',
-  filter = 'backups',
+  filter = 'all',
   search = ''
 } = {}) {
   const codeSet = new Map(); // code -> { code, fallbackName, flightCount, sampleDests, source }
 
   if (scope === 'all') {
-    for (const ref of getAllKnownReferenceCarriers(savedCarriers)) {
+    for (const ref of getAllKnownReferenceCarriers(savedCarriers, portalUrls)) {
       codeSet.set(ref.code, {
         code: ref.code,
         fallbackName: ref.name,
@@ -145,16 +153,17 @@ export function buildAirportCarrierCards({
   const cards = [];
 
   for (const item of codeSet.values()) {
-    const ref = getCarrierReference(item.code, savedCarriers, item.fallbackName);
+    const ref = getCarrierReference(item.code, savedCarriers, item.fallbackName, portalUrls);
     const planTags = planCarrierMap.has(item.code) ? [...planCarrierMap.get(item.code)] : [];
     const inPlans = planTags.length > 0;
     const isAlaska = ALASKA_CODES.has(item.code);
 
-    if (scope === 'airport') {
-      if (filter === 'backups' && isAlaska && !inPlans) continue;
-      if (filter === 'plans' && !inPlans) continue;
-      if (filter === 'oneworld' && ref.alliance !== 'oneworld') continue;
-    }
+    if (filter === 'myid' && ref.portal !== 'MYID' && ref.portal !== 'BOTH') continue;
+    if (filter === 'id90' && ref.portal !== 'ID90' && ref.portal !== 'BOTH') continue;
+    if (filter === 'jzed' && !ref.jZed) continue;
+    if (filter === 'plans' && !inPlans) continue;
+    if (filter === 'oneworld' && ref.alliance !== 'oneworld') continue;
+    if (scope === 'airport' && filter === 'backups' && isAlaska && !inPlans) continue;
 
     if (query) {
       const hay = [
@@ -162,9 +171,11 @@ export function buildAirportCarrierCards({
         ref.name,
         ref.alliance,
         ref.agreement,
+        ref.portal,
         ref.baggageRules,
         ref.dressCode,
         ref.nonRevTip,
+        ref.warning,
         ...(item.sampleDests || [])
       ].join(' ').toLowerCase();
       if (!hay.includes(query)) continue;
@@ -196,6 +207,56 @@ export function buildAirportCarrierCards({
   return cards;
 }
 
+function renderDrawerPortalActions(c) {
+  const btns = [];
+  if (c.portal === 'OWN_METAL') {
+    btns.push(`<span class="zed-portal-pill zed-portal-pill--own">AS Group Own Metal • No ZED Required</span>`);
+  } else {
+    if (c.portal === 'ID90' || c.portal === 'BOTH') {
+      btns.push(`
+        <a
+          class="zed-ticket-btn zed-ticket-btn--id90"
+          href="${escapeHtml(c.portalUrls?.id90 || DEFAULT_ZED_PORTAL_URLS.id90)}"
+          target="_blank"
+          rel="noopener noreferrer"
+          data-zed-ticket-portal="id90"
+          data-zed-portal-name="ID90 Travel"
+          data-zed-copy=""
+        >Ticket on ID90 ↗</a>
+      `);
+    }
+    if (c.portal === 'MYID' || c.portal === 'BOTH') {
+      btns.push(`
+        <a
+          class="zed-ticket-btn zed-ticket-btn--myid"
+          href="${escapeHtml(c.portalUrls?.myid || DEFAULT_ZED_PORTAL_URLS.myid)}"
+          target="_blank"
+          rel="noopener noreferrer"
+          data-zed-ticket-portal="myid"
+          data-zed-portal-name="myIDTravel"
+          data-zed-copy=""
+        >Ticket on myIDTravel ↗</a>
+      `);
+    }
+    if (c.portal === 'NONE') {
+      btns.push(`<span class="zed-portal-pill zed-portal-pill--none">No AS ZED Agreement</span>`);
+    }
+  }
+
+  if (c.portalUrls?.flyzed) {
+    btns.push(`
+      <a
+        class="zed-flyzed-link"
+        href="${escapeHtml(c.portalUrls.flyzed)}"
+        target="_blank"
+        rel="noopener noreferrer"
+        title="Open FlyZED station & dress code reference for ${escapeHtml(c.code)}"
+      >FlyZED ↗</a>
+    `);
+  }
+  return `<div class="zed-card__actions">${btns.join('')}</div>`;
+}
+
 function renderZedCardsHtml(cards, selectedAirport) {
   if (!cards.length) {
     return `
@@ -214,6 +275,9 @@ function renderZedCardsHtml(cards, selectedAirport) {
           ${c.planTags.map((t) => `<span class="badge badge--cyan">${escapeHtml(t)}</span>`).join('')}
           ${c.alliance === 'oneworld' ? '<span class="zed-alliance-pill">oneworld</span>' : ''}
           <span class="badge ${agreementBadgeClass(c.agreement)}">${escapeHtml(c.agreement)}</span>
+          ${c.jZed && c.portal !== 'OWN_METAL' && c.portal !== 'NONE' ? '<span class="zed-j-tag" title="Business/First (J-Class) ZED eligible">J-ZED</span>' : ''}
+          ${c.r1Eligible ? '<span class="zed-r1-tag" title="R1 boarding priority eligible">R1</span>' : ''}
+          ${c.partnerEligible === false && c.portal !== 'OWN_METAL' && c.portal !== 'NONE' ? '<span class="zed-nopartner-tag" title="Employee/eligible dependents only — no companion/buddy pass ZED">No Companion</span>' : ''}
           ${c.flightCount !== null ? `<span class="zed-deps-pill mono" title="Live non-codeshare departures in 12h window">${c.flightCount} dep${c.flightCount === 1 ? '' : 's'}</span>` : ''}
           ${c.isCustom ? '<span class="badge badge--custom">CUSTOM</span>' : ''}
         </div>
@@ -228,6 +292,14 @@ function renderZedCardsHtml(cards, selectedAirport) {
           ${c.isCustom && c.id ? `<button type="button" class="btn btn--danger-ghost btn--xs" data-action="delete-zed" data-id="${escapeHtml(c.id)}" title="Reset to default reference">Reset</button>` : ''}
         </div>
       </div>
+
+      ${renderDrawerPortalActions(c)}
+
+      ${c.warning ? `
+        <div class="zed-card__warning">
+          <strong>⚠ Ops Notice:</strong> ${escapeHtml(c.warning)}
+        </div>
+      ` : ''}
 
       ${c.dressCode ? `
         <div class="zed-card__row zed-card__row--dress">
@@ -273,11 +345,13 @@ export function renderZedDrawer(container, state, activeTrip, drawerState, handl
   const planCarrierMap = collectActivePlanCarriers(activeTrip, discoveryState);
   const liveScan = drawerState.airportCarriers?.[selectedAirport] || null;
   const scope = drawerState.scope === 'all' ? 'all' : 'airport';
-  const filter = drawerState.filter || 'backups';
+  const filter = drawerState.filter || 'all';
+  const portalUrls = normalizeZedPortalUrls(state.zedPortalUrls);
 
   const cards = buildAirportCarrierCards({
     airport: selectedAirport,
     savedCarriers: state.zedCarriers || [],
+    portalUrls,
     liveScan,
     planCarrierMap,
     scope,
@@ -287,7 +361,7 @@ export function renderZedDrawer(container, state, activeTrip, drawerState, handl
 
   const editingCode = String(drawerState.editingCarrierCode || '').trim().toUpperCase();
   const editingCarrier = editingCode
-    ? getCarrierReference(editingCode, state.zedCarriers || [], drawerState.editingCarrierName || '')
+    ? getCarrierReference(editingCode, state.zedCarriers || [], drawerState.editingCarrierName || '', portalUrls)
     : (drawerState.editingCarrierId
       ? (state.zedCarriers || []).find((c) => c.id === drawerState.editingCarrierId) || null
       : null);
@@ -368,18 +442,18 @@ export function renderZedDrawer(container, state, activeTrip, drawerState, handl
           </button>
         </div>
         <button type="button" class="btn btn--subtle btn--xs" data-action="toggle-zed-form">
-          ${drawerState.showForm ? 'Cancel' : '+ Custom Note'}
+          ${drawerState.showForm ? 'Cancel' : '+ Add Carrier'}
         </button>
       </div>
 
-      ${scope === 'airport' ? `
-        <div class="chip-row zed-filter-chips" role="group" aria-label="Filter airlines at ${escapeHtml(selectedAirport)}">
-          <button type="button" class="filter-chip ${filter === 'backups' ? 'is-active' : ''}" data-zed-filter="backups">Non-AS Backups</button>
-          ${hasPlanCarriers ? `<button type="button" class="filter-chip ${filter === 'plans' ? 'is-active' : ''}" data-zed-filter="plans">In My Plans (${planCarrierMap.size})</button>` : ''}
-          <button type="button" class="filter-chip ${filter === 'oneworld' ? 'is-active' : ''}" data-zed-filter="oneworld">oneworld</button>
-          <button type="button" class="filter-chip ${filter === 'all' ? 'is-active' : ''}" data-zed-filter="all">All at ${escapeHtml(selectedAirport)}</button>
-        </div>
-      ` : ''}
+      <div class="chip-row zed-filter-chips" role="group" aria-label="Filter ZED partners by ticketing portal and eligibility">
+        <button type="button" class="filter-chip ${filter === 'all' ? 'is-active' : ''}" data-zed-filter="all">All</button>
+        <button type="button" class="filter-chip ${filter === 'myid' ? 'is-active' : ''}" data-zed-filter="myid">myIDTravel</button>
+        <button type="button" class="filter-chip ${filter === 'id90' ? 'is-active' : ''}" data-zed-filter="id90">ID90 Travel</button>
+        <button type="button" class="filter-chip ${filter === 'jzed' ? 'is-active' : ''}" data-zed-filter="jzed">J-Class ZED</button>
+        ${hasPlanCarriers ? `<button type="button" class="filter-chip ${filter === 'plans' ? 'is-active' : ''}" data-zed-filter="plans">In My Plans (${planCarrierMap.size})</button>` : ''}
+        ${scope === 'airport' ? `<button type="button" class="filter-chip ${filter === 'backups' ? 'is-active' : ''}" data-zed-filter="backups">Non-AS Backups</button>` : ''}
+      </div>
 
       <div class="drawer-toolbar">
         <input
@@ -387,14 +461,36 @@ export function renderZedDrawer(container, state, activeTrip, drawerState, handl
           class="input"
           type="search"
           value="${escapeHtml(drawerState.search || '')}"
-          placeholder="Filter airline, dress code, destination (e.g. DL, Tokyo)..."
+          placeholder="Filter airline, portal, dress code, destination (e.g. DL, ID90, Tokyo)..."
         />
       </div>
+
+      <details class="zed-urls-details">
+        <summary class="zed-urls-summary">⚙ Portal Base URLs (SSO / Custom Links)</summary>
+        <form id="zed-portal-urls-form" class="zed-urls-form">
+          <div class="field">
+            <label class="field__label" for="drawer-url-myid">myIDTravel Base URL</label>
+            <input id="drawer-url-myid" name="myid" class="input input--mono" type="url" value="${escapeHtml(portalUrls.myid)}" required />
+          </div>
+          <div class="field">
+            <label class="field__label" for="drawer-url-id90">ID90 Travel Base URL</label>
+            <input id="drawer-url-id90" name="id90" class="input input--mono" type="url" value="${escapeHtml(portalUrls.id90)}" required />
+          </div>
+          <div class="field">
+            <label class="field__label" for="drawer-url-flyzed">FlyZED Reference URL (<code>{IATA}</code>)</label>
+            <input id="drawer-url-flyzed" name="flyzed" class="input input--mono" type="url" value="${escapeHtml(portalUrls.flyzed)}" required />
+          </div>
+          <div class="btn-row" style="justify-content:space-between;">
+            <button type="button" class="btn btn--ghost btn--xs" data-action="reset-zed-urls">Reset Defaults</button>
+            <button type="submit" class="btn btn--primary btn--xs">Save URLs (Gist Synced)</button>
+          </div>
+        </form>
+      </details>
 
       ${drawerState.showForm ? `
         <form id="zed-carrier-form" class="section-card">
           <div class="section-card__title">
-            <span>${editingCarrier?.code ? `Customize ${escapeHtml(editingCarrier.code)} (${escapeHtml(editingCarrier.name)})` : 'Add Custom Airline Tips'}</span>
+            <span>${editingCarrier?.code ? `Edit ${escapeHtml(editingCarrier.code)} (${escapeHtml(editingCarrier.name)})` : 'Add Custom ZED Carrier'}</span>
           </div>
           <input type="hidden" name="id" value="${escapeHtml(editingCarrier?.id || '')}" />
           <div class="form-grid form-grid--2">
@@ -403,16 +499,32 @@ export function renderZedDrawer(container, state, activeTrip, drawerState, handl
               <input id="zed-code" name="code" class="input input--mono" type="text" maxlength="4" required placeholder="DL" value="${escapeHtml(editingCarrier?.code || '')}" />
             </div>
             <div class="field">
+              <label class="field__label" for="zed-portal">Ticketing Portal</label>
+              <select id="zed-portal" name="portal" class="input-select">
+                ${editingCarrier?.portal === 'OWN_METAL' ? '<option value="OWN_METAL" selected>Alaska Group Own Metal</option>' : ''}
+                ${ZED_PORTAL_OPTIONS.map((opt) => `
+                  <option value="${opt.value}" ${(editingCarrier?.portal || 'MYID') === opt.value ? 'selected' : ''}>${escapeHtml(opt.label)}</option>
+                `).join('')}
+              </select>
+            </div>
+            <div class="field">
+              <label class="field__label" for="zed-name">Airline Name</label>
+              <input id="zed-name" name="name" class="input" type="text" required placeholder="Delta Air Lines" value="${escapeHtml(editingCarrier?.name || '')}" />
+            </div>
+            <div class="field">
               <label class="field__label" for="zed-agreement">ZED Agreement Tier</label>
               <select id="zed-agreement" name="agreement" class="input-select">
                 ${AGREEMENT_OPTIONS.map((opt) => `
-                  <option value="${opt}" ${(editingCarrier?.agreement || 'ZED Low') === opt ? 'selected' : ''}>${opt}</option>
+                  <option value="${opt}" ${(editingCarrier?.agreement || 'myIDTravel') === opt ? 'selected' : ''}>${opt}</option>
                 `).join('')}
               </select>
             </div>
             <div class="field field--full">
-              <label class="field__label" for="zed-name">Airline Name</label>
-              <input id="zed-name" name="name" class="input" type="text" required placeholder="Delta Air Lines" value="${escapeHtml(editingCarrier?.name || '')}" />
+              <div class="zed-flag-checks">
+                <label class="zed-flag-check"><input type="checkbox" name="jZed" ${editingCarrier?.jZed ? 'checked' : ''} /> <span>J-Class ZED</span></label>
+                <label class="zed-flag-check"><input type="checkbox" name="r1Eligible" ${editingCarrier?.r1Eligible ? 'checked' : ''} /> <span>R1 Eligible</span></label>
+                <label class="zed-flag-check"><input type="checkbox" name="partnerEligible" ${editingCarrier?.partnerEligible !== false ? 'checked' : ''} /> <span>Companion Eligible</span></label>
+              </div>
             </div>
             <div class="field field--full">
               <label class="field__label" for="zed-dress">Dress Code &amp; Cabin Attire</label>
@@ -495,6 +607,7 @@ export function renderZedDrawer(container, state, activeTrip, drawerState, handl
         const filtered = buildAirportCarrierCards({
           airport: selectedAirport,
           savedCarriers: state.zedCarriers || [],
+          portalUrls,
           liveScan,
           planCarrierMap,
           scope,
@@ -505,6 +618,23 @@ export function renderZedDrawer(container, state, activeTrip, drawerState, handl
       }
     });
   }
+
+  const urlsForm = container.querySelector('#zed-portal-urls-form');
+  if (urlsForm) {
+    urlsForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const fd = new FormData(urlsForm);
+      handlers.onSavePortalUrls?.({
+        myid: String(fd.get('myid') || '').trim(),
+        id90: String(fd.get('id90') || '').trim(),
+        flyzed: String(fd.get('flyzed') || '').trim()
+      });
+    });
+  }
+
+  container.querySelector('[data-action="reset-zed-urls"]')?.addEventListener('click', () => {
+    handlers.onSavePortalUrls?.({ ...DEFAULT_ZED_PORTAL_URLS });
+  });
 
   container.querySelector('[data-action="toggle-zed-form"]')?.addEventListener('click', handlers.onToggleCarrierForm);
 
@@ -517,7 +647,11 @@ export function renderZedDrawer(container, state, activeTrip, drawerState, handl
         id: String(fd.get('id') || '').trim(),
         code: String(fd.get('code') || '').trim().toUpperCase(),
         name: String(fd.get('name') || '').trim(),
-        agreement: String(fd.get('agreement') || 'ZED Low').trim(),
+        portal: normalizeZedPortal(fd.get('portal')),
+        agreement: String(fd.get('agreement') || 'myIDTravel').trim(),
+        jZed: carrierForm.querySelector('[name="jZed"]')?.checked || false,
+        r1Eligible: carrierForm.querySelector('[name="r1Eligible"]')?.checked || false,
+        partnerEligible: carrierForm.querySelector('[name="partnerEligible"]')?.checked ?? true,
         baggageRules: String(fd.get('baggageRules') || '').trim(),
         dressCode: String(fd.get('dressCode') || '').trim(),
         nonRevTip: String(fd.get('nonRevTip') || '').trim()

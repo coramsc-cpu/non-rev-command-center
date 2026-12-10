@@ -4,6 +4,7 @@
  */
 
 import { validateImportedPayload } from './storage.js';
+import { normalizeZedPortalUrls } from '../data/zedCarriers.js';
 
 const GITHUB_API = 'https://api.github.com';
 
@@ -66,7 +67,10 @@ export async function createPrivateGist(config, statePayload) {
       public: false,
       files: {
         [filename]: {
-          content: JSON.stringify(statePayload)
+          content: JSON.stringify({
+            ...statePayload,
+            zedPortalUrls: normalizeZedPortalUrls(statePayload?.zedPortalUrls)
+          })
         }
       }
     })
@@ -99,7 +103,10 @@ export async function pushToGist(config, statePayload) {
       description: 'Non-Rev Flight Command Center — Cross-Device Sync Store',
       files: {
         [filename]: {
-          content: JSON.stringify(statePayload)
+          content: JSON.stringify({
+            ...statePayload,
+            zedPortalUrls: normalizeZedPortalUrls(statePayload?.zedPortalUrls)
+          })
         }
       }
     })

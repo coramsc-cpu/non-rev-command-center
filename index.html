@@ -723,6 +723,24 @@
               <button id="btn-toggle-sched-key" class="btn btn--subtle btn--sm" type="button">Show</button>
             </div>
           </div>
+
+          <div class="divider field--full"></div>
+
+          <div class="field field--full">
+            <span class="field__label">ZED Ticketing Portal URLs <span class="muted">(Gist synced — substitute SSO links if desired)</span></span>
+          </div>
+          <div class="field field--full">
+            <label class="field__label" for="zed-url-myid">myIDTravel URL</label>
+            <input id="zed-url-myid" class="input input--mono" type="url" placeholder="https://www.myidtravel.com/myidtravel/ui/" />
+          </div>
+          <div class="field field--full">
+            <label class="field__label" for="zed-url-id90">ID90 Travel URL</label>
+            <input id="zed-url-id90" class="input input--mono" type="url" placeholder="https://www.id90travel.com/login" />
+          </div>
+          <div class="field field--full">
+            <label class="field__label" for="zed-url-flyzed">FlyZED Reference URL <span class="muted">(uses <code>{IATA}</code>)</span></label>
+            <input id="zed-url-flyzed" class="input input--mono" type="url" placeholder="https://www.flyzed.info/{IATA}" />
+          </div>
         </div>
         <div id="sched-modal-status" class="sync-diagnostic"></div>
       </div>

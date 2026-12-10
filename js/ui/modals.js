@@ -15,7 +15,8 @@ import {
 import { formatSegmentChoiceText, addDaysISO } from '../services/flightSchedule.js';
 import { matchesCarrierFilter } from '../services/routeFinder.js';
 import { normalizeTripType } from '../data/presets.js';
-import { escapeHtml } from './builder.js';
+import { normalizeZedPortalUrls } from '../data/zedCarriers.js';
+import { escapeHtml, buildZedCopyRef, renderZedPortalPills } from './builder.js';
 import { normalizeDateISO } from './datePicker.js';
 
 export const TRIP_TYPE_META = {
@@ -388,6 +389,8 @@ export function renderRouteFlightPicker(
     dest = '',
     depDate = '',
     activeFilter = 'all',
+    savedCarriers = [],
+    portalUrls = null,
     onFilterChange = null,
     onSelect = null
   } = {}
@@ -413,7 +416,7 @@ export function renderRouteFlightPicker(
     <div class="lookup-choices__filters" role="group" aria-label="Filter flights by airline">
       <button type="button" class="lookup-filter-chip ${activeFilter === 'all' ? 'is-active' : ''}" data-rf-filter="all">All (${allCount})</button>
       <button type="button" class="lookup-filter-chip ${activeFilter === 'alaska' ? 'is-active' : ''}" data-rf-filter="alaska">Alaska (${alaskaCount})</button>
-      <button type="button" class="lookup-filter-chip ${activeFilter === 'oneworld_zed' ? 'is-active' : ''}" data-rf-filter="oneworld_zed">OneWorld/ZED (${owCount})</button>
+      <button type="button" class="lookup-filter-chip ${activeFilter === 'oneworld_zed' ? 'is-active' : ''}" data-rf-filter="oneworld_zed">AS + ZED (${owCount})</button>
     </div>
     <div class="lookup-choices__list lookup-choices__list--scroll" role="listbox" aria-label="AeroDataBox flights for ${escapeHtml(origin)} to ${escapeHtml(dest)}">
       ${visible.length === 0
@@ -422,17 +425,29 @@ export function renderRouteFlightPicker(
           const key = `${seg.compact}|${seg.depDate}|${seg.dep}`;
           const isSel = selectedKey && key === selectedKey;
           const summary = formatSegmentChoiceText(seg);
+          const portalHtml = renderZedPortalPills(seg.carrier || seg.flight, {
+            savedCarriers,
+            portalUrls,
+            copyText: buildZedCopyRef(seg.flight, seg.origin, seg.dest, seg.depDate || depDate),
+            origin: seg.origin,
+            showOwnMetal: true,
+            compact: true,
+            showJZed: true
+          });
           return `
-            <button
-              type="button"
-              class="lookup-choice-btn ${isSel ? 'is-selected' : ''}"
-              data-route-flight-key="${escapeHtml(key)}"
-              role="option"
-              aria-selected="${isSel}"
-            >
-              <span class="lookup-choice-btn__main mono">${escapeHtml(summary)}</span>
-              <span class="lookup-choice-btn__tag">${isSel ? '✓ SELECTED' : 'SELECT'}</span>
-            </button>
+            <div class="lookup-choice-row ${isSel ? 'is-selected' : ''}">
+              <button
+                type="button"
+                class="lookup-choice-btn ${isSel ? 'is-selected' : ''}"
+                data-route-flight-key="${escapeHtml(key)}"
+                role="option"
+                aria-selected="${isSel}"
+              >
+                <span class="lookup-choice-btn__main mono">${escapeHtml(summary)}</span>
+                <span class="lookup-choice-btn__tag">${isSel ? '✓ SELECTED' : 'SELECT'}</span>
+              </button>
+              ${portalHtml ? `<div class="lookup-choice-row__portals">${portalHtml}</div>` : ''}
+            </div>
           `;
         }).join('')}
     </div>
@@ -560,7 +575,7 @@ export function openFeedSettingsModal(feedConfig, feedRuntime, rapidApiKey = '')
   dialog.showModal();
 }
 
-export function openScheduleApiModal(scheduleApiConfig, learnedCount = 0) {
+export function openScheduleApiModal(scheduleApiConfig, learnedCount = 0, zedPortalUrls = null) {
   const dialog = document.getElementById('modal-schedule-api');
   if (!dialog) return;
 
@@ -577,6 +592,14 @@ export function openScheduleApiModal(scheduleApiConfig, learnedCount = 0) {
   document.getElementById('sched-api-key').type = 'password';
   const toggleBtn = document.getElementById('btn-toggle-sched-key');
   if (toggleBtn) toggleBtn.textContent = 'Show';
+
+  const urls = normalizeZedPortalUrls(zedPortalUrls);
+  const myidUrlEl = document.getElementById('zed-url-myid');
+  const id90UrlEl = document.getElementById('zed-url-id90');
+  const flyzedUrlEl = document.getElementById('zed-url-flyzed');
+  if (myidUrlEl) myidUrlEl.value = urls.myid;
+  if (id90UrlEl) id90UrlEl.value = urls.id90;
+  if (flyzedUrlEl) flyzedUrlEl.value = urls.flyzed;
 
   const statusBox = document.getElementById('sched-modal-status');
   if (statusBox) {

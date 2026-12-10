@@ -18,7 +18,7 @@ import {
 import { PLAN_SLOTS, PRIORITY_OPTIONS } from '../data/zedCarriers.js';
 import { getCommercialFaaEvents } from '../services/faaNas.js';
 import { evaluateWindowDisruption } from '../services/weather.js';
-import { escapeHtml } from './builder.js';
+import { escapeHtml, buildZedCopyRef, renderZedPortalPills } from './builder.js';
 import { getTripTypeMeta } from './modals.js';
 import { normalizeDateISO } from './datePicker.js';
 
@@ -554,7 +554,7 @@ function renderWindowRiskStrip(leg, airportStates) {
   `;
 }
 
-function renderTreeView(branches, trip, airportStates, activeBottleneckId, verifyingLegId = null, expandedScoreLegId = null, bestGoBranchName = null) {
+function renderTreeView(branches, trip, airportStates, activeBottleneckId, verifyingLegId = null, expandedScoreLegId = null, bestGoBranchName = null, zedCtx = {}) {
   if (!branches.length) {
     return `
       <div class="empty-state">
@@ -624,6 +624,14 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId, verif
                         ${formatLegDateChip(leg, trip.date)}
                         <span class="leg-times">${escapeHtml(leg.dep)}–${escapeHtml(leg.arr)}</span>
                         ${renderVerificationPill(leg, verifyingLegId)}
+                        ${renderZedPortalPills(leg.flight || leg.carrier, {
+                          savedCarriers: zedCtx.savedCarriers,
+                          portalUrls: zedCtx.portalUrls,
+                          copyText: buildZedCopyRef(leg.flight, leg.origin, leg.dest, leg.depDate || trip.date),
+                          origin: leg.origin,
+                          planSlot: branch.planSlot,
+                          ownMetalOnFallbackOnly: true
+                        })}
                         ${renderStandbyPosPill(leg, ev, trip.partySize)}
                         <span class="ratio-pill" title="Seat-to-standby demand ratio">${ratioDisplay}</span>
                         ${isBottleneck ? '<span class="badge badge--caution">BOTTLENECK</span>' : ''}
@@ -820,7 +828,7 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId, verif
   `;
 }
 
-function renderTableView(branches, trip, airportStates, verifyingLegId = null, expandedScoreLegId = null, bestGoBranchName = null) {
+function renderTableView(branches, trip, airportStates, verifyingLegId = null, expandedScoreLegId = null, bestGoBranchName = null, zedCtx = {}) {
   const rows = [];
   for (const branch of branches) {
     branch.legs.forEach((item, idx) => {
@@ -899,7 +907,17 @@ function renderTableView(branches, trip, airportStates, verifyingLegId = null, e
                     <strong class="tbl-flight-num">${escapeHtml(leg.flight)}</strong>
                     ${leg.aircraft ? `<span class="tbl-aircraft-tag">${escapeHtml(leg.aircraft)}</span>` : ''}
                   </div>
-                  <div class="tbl-verif-row">${renderVerificationPill(leg, verifyingLegId)}</div>
+                  <div class="tbl-verif-row">
+                    ${renderVerificationPill(leg, verifyingLegId)}
+                    ${renderZedPortalPills(leg.flight || leg.carrier, {
+                      savedCarriers: zedCtx.savedCarriers,
+                      portalUrls: zedCtx.portalUrls,
+                      copyText: buildZedCopyRef(leg.flight, orig, dest, depDate || trip?.date),
+                      origin: orig,
+                      planSlot: branch.planSlot,
+                      ownMetalOnFallbackOnly: true
+                    })}
+                  </div>
                 </td>
                 <td data-label="Route & Times" class="mono">
                   <div class="tbl-route-pair">${escapeHtml(orig)} <span class="tbl-route-arrow">→</span> ${escapeHtml(dest)}</div>
@@ -1229,8 +1247,8 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
     ${renderRatioKeyDrawer(Boolean(uiState.ratioKeyOpen))}
 
     ${uiState.boardView === 'table'
-      ? renderTableView(filteredBranches, activeTrip, state.airportStates, uiState.verifyingLegId || null, uiState.expandedScoreLegId || null, bestGoBranchName)
-      : renderTreeView(filteredBranches, activeTrip, state.airportStates, bn?.leg?.id || null, uiState.verifyingLegId || null, uiState.expandedScoreLegId || null, bestGoBranchName)
+      ? renderTableView(filteredBranches, activeTrip, state.airportStates, uiState.verifyingLegId || null, uiState.expandedScoreLegId || null, bestGoBranchName, { savedCarriers: state.zedCarriers || [], portalUrls: state.zedPortalUrls || null })
+      : renderTreeView(filteredBranches, activeTrip, state.airportStates, bn?.leg?.id || null, uiState.verifyingLegId || null, uiState.expandedScoreLegId || null, bestGoBranchName, { savedCarriers: state.zedCarriers || [], portalUrls: state.zedPortalUrls || null })
     }
   `;
 

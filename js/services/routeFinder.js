@@ -14,6 +14,7 @@ import {
 } from './flightSchedule.js';
 import { isLegInternational, formatDuration } from '../engine/scoring.js';
 import { makeId } from '../data/presets.js';
+import { ALASKA_ZED_ELIGIBLE_CODES } from '../data/zedCarriers.js';
 import { normalizeDateISO } from '../ui/datePicker.js';
 
 const AERODATABOX_HOST = 'aerodatabox.p.rapidapi.com';
@@ -23,12 +24,9 @@ export const PRIORITY_CONNECT_HUBS = [
   'SFO', 'LAX', 'PDX', 'SEA', 'PHX', 'DFW', 'ORD', 'ANC', 'HNL', 'OGG'
 ];
 
-export const ALASKA_METAL_CARRIERS = new Set(['AS', 'QX']);
+export const ALASKA_METAL_CARRIERS = new Set(['AS', 'QX', 'HA']);
 
-export const ONEWORLD_ZED_PARTNERS = new Set([
-  'AS', 'QX', 'HA', 'AA', 'JL', 'NH', 'DL', 'UA', 'AC',
-  'BA', 'QF', 'CX', 'FJ', 'SQ', 'WS', 'AY', 'IB', 'QR', 'MH'
-]);
+export const ONEWORLD_ZED_PARTNERS = ALASKA_ZED_ELIGIBLE_CODES;
 
 export const ROUTE_MCT_DOMESTIC_MIN = 60;
 export const ROUTE_MCT_INTL_MIN = 150;
@@ -38,7 +36,7 @@ export function matchesCarrierFilter(carrierCode, carrierFilter = 'oneworld_zed'
   const code = String(carrierCode || '').trim().toUpperCase();
   if (!code) return false;
   if (carrierFilter === 'alaska') return ALASKA_METAL_CARRIERS.has(code);
-  if (carrierFilter === 'oneworld_zed') return ONEWORLD_ZED_PARTNERS.has(code);
+  if (carrierFilter === 'oneworld_zed' || carrierFilter === 'as_zed') return ALASKA_ZED_ELIGIBLE_CODES.has(code);
   return true; // 'all'
 }
 

@@ -3626,6 +3626,10 @@ input[type="date"]:hover::-webkit-calendar-picker-indicator {
 
 /* ===== SCHEDULE VERIFICATION PROVENANCE BADGES ===== */
 .tbl-verif-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
   margin-top: 4px;
 }
 
@@ -5068,4 +5072,283 @@ input[type="date"]:hover::-webkit-calendar-picker-indicator {
   color: var(--cyan);
   opacity: 0.9;
   padding-top: 2px;
+}
+
+/* ===== ZED PORTAL TICKETING PILLS (myIDTravel / ID90 / J-ZED / OWN METAL) ===== */
+.zed-portal-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  vertical-align: middle;
+}
+
+.zed-portal-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  line-height: 1.3;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  transition: transform 0.12s, background 0.14s, border-color 0.14s, box-shadow 0.14s;
+}
+
+.zed-portal-pill:active {
+  transform: translateY(1px);
+}
+
+.zed-portal-pill--myid {
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.15);
+  border: 1px solid rgba(245, 158, 11, 0.5);
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.12);
+}
+
+.zed-portal-pill--myid:hover {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.28);
+  border-color: rgba(251, 191, 36, 0.85);
+  box-shadow: 0 0 14px rgba(245, 158, 11, 0.25);
+}
+
+.zed-portal-pill--id90 {
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.17);
+  border: 1px solid rgba(59, 130, 246, 0.55);
+  box-shadow: 0 0 10px rgba(59, 130, 246, 0.14);
+}
+
+.zed-portal-pill--id90:hover {
+  color: #dbeafe;
+  background: rgba(59, 130, 246, 0.3);
+  border-color: rgba(96, 165, 250, 0.88);
+  box-shadow: 0 0 14px rgba(59, 130, 246, 0.28);
+}
+
+.zed-portal-pill--own {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.36);
+  cursor: default;
+}
+
+.zed-portal-pill--none {
+  color: #94a3b8;
+  background: rgba(100, 116, 139, 0.14);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+}
+
+.zed-portal-pill--none:hover {
+  color: #e2e8f0;
+  background: rgba(100, 116, 139, 0.26);
+  border-color: rgba(148, 163, 184, 0.65);
+}
+
+.zed-j-tag,
+.zed-r1-tag,
+.zed-nopartner-tag,
+.zed-warn-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: var(--radius-pill);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.zed-j-tag {
+  color: #f3e8ff;
+  background: rgba(168, 85, 247, 0.2);
+  border: 1px solid rgba(192, 132, 252, 0.48);
+}
+
+.zed-r1-tag {
+  color: #67e8f9;
+  background: rgba(6, 182, 212, 0.16);
+  border: 1px solid rgba(34, 211, 238, 0.45);
+}
+
+.zed-nopartner-tag {
+  color: #fca5a5;
+  background: rgba(244, 63, 94, 0.14);
+  border: 1px solid rgba(251, 113, 133, 0.4);
+}
+
+.zed-warn-tag {
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(251, 191, 36, 0.5);
+}
+
+/* Auto-Build Routes & Route Flight Picker portal badges */
+.rf-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 4px 2px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.rf-option__label {
+  cursor: pointer;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.rf-option__badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.lookup-choice-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lookup-choice-row .lookup-choice-btn {
+  flex: 1 1 240px;
+}
+
+.lookup-choice-row__portals {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+/* ZED Partners Drawer ticketing buttons & portal URL settings */
+.zed-card__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.zed-ticket-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 800;
+  text-decoration: none;
+  transition: background 0.14s, border-color 0.14s, transform 0.12s;
+}
+
+.zed-ticket-btn:active {
+  transform: translateY(1px);
+}
+
+.zed-ticket-btn--myid {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.2);
+  border: 1px solid rgba(245, 158, 11, 0.58);
+}
+
+.zed-ticket-btn--myid:hover {
+  background: rgba(245, 158, 11, 0.34);
+  border-color: #fbbf24;
+}
+
+.zed-ticket-btn--id90 {
+  color: #dbeafe;
+  background: rgba(59, 130, 246, 0.22);
+  border: 1px solid rgba(59, 130, 246, 0.6);
+}
+
+.zed-ticket-btn--id90:hover {
+  background: rgba(59, 130, 246, 0.36);
+  border-color: #60a5fa;
+}
+
+.zed-flyzed-link {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  text-decoration: none;
+  padding: 3px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+}
+
+.zed-flyzed-link:hover {
+  color: var(--cyan);
+  border-color: var(--cyan-border);
+}
+
+.zed-card__warning {
+  margin-top: 6px;
+  padding: 5px 8px;
+  border-radius: var(--radius-xs);
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+  font-size: 11px;
+}
+
+.zed-urls-details {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: rgba(15, 23, 42, 0.55);
+  padding: 6px 9px;
+}
+
+.zed-urls-summary {
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  user-select: none;
+}
+
+.zed-urls-summary:hover {
+  color: var(--cyan);
+}
+
+.zed-urls-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.zed-flag-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 4px 2px;
+}
+
+.zed-flag-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
 }

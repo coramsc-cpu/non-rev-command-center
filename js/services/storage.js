@@ -4,7 +4,12 @@
  */
 
 import { getInitialTrips, createBlankTrip, isLegacySampleTrip, normalizeTripType, makeId } from '../data/presets.js';
-import { createDefaultChecklist, createDefaultZedCarriers } from '../data/zedCarriers.js';
+import {
+  createDefaultChecklist,
+  createDefaultZedCarriers,
+  normalizeZedPortalUrls,
+  normalizeZedPortal
+} from '../data/zedCarriers.js';
 import { normalizeDateISO } from '../ui/datePicker.js';
 import {
   normalizeStandbyPositions,
@@ -221,6 +226,20 @@ function normalizeCustomWxAirports(list) {
   return result;
 }
 
+function normalizeSavedZedCarriers(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  return rawList
+    .filter((c) => c && typeof c === 'object' && String(c.code || '').trim())
+    .map((c) => ({
+      ...c,
+      code: String(c.code || '').trim().toUpperCase(),
+      ...(c.portal ? { portal: normalizeZedPortal(c.portal) } : {}),
+      ...(typeof c.jZed === 'boolean' ? { jZed: c.jZed } : {}),
+      ...(typeof c.r1Eligible === 'boolean' ? { r1Eligible: c.r1Eligible } : {}),
+      ...(typeof c.partnerEligible === 'boolean' ? { partnerEligible: c.partnerEligible } : {})
+    }));
+}
+
 export function createDefaultState() {
   const trips = getInitialTrips().map(normalizeTrip);
   return {
@@ -229,6 +248,7 @@ export function createDefaultState() {
     activeTripId: trips[0].id,
     trips,
     zedCarriers: createDefaultZedCarriers(),
+    zedPortalUrls: normalizeZedPortalUrls(),
     learnedSchedules: {},
     rapidApiKey: '',
     customWxAirports: [],
@@ -260,8 +280,9 @@ export function loadState() {
       activeTripId: activeExists ? parsed.activeTripId : trips[0].id,
       trips,
       zedCarriers: Array.isArray(parsed.zedCarriers) && parsed.zedCarriers.length > 0
-        ? parsed.zedCarriers
+        ? normalizeSavedZedCarriers(parsed.zedCarriers)
         : createDefaultZedCarriers(),
+      zedPortalUrls: normalizeZedPortalUrls(parsed.zedPortalUrls),
       learnedSchedules: cleanSchedules,
       rapidApiKey: typeof parsed.rapidApiKey === 'string' ? parsed.rapidApiKey.trim() : '',
       customWxAirports: normalizeCustomWxAirports(parsed.customWxAirports),
@@ -388,7 +409,8 @@ export function saveState(state) {
     homeBase: state.homeBase,
     activeTripId: state.activeTripId,
     trips: normalizedTrips,
-    zedCarriers: state.zedCarriers || createDefaultZedCarriers(),
+    zedCarriers: normalizeSavedZedCarriers(state.zedCarriers || createDefaultZedCarriers()),
+    zedPortalUrls: normalizeZedPortalUrls(state.zedPortalUrls),
     learnedSchedules: prunedSchedules,
     rapidApiKey: typeof state.rapidApiKey === 'string' ? state.rapidApiKey.trim() : '',
     customWxAirports: normalizeCustomWxAirports(state.customWxAirports),
@@ -487,8 +509,9 @@ export function validateImportedPayload(data) {
       : trips[0].id,
     trips,
     zedCarriers: Array.isArray(data.zedCarriers) && data.zedCarriers.length > 0
-      ? data.zedCarriers
+      ? normalizeSavedZedCarriers(data.zedCarriers)
       : createDefaultZedCarriers(),
+    zedPortalUrls: normalizeZedPortalUrls(data.zedPortalUrls),
     learnedSchedules: cleanSchedules,
     rapidApiKey: typeof data.rapidApiKey === 'string' ? data.rapidApiKey.trim() : '',
     customWxAirports: normalizeCustomWxAirports(data.customWxAirports),

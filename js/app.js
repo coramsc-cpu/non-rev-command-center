@@ -5,7 +5,7 @@
 
 import { getAirportProfile, registerDynamicAirport, RIPPLE_HUBS } from './data/airports.js';
 import { createBlankTrip, normalizeTripType, makeId } from './data/presets.js';
-import { PLAN_SLOTS, getPriorityMeta } from './data/zedCarriers.js';
+import { PLAN_SLOTS, getPriorityMeta, normalizeZedPortalUrls } from './data/zedCarriers.js';
 import {
   normalizeStandbyPosition,
   normalizeStandbyPositions,
@@ -115,6 +115,7 @@ const discoveryState = {
   dest: '',
   depDate: '',
   carrierFilter: 'oneworld_zed',
+  zedOnlyFilter: false,
   statusMessage: '',
   statusKind: 'idle',
   needsKey: false,
@@ -154,7 +155,7 @@ const uiState = {
   drawerOpen: false,
   drawerAirport: '',
   drawerScope: 'airport', // 'airport' | 'all'
-  drawerFilter: 'backups', // 'backups' | 'plans' | 'oneworld' | 'all'
+  drawerFilter: 'all', // 'all' | 'myid' | 'id90' | 'jzed' | 'plans' | 'backups' | 'oneworld'
   drawerSearch: '',
   drawerShowForm: false,
   drawerEditingCarrierId: null,
@@ -451,8 +452,14 @@ function renderDrawer() {
         renderDrawer();
       },
       onChangeFilter(filter) {
-        uiState.drawerFilter = filter || 'backups';
+        uiState.drawerFilter = filter || 'all';
         renderDrawer();
+      },
+      onSavePortalUrls(urls) {
+        state.zedPortalUrls = normalizeZedPortalUrls(urls);
+        commitState({ rerender: true });
+        renderDrawer();
+        showToast('Saved ZED ticketing portal URLs (synced with Gist).', 'go');
       },
       onSearchCarriers(query) {
         uiState.drawerSearch = query;
@@ -570,7 +577,11 @@ function renderBuilderOnly() {
     },
     onOpenScheduleApi() {
       closeAutoBuildModal();
-      openScheduleApiModal(scheduleApiConfig, Object.keys(state.learnedSchedules || {}).length);
+      openScheduleApiModal(scheduleApiConfig, Object.keys(state.learnedSchedules || {}).length, state.zedPortalUrls);
+    },
+    onToggleZedOnly() {
+      discoveryState.zedOnlyFilter = !discoveryState.zedOnlyFilter;
+      renderBuilderOnly();
     }
   }, discoveryState);
 }
@@ -615,7 +626,7 @@ function renderBoardOnly() {
       openAutoBuildModal();
     },
     onOpenScheduleApi() {
-      openScheduleApiModal(scheduleApiConfig, Object.keys(state.learnedSchedules || {}).length);
+      openScheduleApiModal(scheduleApiConfig, Object.keys(state.learnedSchedules || {}).length, state.zedPortalUrls);
     },
     onToggleTripStatus() {
       const trip = getActiveTrip();
@@ -1169,6 +1180,8 @@ async function runRouteSearchForTarget(target) {
       dest: res.dest,
       depDate: res.depDate,
       activeFilter: currentFilter,
+      savedCarriers: state.zedCarriers || [],
+      portalUrls: state.zedPortalUrls || null,
       onFilterChange(nextFilter) {
         currentFilter = nextFilter;
         rerenderPicker();
@@ -1733,6 +1746,52 @@ function wireEvents() {
     }
   });
 
+  // Global Smart Click Handler for ZED Ticketing Portal Pills & Unlisted Carrier Drawer Launch
+  document.addEventListener('click', async (e) => {
+    const ticketLink = e.target?.closest?.('[data-zed-ticket-portal]');
+    if (ticketLink) {
+      e.stopPropagation();
+      const portalName = ticketLink.dataset.zedPortalName || 'ZED Portal';
+      const copyText = String(ticketLink.dataset.zedCopy || '').trim();
+      if (copyText) {
+        let copied = false;
+        try {
+          if (navigator?.clipboard?.writeText) {
+            await navigator.clipboard.writeText(copyText);
+            copied = true;
+          }
+        } catch {
+          copied = false;
+        }
+        showToast(
+          copied ? `Opened ${portalName} • Copied ${copyText}` : `Opened ${portalName}`,
+          'go'
+        );
+      } else {
+        showToast(`Opened ${portalName}`, 'go');
+      }
+      return;
+    }
+
+    const openZedBtn = e.target?.closest?.('[data-action="open-zed-for-carrier"]');
+    if (openZedBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const code = String(openZedBtn.dataset.carrierCode || '').trim().toUpperCase();
+      const name = String(openZedBtn.dataset.carrierName || '').trim();
+      const airport = String(openZedBtn.dataset.airport || '').trim().toUpperCase();
+      if (airport.length === 3) uiState.drawerAirport = airport;
+      uiState.drawerScope = 'all';
+      uiState.drawerFilter = 'all';
+      uiState.drawerSearch = code;
+      uiState.drawerShowForm = true;
+      uiState.drawerEditingCarrierCode = code;
+      uiState.drawerEditingCarrierName = name;
+      uiState.drawerEditingCarrierId = null;
+      setDrawerOpen(true);
+    }
+  });
+
   // Live Feeds & Proxy Settings Modal
   document.getElementById('btn-feed-settings')?.addEventListener('click', () => {
     openFeedSettingsModal(feedConfig, feedRuntime, scheduleApiConfig.rapidApiKey || state.rapidApiKey || '');
@@ -1805,7 +1864,7 @@ function wireEvents() {
 
   // Schedule API & RapidAPI Settings Modal
   document.getElementById('btn-schedule-api')?.addEventListener('click', () => {
-    openScheduleApiModal(scheduleApiConfig, Object.keys(state.learnedSchedules || {}).length);
+    openScheduleApiModal(scheduleApiConfig, Object.keys(state.learnedSchedules || {}).length, state.zedPortalUrls);
   });
 
   wirePasswordToggle('btn-toggle-rapid-key', 'sched-rapidapi-key');
@@ -1836,12 +1895,22 @@ function wireEvents() {
     };
     saveScheduleApiConfig(scheduleApiConfig);
     state.rapidApiKey = rapidApiKey;
+    const myidUrl = document.getElementById('zed-url-myid')?.value?.trim();
+    const id90Url = document.getElementById('zed-url-id90')?.value?.trim();
+    const flyzedUrl = document.getElementById('zed-url-flyzed')?.value?.trim();
+    if (myidUrl || id90Url || flyzedUrl) {
+      state.zedPortalUrls = normalizeZedPortalUrls({
+        myid: myidUrl,
+        id90: id90Url,
+        flyzed: flyzedUrl
+      });
+    }
     commitState();
     document.getElementById('modal-schedule-api')?.close();
     showToast(
       rapidApiKey
-        ? 'Saved AeroDataBox RapidAPI key (synced with Gist).'
-        : 'Schedule API settings saved.',
+        ? 'Saved AeroDataBox key & ZED portal URLs (synced with Gist).'
+        : 'Saved Schedule API & ZED portal settings.',
       'go'
     );
   });

@@ -51,12 +51,53 @@ export function createDefaultChecklist(idFn) {
   ];
 }
 
+export const DEFAULT_ZED_PORTAL_URLS = {
+  myid: 'https://www.myidtravel.com/myidtravel/ui/',
+  id90: 'https://www.id90travel.com/login',
+  flyzed: 'https://www.flyzed.info/{IATA}'
+};
+
+export function normalizeZedPortalUrls(raw = {}) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const cleanUrl = (val, fallback) => {
+    const s = String(val || '').trim();
+    if (!s) return fallback;
+    return /^https?:\/\//i.test(s) ? s : fallback;
+  };
+  return {
+    myid: cleanUrl(src.myid, DEFAULT_ZED_PORTAL_URLS.myid),
+    id90: cleanUrl(src.id90, DEFAULT_ZED_PORTAL_URLS.id90),
+    flyzed: cleanUrl(src.flyzed, DEFAULT_ZED_PORTAL_URLS.flyzed)
+  };
+}
+
+export function formatFlyZedUrl(template, carrierCode) {
+  const tpl = String(template || DEFAULT_ZED_PORTAL_URLS.flyzed).trim() || DEFAULT_ZED_PORTAL_URLS.flyzed;
+  const code = encodeURIComponent(String(carrierCode || '').trim().toUpperCase());
+  return tpl.includes('{IATA}') ? tpl.replace(/\{IATA\}/g, code) : tpl;
+}
+
+export function normalizeZedPortal(rawPortal) {
+  const p = String(rawPortal || '').trim().toUpperCase();
+  if (p === 'OWN_METAL' || p === 'OWN' || p === 'ALASKA') return 'OWN_METAL';
+  if (p === 'MYID' || p === 'MYIDTRAVEL') return 'MYID';
+  if (p === 'ID90' || p === 'ID90TRAVEL') return 'ID90';
+  if (p === 'BOTH') return 'BOTH';
+  return 'NONE';
+}
+
+export const ZED_PORTAL_OPTIONS = [
+  { value: 'MYID', label: 'myIDTravel' },
+  { value: 'ID90', label: 'ID90 Travel' },
+  { value: 'BOTH', label: 'Both (ID90 & myIDTravel)' },
+  { value: 'NONE', label: 'None (No AS ZED)' }
+];
+
 /**
- * Built-in Non-Rev / ZED Carrier Reference Directory (42+ major US, oneworld, transpacific,
- * transatlantic, Canadian & Latin American carriers).
- * Note: Exact ZED fare tier (Low / Med / High) depends on your employee group — verify in myIDTravel / AlaskasWorld.
+ * Rich curated carrier notes (Dress Code, Check-In Cutoffs, Baggage & Gate Tips).
+ * Merged with ALASKA_ZED_PORTAL_ROSTER below to build ZED_CARRIER_DIRECTORY.
  */
-export const ZED_CARRIER_DIRECTORY = {
+const CURATED_CARRIER_TIPS = {
   AS: {
     code: 'AS',
     name: 'Alaska Airlines',
@@ -465,6 +506,309 @@ export const ZED_CARRIER_DIRECTORY = {
 };
 
 /**
+ * Complete Alaska Airlines ZED & Own-Metal Portal Directory.
+ * Tuple format: [code, name, portal, flagsObj?, alliance?]
+ * portal: 'OWN_METAL' | 'ID90' | 'MYID' | 'BOTH' | 'NONE'
+ * flags: { jZed?: boolean, r1?: boolean, noPartner?: boolean, warning?: string, agreement?: string }
+ */
+const ALASKA_ZED_ROSTER_SEED = [
+  // Alaska Group Own Metal (no ZED ticket required)
+  ['AS', 'Alaska Airlines', 'OWN_METAL', { agreement: 'Own Metal / JV' }, 'oneworld'],
+  ['QX', 'Horizon Air (Alaska)', 'OWN_METAL', { agreement: 'Own Metal / JV', nonRevTip: 'Alaska Group regional metal (Q400 / E175). Watch weight/balance limits on short runways.' }, 'oneworld'],
+  ['HA', 'Hawaiian Airlines', 'OWN_METAL', { agreement: 'Own Metal / JV' }, 'oneworld'],
+
+  // ID90 Travel Only
+  ['F9', 'Frontier Airlines', 'ID90', { agreement: 'ID90 Travel' }],
+  ['SY', 'Sun Country Airlines', 'ID90', { agreement: 'ID90 Travel' }],
+  ['UA', 'United Airlines', 'ID90', { agreement: 'ID90 Travel' }, 'Star Alliance'],
+  ['Y4', 'Volaris', 'ID90', { agreement: 'ID90 Travel' }],
+
+  // Both ID90 & myIDTravel
+  ['G4', 'Allegiant Air', 'BOTH', { agreement: 'ID90 / myIDTravel' }],
+
+  // myIDTravel Complete Alaska Airlines Roster
+  ['AN', 'Advanced Air', 'MYID'],
+  ['A3', 'Aegean Airlines', 'MYID', {}, 'Star Alliance'],
+  ['EI', 'Aer Lingus', 'MYID', { r1: true }],
+  ['AR', 'Aerolineas Argentinas S.A.', 'MYID', {}, 'SkyTeam'],
+  ['AM', 'Aeromexico', 'MYID', { jZed: true, noPartner: true }, 'SkyTeam'],
+  ['6I', 'Air Alsie', 'MYID', { r1: true }],
+  ['G9', 'Air Arabia', 'MYID', { noPartner: true }],
+  ['KC', 'Air Astana', 'MYID'],
+  ['UU', 'Air Austral', 'MYID', { noPartner: true }],
+  ['BT', 'Air Baltic', 'MYID'],
+  ['TY', 'Air Caledonie', 'MYID', { noPartner: true }],
+  ['AC', 'Air Canada', 'MYID', { jZed: true }, 'Star Alliance'],
+  ['TX', 'Air Caraibes', 'MYID'],
+  ['3E', 'Air Choice One', 'MYID'],
+  ['XK', 'Air Corsica', 'MYID'],
+  ['YN', 'Air Creebec', 'MYID'],
+  ['HF', "Air Côte d'Ivoire", 'MYID', { noPartner: true }],
+  ['EN', 'Air Dolomiti', 'MYID'],
+  ['UX', 'Air Europa Lineas Aereas', 'MYID', { noPartner: true }, 'SkyTeam'],
+  ['AF', 'Air France', 'MYID', { noPartner: true }, 'SkyTeam'],
+  ['GL', 'Air Greenland', 'MYID', { jZed: true, noPartner: true }],
+  ['AI', 'Air India', 'MYID', { noPartner: true }, 'Star Alliance'],
+  ['IX', 'Air India Express', 'MYID', { noPartner: true }],
+  ['3H', 'Air Inuit', 'MYID', { noPartner: true }],
+  ['NM', 'Air Moana', 'MYID', { noPartner: true }],
+  ['NZ', 'Air New Zealand', 'MYID', {}, 'Star Alliance'],
+  ['4N', 'Air North (Canada)', 'MYID'],
+  ['GZ', 'Air Rarotonga', 'MYID'],
+  ['HM', 'Air Seychelles', 'MYID'],
+  ['VT', 'Air Tahiti', 'MYID', { noPartner: true }],
+  ['TN', 'Air Tahiti Nui', 'MYID', { noPartner: true }],
+  ['8T', 'Air Tindi', 'MYID'],
+  ['TS', 'Air Transat', 'MYID'],
+  ['SB', 'Aircalin', 'MYID', { noPartner: true }],
+  ['J5', 'Alaska Seaplanes', 'MYID'],
+  ['NH', 'All Nippon Airways (ANA)', 'MYID', { noPartner: true }, 'Star Alliance'],
+  ['AA', 'American Airlines', 'MYID', { jZed: true }, 'oneworld'],
+  ['DM', 'Arajet', 'MYID'],
+  ['IZ', 'Arkia Israeli Airlines', 'MYID', { noPartner: true }],
+  ['OZ', 'Asiana Airlines', 'MYID', { noPartner: true, warning: 'Ceasing flight operations effective Dec 16, 2026' }, 'Star Alliance'],
+  ['5O', 'ASL Airlines', 'MYID'],
+  ['RC', 'Atlantic Airways', 'MYID', { noPartner: true }],
+  ['OS', 'Austrian Airlines', 'MYID', { jZed: true }, 'Star Alliance'],
+  ['XP', 'Avelo Airlines', 'MYID'],
+  ['AV', 'Avianca', 'MYID', {}, 'Star Alliance'],
+  ['AD', 'Azul Linhas Aereas Brasileiras', 'MYID'],
+  ['UP', 'Bahamasair', 'MYID', { r1: true, jZed: true, noPartner: true }],
+  ['PG', 'Bangkok Airways', 'MYID'],
+  ['2T', 'BermudAir', 'MYID', { jZed: true }],
+  ['3B', 'Binter Cabo Verde', 'MYID'],
+  ['NT', 'Binter Canarias', 'MYID'],
+  ['4B', 'Boutique Air', 'MYID', { noPartner: true }],
+  ['TF', 'Braathens', 'MYID'],
+  ['MX', 'Breeze', 'MYID', { jZed: true }],
+  ['BA', 'British Airways', 'MYID', { jZed: true }, 'oneworld'],
+  ['SN', 'Brussels Airlines', 'MYID', {}, 'Star Alliance'],
+  ['MO', 'Calm Air', 'MYID'],
+  ['5T', 'Canadian North', 'MYID'],
+  ['9K', 'Cape Air', 'MYID'],
+  ['BW', 'Caribbean Airlines', 'MYID', { jZed: true }],
+  ['KA', 'Cathay Dragon', 'MYID', { noPartner: true }],
+  ['CX', 'Cathay Pacific', 'MYID', { jZed: true }, 'oneworld'],
+  ['KX', 'Cayman Airways', 'MYID'],
+  ['9M', 'Central Mountain Air', 'MYID'],
+  ['CS', 'Chair Airlines', 'MYID'],
+  ['CI', 'China Airlines', 'MYID', { r1: true, noPartner: true }, 'SkyTeam'],
+  ['MU', 'China Eastern', 'MYID', { noPartner: true }, 'SkyTeam'],
+  ['WX', 'Cityjet', 'MYID'],
+  ['DE', 'Condor', 'MYID', { jZed: true }],
+  ['LF', 'Contour Airlines', 'MYID'],
+  ['CM', 'Copa Airlines', 'MYID', {}, 'Star Alliance'],
+  ['OU', 'Croatia Airlines', 'MYID', {}, 'Star Alliance'],
+  ['DN', 'DAN AIR', 'MYID'],
+  ['DX', 'DAT', 'MYID'],
+  ['DL', 'Delta Air Lines', 'MYID', { noPartner: true }, 'SkyTeam'],
+  ['4Y', 'Discover Airlines', 'MYID', { jZed: true }],
+  ['WK', 'Edelweiss Air', 'MYID'],
+  ['LY', 'EL AL Israel Airlines', 'MYID', { noPartner: true }],
+  ['EK', 'Emirates', 'MYID', { noPartner: true }],
+  ['ET', 'Ethiopian Airlines', 'MYID', { noPartner: true }, 'Star Alliance'],
+  ['EY', 'Etihad Airways', 'MYID', { jZed: true }],
+  ['EW', 'Eurowings', 'MYID', { jZed: true }],
+  ['BR', 'EVA Airways', 'MYID', { noPartner: true }, 'Star Alliance'],
+  ['ECA', 'Excellent Air', 'MYID', { jZed: true }],
+  ['FJ', 'Fiji Airways', 'MYID', { jZed: true }, 'oneworld'],
+  ['AY', 'Finnair', 'MYID', { jZed: true }, 'oneworld'],
+  ['8D', 'Fits Aviation', 'MYID', { noPartner: true }],
+  ['F8', 'Flair Airlines', 'MYID'],
+  ['FZ', 'flydubai', 'MYID', { noPartner: true }],
+  ['BF', 'French Bee', 'MYID'],
+  ['GA', 'Garuda Indonesia', 'MYID', { noPartner: true }, 'SkyTeam'],
+  ['G3', 'GOL', 'MYID'],
+  ['GF', 'Gulf Air', 'MYID', { noPartner: true }],
+  ['YB', 'Harbour Air', 'MYID'],
+  ['2L', 'Helvetic Airways', 'MYID'],
+  ['HX', 'Hong Kong Airlines', 'MYID'],
+  ['UO', 'Hong Kong Express Airways', 'MYID'],
+  ['IB', 'Iberia', 'MYID', {}, 'oneworld'],
+  ['FI', 'Icelandair', 'MYID'],
+  ['6E', 'IndiGo', 'MYID', { noPartner: true }],
+  ['6H', 'Israir Airlines', 'MYID'],
+  ['AZ', 'ITA Airways', 'MYID', { r1: true, noPartner: true }],
+  ['JL', 'Japan Airlines', 'MYID', {}, 'oneworld'],
+  ['NU', 'Japan Transocean Air', 'MYID', {}, 'oneworld'],
+  ['B6', 'JetBlue', 'MYID', { jZed: true }],
+  ['JQ', 'Jetstar', 'MYID'],
+  ['GK', 'Jetstar Japan', 'MYID'],
+  ['XE', 'JSX', 'MYID', { jZed: true }],
+  ['KQ', 'Kenya Airways', 'MYID', { r1: true, noPartner: true }, 'SkyTeam'],
+  ['KG', 'Key Lime Air', 'MYID'],
+  ['KL', 'KLM Royal Dutch Airlines', 'MYID', { noPartner: true }, 'SkyTeam'],
+  ['KM', 'KM Malta Airlines', 'MYID', { noPartner: true }],
+  ['KE', 'Korean Air', 'MYID', { noPartner: true }, 'SkyTeam'],
+  ['KU', 'Kuwait Airways', 'MYID', { noPartner: true }],
+  ['B0', 'La Compagnie', 'MYID', { jZed: true, noPartner: true }],
+  ['4M', 'LAN Argentina', 'MYID'],
+  ['XL', 'LAN Ecuador', 'MYID'],
+  ['LA', 'LATAM Airlines', 'MYID'],
+  ['KK', 'LEAV', 'MYID', { r1: true }],
+  ['FC', 'Link Airways', 'MYID'],
+  ['LM', 'Loganair', 'MYID'],
+  ['LO', 'LOT Polish Airlines', 'MYID', { jZed: true }, 'Star Alliance'],
+  ['LH', 'Lufthansa', 'MYID', { jZed: true }, 'Star Alliance'],
+  ['VL', 'Lufthansa City Airlines', 'MYID', { jZed: true }],
+  ['LG', 'Luxair', 'MYID'],
+  ['MH', 'Malaysia Airlines', 'MYID', {}, 'oneworld'],
+  ['AE', 'Mandarin Airlines', 'MYID', { noPartner: true }],
+  ['ME', 'Middle East Airlines', 'MYID', { noPartner: true }, 'SkyTeam'],
+  ['XY', 'NAS Aviation', 'MYID', { jZed: true }],
+  ['0N', 'North Star Air', 'MYID'],
+  ['DY', 'Norwegian', 'MYID'],
+  ['D8', 'Norwegian Air Sweden', 'MYID'],
+  ['OA', 'Olympic Air', 'MYID'],
+  ['WY', 'Oman Air', 'MYID', { jZed: true }, 'oneworld'],
+  ['8P', 'Pacific Coastal Airlines', 'MYID'],
+  ['PK', 'Pakistan International', 'MYID', { noPartner: true }],
+  ['PB', 'PAL Airlines', 'MYID'],
+  ['P6', 'Pascan', 'MYID'],
+  ['JV', 'Perimeter Aviation', 'MYID'],
+  ['PR', 'Philippine Airlines', 'MYID', { jZed: true, noPartner: true }],
+  ['PD', 'Porter Airlines', 'MYID'],
+  ['PW', 'Precision Air', 'MYID'],
+  ['QF', 'Qantas', 'MYID', { jZed: true }, 'oneworld'],
+  ['QR', 'Qatar Airways', 'MYID', { jZed: true }, 'oneworld'],
+  ['AT', 'Royal Air Maroc', 'MYID', {}, 'oneworld'],
+  ['BI', 'Royal Brunei Airlines', 'MYID'],
+  ['RJ', 'Royal Jordanian', 'MYID', { jZed: true }, 'oneworld'],
+  ['SK', 'SAS', 'MYID', {}, 'SkyTeam'],
+  ['SP', 'SATA Air Açores', 'MYID'],
+  ['S4', 'Sata Internacional', 'MYID'],
+  ['SV', 'Saudi Arabian Airlines', 'MYID', { jZed: true, noPartner: true }, 'SkyTeam'],
+  ['YR', 'Scenic Airlines', 'MYID', { noPartner: true }],
+  ['BB', 'Seaborne Airlines', 'MYID'],
+  ['FM', 'Shanghai Airlines', 'MYID', { noPartner: true }, 'SkyTeam'],
+  ['H2', 'Sky Airline', 'MYID'],
+  ['QS', 'Smartwings', 'MYID'],
+  ['SA', 'South African Airways', 'MYID', {}, 'Star Alliance'],
+  ['9X', 'Southern Airways Express', 'MYID'],
+  ['WN', 'Southwest Airlines', 'MYID', { jZed: true, noPartner: true }],
+  ['UL', 'SriLankan Airlines', 'MYID', {}, 'oneworld'],
+  ['JX', 'STARLUX Airlines', 'MYID', { noPartner: true }],
+  ['VC', 'Sterling Airways', 'MYID'],
+  ['XQ', 'SunExpress', 'MYID'],
+  ['LX', 'Swiss International Air Lines', 'MYID', {}, 'Star Alliance'],
+  ['TP', 'TAP Air Portugal', 'MYID', {}, 'Star Alliance'],
+  ['TG', 'Thai Airways', 'MYID', { noPartner: true }, 'Star Alliance'],
+  ['IT', 'Tigerair Taiwan', 'MYID', { noPartner: true }],
+  ['TJ', 'Tradewind', 'MYID', { r1: true, jZed: true }],
+  ['TO', 'Transavia France', 'MYID'],
+  ['HV', 'Transavia Netherlands', 'MYID', { noPartner: true }],
+  ['4T', 'Transwest Air', 'MYID'],
+  ['9N', 'Tropic Air', 'MYID', { r1: true }],
+  ['X3', 'TUIfly', 'MYID'],
+  ['TK', 'Turkish Airlines', 'MYID', { noPartner: true }, 'Star Alliance'],
+  ['B7', 'Uni Air', 'MYID', { noPartner: true }],
+  ['VN', 'Vietnam Airlines', 'MYID', { noPartner: true }, 'SkyTeam'],
+  ['VS', 'Virgin Atlantic Airways', 'MYID', {}, 'SkyTeam'],
+  ['VA', 'Virgin Australia', 'MYID', { r1: true, jZed: true }],
+  ['VB', 'Viva Aerobus', 'MYID'],
+  ['V7', 'Volotea', 'MYID'],
+  ['VY', 'Vueling Airlines', 'MYID', { noPartner: true }],
+  ['WP', 'Wasaya Airways', 'MYID'],
+  ['WS', 'WestJet', 'MYID', { jZed: true }],
+  ['WF', 'Wideroe', 'MYID'],
+  ['WM', 'Windward Island Airways', 'MYID'],
+  ['P5', 'Wingo', 'MYID'],
+  ['IY', 'Yemenia - Yemen Airways', 'MYID', { noPartner: true }],
+
+  // Non-AS-ZED reference entries retained for airport tips
+  ['NK', 'Spirit Airlines', 'NONE', { agreement: 'No Agreement' }],
+  ['SQ', 'Singapore Airlines', 'NONE', { agreement: 'No Agreement' }, 'Star Alliance']
+];
+
+export const ZED_CARRIER_DIRECTORY = (() => {
+  const dir = {};
+  for (const [code, name, portal, flags = {}, alliance = ''] of ALASKA_ZED_ROSTER_SEED) {
+    const curated = CURATED_CARRIER_TIPS[code] || {};
+    const normPortal = normalizeZedPortal(portal);
+    const defaultPortalName = normPortal === 'ID90'
+      ? 'ID90 Travel'
+      : normPortal === 'BOTH'
+        ? 'ID90 / myIDTravel'
+        : normPortal === 'OWN_METAL'
+          ? 'Own Metal / JV'
+          : normPortal === 'NONE'
+            ? 'No Agreement'
+            : 'myIDTravel';
+
+    dir[code] = {
+      code,
+      name: curated.name || name,
+      alliance: curated.alliance || alliance || 'Independent',
+      agreement: curated.agreement || flags.agreement || (normPortal === 'OWN_METAL' ? 'Own Metal / JV' : normPortal === 'NONE' ? 'No Agreement' : defaultPortalName),
+      portal: normPortal,
+      jZed: Boolean(flags.jZed),
+      r1Eligible: Boolean(flags.r1),
+      partnerEligible: flags.noPartner ? false : true,
+      warning: flags.warning || '',
+      baggageRules: curated.baggageRules || (normPortal === 'NONE'
+        ? 'No active Alaska Airlines ZED agreement on record. Verify in myIDTravel / ID90 before planning.'
+        : `Ticket via ${defaultPortalName}. Standard T-45 domestic / T-60 international check-in cutoff; verify bag allowance on FlyZED.`),
+      dressCode: curated.dressCode || 'Neat, smart casual attire recommended (closed-toe shoes, no torn denim or beachwear).',
+      nonRevTip: curated.nonRevTip || flags.nonRevTip || (normPortal === 'NONE'
+        ? 'Not listed in Alaska ZED partner directory — verify or assign a portal override if needed.'
+        : `Verify exact fare tier & embargo dates in ${defaultPortalName} and check FlyZED for station gate intel.`)
+    };
+  }
+
+  for (const [code, curated] of Object.entries(CURATED_CARRIER_TIPS)) {
+    if (!dir[code]) {
+      dir[code] = {
+        ...curated,
+        portal: 'MYID',
+        jZed: false,
+        r1Eligible: false,
+        partnerEligible: true,
+        warning: ''
+      };
+    }
+  }
+  return dir;
+})();
+
+export const ALASKA_ZED_ELIGIBLE_CODES = new Set(
+  Object.values(ZED_CARRIER_DIRECTORY)
+    .filter((c) => c.portal && c.portal !== 'NONE')
+    .map((c) => c.code)
+);
+
+/**
+ * Extract leading 2-3 character IATA airline code from any flight number or carrier string.
+ * Examples: "DL 1422" -> "DL", "UA512" -> "UA", "F9 811" -> "F9", "6E 204" -> "6E", "ECA 101" -> "ECA".
+ */
+export function extractCarrierCodeFromFlight(flightOrCarrierCode) {
+  const raw = String(flightOrCarrierCode || '').trim().toUpperCase();
+  if (!raw) return '';
+
+  // Space-delimited prefix: "DL 1422", "6E 204", "ECA 101", "0N 12"
+  const spaceMatch = raw.match(/^([A-Z0-9]{2,3})\s+\d/);
+  if (spaceMatch) return spaceMatch[1];
+
+  const cleaned = raw.replace(/[^A-Z0-9]/g, '');
+  if (!cleaned) return '';
+
+  // Bare exact carrier code present in directory (e.g. "B0", "F9", "0N", "6E", "ECA", "AS")
+  if (ZED_CARRIER_DIRECTORY[cleaned] && cleaned.length <= 3) {
+    return cleaned;
+  }
+
+  // Standard 2-char alphanumeric IATA carrier prefix + flight digits
+  const twoChar = cleaned.match(/^([A-Z]{2}|[A-Z]\d|\d[A-Z])(\d{1,4})[A-Z]?$/);
+  if (twoChar) return twoChar[1];
+
+  // 3-letter carrier prefix + flight digits (e.g. "ECA101")
+  const threeChar = cleaned.match(/^([A-Z]{3})(\d{1,4})[A-Z]?$/);
+  if (threeChar) return threeChar[1];
+
+  if (/^[A-Z0-9]{2,3}$/.test(cleaned)) return cleaned;
+  return cleaned.slice(0, 2);
+}
+
+/**
  * Curated fallback directory of major carriers operating at key airports.
  * Used instantly before a live AeroDataBox airport departure scan (or when offline).
  */
@@ -518,12 +862,14 @@ export function createDefaultZedCarriers() {
  * 2) Built-in ZED_CARRIER_DIRECTORY,
  * 3) Graceful fallback for any live-discovered airline not yet in the directory.
  */
-export function getCarrierReference(rawCode, savedCarriers = [], fallbackName = '') {
+export function getCarrierReference(rawCode, savedCarriers = [], fallbackName = '', portalUrls = null) {
   const code = String(rawCode || '').trim().toUpperCase();
   const custom = (savedCarriers || []).find((c) => String(c.code || '').trim().toUpperCase() === code) || null;
   const builtin = ZED_CARRIER_DIRECTORY[code] || null;
+  const urls = normalizeZedPortalUrls(portalUrls);
 
   if (custom) {
+    const portal = custom.portal ? normalizeZedPortal(custom.portal) : (builtin?.portal || 'NONE');
     return {
       ...builtin,
       ...custom,
@@ -531,6 +877,18 @@ export function getCarrierReference(rawCode, savedCarriers = [], fallbackName = 
       name: custom.name || builtin?.name || fallbackName || `${code} Airlines`,
       alliance: custom.alliance || builtin?.alliance || '',
       agreement: custom.agreement || builtin?.agreement || 'Check myIDTravel',
+      portal,
+      jZed: typeof custom.jZed === 'boolean' ? custom.jZed : Boolean(builtin?.jZed),
+      r1Eligible: typeof custom.r1Eligible === 'boolean' ? custom.r1Eligible : Boolean(builtin?.r1Eligible),
+      partnerEligible: typeof custom.partnerEligible === 'boolean'
+        ? custom.partnerEligible
+        : (builtin ? builtin.partnerEligible !== false : true),
+      warning: custom.warning ?? builtin?.warning ?? '',
+      portalUrls: {
+        myid: urls.myid,
+        id90: urls.id90,
+        flyzed: formatFlyZedUrl(urls.flyzed, code)
+      },
       baggageRules: custom.baggageRules || builtin?.baggageRules || '',
       dressCode: custom.dressCode || builtin?.dressCode || '',
       nonRevTip: custom.nonRevTip || builtin?.nonRevTip || '',
@@ -543,6 +901,11 @@ export function getCarrierReference(rawCode, savedCarriers = [], fallbackName = 
     return {
       ...builtin,
       id: '',
+      portalUrls: {
+        myid: urls.myid,
+        id90: urls.id90,
+        flyzed: formatFlyZedUrl(urls.flyzed, code)
+      },
       isCustom: false,
       hasProfile: true
     };
@@ -553,24 +916,53 @@ export function getCarrierReference(rawCode, savedCarriers = [], fallbackName = 
     code,
     name: fallbackName || `${code} Airlines`,
     alliance: '',
-    agreement: 'Check myIDTravel',
-    baggageRules: 'Verify active ZED agreement, check-in cutoff (typically T-45 dom / T-60 intl), and bag allowance in myIDTravel.',
+    agreement: 'No AS ZED',
+    portal: 'NONE',
+    jZed: false,
+    r1Eligible: false,
+    partnerEligible: true,
+    warning: '',
+    portalUrls: {
+      myid: urls.myid,
+      id90: urls.id90,
+      flyzed: formatFlyZedUrl(urls.flyzed, code)
+    },
+    baggageRules: 'Unlisted in Alaska ZED directory. Verify ZED eligibility or assign a portal manually.',
     dressCode: 'Smart casual recommended (clean footwear, no torn jeans or gym wear).',
-    nonRevTip: 'Tap "Edit Tips" to save your personal listing portal, terminal, and gate notes for this airline.',
+    nonRevTip: 'Tap "Edit Tips" to assign a ticketing portal (myIDTravel / ID90) and personal gate notes.',
     isCustom: false,
     hasProfile: false
   };
 }
 
-export function getAllKnownReferenceCarriers(savedCarriers = []) {
+/**
+ * Resolve the Alaska Airlines ZED ticketing portal & agreement metadata for any flight # or carrier code.
+ */
+export function resolveZedPortal(flightOrCarrierCode, { savedCarriers = [], portalUrls = null } = {}) {
+  const code = extractCarrierCodeFromFlight(flightOrCarrierCode);
+  const ref = getCarrierReference(code, savedCarriers, '', portalUrls);
+  return {
+    code: ref.code,
+    name: ref.name,
+    portal: ref.portal,
+    portalUrls: ref.portalUrls,
+    jZed: Boolean(ref.jZed),
+    r1Eligible: Boolean(ref.r1Eligible),
+    partnerEligible: ref.partnerEligible !== false,
+    warning: ref.warning || '',
+    listed: Boolean(ref.hasProfile && ref.portal !== 'NONE')
+  };
+}
+
+export function getAllKnownReferenceCarriers(savedCarriers = [], portalUrls = null) {
   const byCode = new Map();
   for (const code of Object.keys(ZED_CARRIER_DIRECTORY)) {
-    byCode.set(code, getCarrierReference(code, savedCarriers));
+    byCode.set(code, getCarrierReference(code, savedCarriers, '', portalUrls));
   }
   for (const c of savedCarriers || []) {
     const code = String(c.code || '').trim().toUpperCase();
     if (code && !byCode.has(code)) {
-      byCode.set(code, getCarrierReference(code, savedCarriers, c.name));
+      byCode.set(code, getCarrierReference(code, savedCarriers, c.name, portalUrls));
     }
   }
   return [...byCode.values()].sort((a, b) => a.code.localeCompare(b.code));
