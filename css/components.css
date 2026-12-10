@@ -1421,6 +1421,30 @@
   color: var(--text-primary);
 }
 
+.plan-pill--active.plan-pill--A {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: rgba(56, 189, 248, 0.62);
+  color: #bae6fd;
+}
+
+.plan-pill--active.plan-pill--B {
+  background: rgba(99, 102, 241, 0.24);
+  border-color: rgba(129, 140, 248, 0.62);
+  color: #c7d2fe;
+}
+
+.plan-pill--active.plan-pill--C {
+  background: rgba(168, 85, 247, 0.24);
+  border-color: rgba(192, 132, 252, 0.62);
+  color: #e9d5ff;
+}
+
+.plan-pill--active.plan-pill--D {
+  background: rgba(245, 158, 11, 0.22);
+  border-color: rgba(251, 191, 36, 0.62);
+  color: #fde68a;
+}
+
 .plan-pill__delete {
   display: inline-flex;
   align-items: center;
@@ -1465,10 +1489,15 @@
   letter-spacing: 0.06em;
 }
 
-.plan-tag--A { background: rgba(56, 189, 248, 0.2); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.5); }
-.plan-tag--B { background: rgba(99, 102, 241, 0.22); color: #a5b4fc; border: 1px solid rgba(129, 140, 248, 0.5); }
-.plan-tag--C { background: rgba(167, 139, 250, 0.22); color: #d8b4fe; border: 1px solid rgba(167, 139, 250, 0.5); }
-.plan-tag--D { background: rgba(245, 158, 11, 0.2); color: #fcd34d; border: 1px solid rgba(251, 191, 36, 0.5); }
+.plan-tag--A { background: rgba(56, 189, 248, 0.26); color: #bae6fd; border: 1px solid rgba(56, 189, 248, 0.68); box-shadow: 0 0 10px -3px rgba(56, 189, 248, 0.45); }
+.plan-tag--B { background: rgba(99, 102, 241, 0.28); color: #c7d2fe; border: 1px solid rgba(129, 140, 248, 0.68); box-shadow: 0 0 10px -3px rgba(129, 140, 248, 0.45); }
+.plan-tag--C { background: rgba(168, 85, 247, 0.28); color: #e9d5ff; border: 1px solid rgba(192, 132, 252, 0.68); box-shadow: 0 0 10px -3px rgba(192, 132, 252, 0.45); }
+.plan-tag--D { background: rgba(245, 158, 11, 0.26); color: #fde68a; border: 1px solid rgba(251, 191, 36, 0.68); box-shadow: 0 0 10px -3px rgba(251, 191, 36, 0.45); }
+
+.tree-branch--plan-A { border-color: rgba(56, 189, 248, 0.36); background: linear-gradient(180deg, rgba(14, 38, 62, 0.55), var(--bg-panel) 110px); }
+.tree-branch--plan-B { border-color: rgba(129, 140, 248, 0.38); background: linear-gradient(180deg, rgba(24, 28, 64, 0.58), var(--bg-panel) 110px); }
+.tree-branch--plan-C { border-color: rgba(192, 132, 252, 0.38); background: linear-gradient(180deg, rgba(36, 22, 62, 0.58), var(--bg-panel) 110px); }
+.tree-branch--plan-D { border-color: rgba(251, 191, 36, 0.38); background: linear-gradient(180deg, rgba(44, 34, 18, 0.56), var(--bg-panel) 110px); }
 
 /* ===== VISUAL MULTI-LEG ROUTE STRIP & CONNECTORS ===== */
 .route-strip {
@@ -3170,20 +3199,74 @@ input[type="date"]:hover::-webkit-calendar-picker-indicator {
   padding-right: 11px;
 }
 
-.flight-strip--plan-A td:first-child { border-left-color: #38bdf8; } /* Cyan */
-.flight-strip--plan-B td:first-child { border-left-color: #818cf8; } /* Indigo */
-.flight-strip--plan-C td:first-child { border-left-color: #c084fc; } /* Violet */
-.flight-strip--plan-D td:first-child { border-left-color: #fbbf24; } /* Amber */
-
-.flight-strip:hover td {
-  background: rgba(24, 38, 66, 0.96);
-  border-top-color: rgba(56, 189, 248, 0.45);
-  border-bottom-color: rgba(56, 189, 248, 0.45);
+/* Full-pill plan color tinting across entire row (Plan A Cyan, Plan B Indigo, Plan C Violet, Plan D Amber) */
+.flight-strip--plan-A td {
+  background: rgba(14, 38, 62, 0.92);
+  border-top-color: rgba(56, 189, 248, 0.34);
+  border-bottom-color: rgba(56, 189, 248, 0.34);
 }
-
-.flight-strip:hover td:last-child {
-  border-right-color: rgba(56, 189, 248, 0.45);
+.flight-strip--plan-A td:first-child {
+  border-left-color: #38bdf8;
+  box-shadow: inset 4px 0 14px -6px rgba(56, 189, 248, 0.48);
 }
+.flight-strip--plan-A td:last-child { border-right-color: rgba(56, 189, 248, 0.34); }
+.flight-strip--plan-A:hover td {
+  background: rgba(18, 49, 78, 0.96);
+  border-top-color: rgba(56, 189, 248, 0.62);
+  border-bottom-color: rgba(56, 189, 248, 0.62);
+}
+.flight-strip--plan-A:hover td:last-child { border-right-color: rgba(56, 189, 248, 0.62); }
+
+.flight-strip--plan-B td {
+  background: rgba(24, 28, 64, 0.92);
+  border-top-color: rgba(129, 140, 248, 0.36);
+  border-bottom-color: rgba(129, 140, 248, 0.36);
+}
+.flight-strip--plan-B td:first-child {
+  border-left-color: #818cf8;
+  box-shadow: inset 4px 0 14px -6px rgba(129, 140, 248, 0.5);
+}
+.flight-strip--plan-B td:last-child { border-right-color: rgba(129, 140, 248, 0.36); }
+.flight-strip--plan-B:hover td {
+  background: rgba(32, 37, 82, 0.96);
+  border-top-color: rgba(129, 140, 248, 0.65);
+  border-bottom-color: rgba(129, 140, 248, 0.65);
+}
+.flight-strip--plan-B:hover td:last-child { border-right-color: rgba(129, 140, 248, 0.65); }
+
+.flight-strip--plan-C td {
+  background: rgba(36, 22, 62, 0.92);
+  border-top-color: rgba(192, 132, 252, 0.36);
+  border-bottom-color: rgba(192, 132, 252, 0.36);
+}
+.flight-strip--plan-C td:first-child {
+  border-left-color: #c084fc;
+  box-shadow: inset 4px 0 14px -6px rgba(192, 132, 252, 0.5);
+}
+.flight-strip--plan-C td:last-child { border-right-color: rgba(192, 132, 252, 0.36); }
+.flight-strip--plan-C:hover td {
+  background: rgba(48, 28, 80, 0.96);
+  border-top-color: rgba(192, 132, 252, 0.65);
+  border-bottom-color: rgba(192, 132, 252, 0.65);
+}
+.flight-strip--plan-C:hover td:last-child { border-right-color: rgba(192, 132, 252, 0.65); }
+
+.flight-strip--plan-D td {
+  background: rgba(44, 34, 18, 0.9);
+  border-top-color: rgba(251, 191, 36, 0.36);
+  border-bottom-color: rgba(251, 191, 36, 0.36);
+}
+.flight-strip--plan-D td:first-child {
+  border-left-color: #fbbf24;
+  box-shadow: inset 4px 0 14px -6px rgba(251, 191, 36, 0.48);
+}
+.flight-strip--plan-D td:last-child { border-right-color: rgba(251, 191, 36, 0.36); }
+.flight-strip--plan-D:hover td {
+  background: rgba(58, 44, 22, 0.95);
+  border-top-color: rgba(251, 191, 36, 0.65);
+  border-bottom-color: rgba(251, 191, 36, 0.65);
+}
+.flight-strip--plan-D:hover td:last-child { border-right-color: rgba(251, 191, 36, 0.65); }
 
 .flight-strip--best-path td {
   background: rgba(17, 35, 52, 0.93);
@@ -3501,10 +3584,26 @@ input[type="date"]:hover::-webkit-calendar-picker-indicator {
     overflow: hidden;
   }
 
-  .flight-strip--plan-A { border-left-color: #38bdf8; }
-  .flight-strip--plan-B { border-left-color: #818cf8; }
-  .flight-strip--plan-C { border-left-color: #c084fc; }
-  .flight-strip--plan-D { border-left-color: #fbbf24; }
+  .flight-strip--plan-A {
+    border-color: rgba(56, 189, 248, 0.38);
+    border-left-color: #38bdf8;
+    background: rgba(14, 38, 62, 0.94);
+  }
+  .flight-strip--plan-B {
+    border-color: rgba(129, 140, 248, 0.4);
+    border-left-color: #818cf8;
+    background: rgba(24, 28, 64, 0.94);
+  }
+  .flight-strip--plan-C {
+    border-color: rgba(192, 132, 252, 0.4);
+    border-left-color: #c084fc;
+    background: rgba(36, 22, 62, 0.94);
+  }
+  .flight-strip--plan-D {
+    border-color: rgba(251, 191, 36, 0.4);
+    border-left-color: #fbbf24;
+    background: rgba(44, 34, 18, 0.92);
+  }
 
   .flight-strip--best-path {
     border-color: rgba(52, 211, 153, 0.48);

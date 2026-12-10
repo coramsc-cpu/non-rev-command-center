@@ -52,21 +52,24 @@ export function createDefaultChecklist(idFn) {
 }
 
 export const DEFAULT_ZED_PORTAL_URLS = {
-  myid: 'https://www.myidtravel.com/myidtravel/ui/',
-  id90: 'https://www.id90travel.com/login',
+  myid: 'https://fly.alaskasworld.com/SignIn/Login?ReturnUrl=%2F',
+  id90: 'https://www.id90travel.com/',
   flyzed: 'https://www.flyzed.info/{IATA}'
 };
 
+const LEGACY_DEFAULT_MYID_URL = 'https://www.myidtravel.com/myidtravel/ui/';
+const LEGACY_DEFAULT_ID90_URL = 'https://www.id90travel.com/login';
+
 export function normalizeZedPortalUrls(raw = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};
-  const cleanUrl = (val, fallback) => {
+  const cleanUrl = (val, fallback, legacyDefault = '') => {
     const s = String(val || '').trim();
-    if (!s) return fallback;
+    if (!s || (legacyDefault && s === legacyDefault)) return fallback;
     return /^https?:\/\//i.test(s) ? s : fallback;
   };
   return {
-    myid: cleanUrl(src.myid, DEFAULT_ZED_PORTAL_URLS.myid),
-    id90: cleanUrl(src.id90, DEFAULT_ZED_PORTAL_URLS.id90),
+    myid: cleanUrl(src.myid, DEFAULT_ZED_PORTAL_URLS.myid, LEGACY_DEFAULT_MYID_URL),
+    id90: cleanUrl(src.id90, DEFAULT_ZED_PORTAL_URLS.id90, LEGACY_DEFAULT_ID90_URL),
     flyzed: cleanUrl(src.flyzed, DEFAULT_ZED_PORTAL_URLS.flyzed)
   };
 }

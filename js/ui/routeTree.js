@@ -487,7 +487,7 @@ function renderPlanSlotBar(branches) {
         ${PLAN_SLOTS.map((slot) => {
           const active = existingSlots.has(slot.code);
           return `
-            <span class="plan-pill ${active ? 'plan-pill--active' : 'plan-pill--empty'}">
+            <span class="plan-pill plan-pill--${slot.code} ${active ? 'plan-pill--active' : 'plan-pill--empty'}">
               <span>PLAN ${slot.code} <small>${slot.roleLabel}</small></span>
               ${active ? `
                 <button
@@ -576,7 +576,7 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId, verif
         const isPlanA = branch.planSlot === 'A';
         const isBestPath = Boolean(bestGoBranchName && branch.name === bestGoBranchName);
         return `
-          <article class="tree-branch ${isPlanA ? 'tree-branch--primary' : ''} ${isBestPath ? 'tree-branch--best-path' : ''}">
+          <article class="tree-branch tree-branch--plan-${escapeHtml(branch.planSlot)} ${isPlanA ? 'tree-branch--primary' : ''} ${isBestPath ? 'tree-branch--best-path' : ''}">
             <div class="tree-branch__header">
               <div class="tree-branch__left">
                 <span class="plan-tag plan-tag--${branch.planSlot}">PLAN ${branch.planSlot}</span>
