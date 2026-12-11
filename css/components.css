@@ -954,7 +954,13 @@
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
+}
+
+.airport-card__header > div:first-child {
+  min-width: 0;
+  flex: 1 1 170px;
 }
 
 .airport-code {
@@ -964,7 +970,8 @@
   color: var(--text-primary);
   display: flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 5px;
 }
 
 .airport-role {
@@ -974,6 +981,7 @@
   background: var(--bg-surface);
   color: var(--cyan);
   border: 1px solid var(--cyan-border);
+  white-space: nowrap;
 }
 
 .airport-name {
@@ -990,12 +998,13 @@
 }
 
 .risk-toggle__btn {
-  min-width: 44px;
-  min-height: 30px;
+  min-width: 38px;
+  min-height: 28px;
+  padding: 0 6px;
   border: none;
   background: transparent;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 700;
   color: var(--text-muted);
 }
@@ -5495,6 +5504,9 @@ input[type="date"]:hover::-webkit-calendar-picker-indicator {
   color: #fdba74;
   background: rgba(249, 115, 22, 0.16);
   border: 1px solid rgba(251, 146, 60, 0.48);
+  font-size: 9.5px;
+  padding: 1px 6px;
+  white-space: nowrap;
 }
 
 .airport-commuter-intel {
