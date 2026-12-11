@@ -278,6 +278,7 @@ export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime
               <span>${escapeHtml(code)}</span>
               ${isCustom ? `<span class="badge badge--custom">CUSTOM</span>` : ''}
               ${(!isCustom || (profile.role && profile.role !== 'CUSTOM STATION')) ? `<span class="airport-role">${escapeHtml(profile.role)}</span>` : ''}
+              ${profile.commuter && ['EXTREME', 'HIGH'].includes(profile.commuter.commuterTier) ? `<span class="badge badge--commuter" title="${escapeHtml(profile.commuter.note || 'High employee/crew commuter airport')}">${profile.commuter.commuterTier === 'EXTREME' ? 'HEAVY COMMUTER' : 'COMMUTER HUB'}</span>` : ''}
               ${wxCat ? `<span class="badge badge--${wxCat === 'VFR' ? 'go' : wxCat === 'MVFR' ? 'caution' : 'nogo'}">${escapeHtml(wxCat)}</span>` : ''}
             </div>
             <div class="airport-name">${escapeHtml(profile.name)} • ${escapeHtml(profile.icao)}</div>
@@ -367,6 +368,11 @@ export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime
 
         <div class="airport-intel">
           <div><strong>Ops / Bottlenecks:</strong> ${escapeHtml(profile.bottlenecks)}</div>
+          ${profile.commuter ? `
+            <div class="airport-commuter-intel">
+              <strong>Commuter Intel${profile.commuter.crewBases?.length ? ` (Crew Bases: ${escapeHtml(profile.commuter.crewBases.join(', '))})` : ''}:</strong> ${escapeHtml(profile.commuter.note)}
+            </div>
+          ` : ''}
           <div style="margin-top:4px;"><strong>Non-Rev Intel:</strong> ${escapeHtml(profile.nonRevTip)}</div>
         </div>
 

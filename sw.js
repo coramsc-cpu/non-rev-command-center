@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'nrfcc-v2.26.2';
+const CACHE_VERSION = 'nrfcc-v2.27.0';
 const STATIC_ASSETS = [
   './',
   './index.html',

@@ -1107,7 +1107,9 @@ function renderTripPortfolioContents(state, filterStatus = 'ALL') {
     const normalizedDate = normalizeDateISO(trip.startDate || trip.date);
     const normalizedRet = trip.tripType === 'roundtrip' ? normalizeDateISO(trip.returnDate) : '';
     const cal = formatPortfolioCalendarBadge(normalizedDate, normalizedRet);
-    const ev = evaluateTripBranches(trip, state.airportStates);
+    const ev = evaluateTripBranches(trip, state.airportStates, {
+      savedCarriers: state.zedCarriers || []
+    });
     const vCls = verdictClass(ev.overallVerdict);
     const bestLabel = ev.bestBranch ? `Plan ${ev.bestBranch.planSlot}: ${ev.bestBranch.path}` : 'No legs yet';
     const routeHeadline = deriveTripRouteHeadline(trip, ev);

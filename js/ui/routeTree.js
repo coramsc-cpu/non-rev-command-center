@@ -120,6 +120,12 @@ export function renderRatioKeyDrawer(isOpen = false) {
         <span class="ratio-key-pos-badge">Pos (Gate Position)</span>
         <span>${escapeHtml(RATIO_SCORING_KEY.gatePositionNote)}</span>
       </div>
+      ${RATIO_SCORING_KEY.modifiersNote ? `
+        <div class="ratio-key-drawer__footer" style="margin-top:6px;">
+          <span class="ratio-key-pos-badge">Ops Modifiers</span>
+          <span>${escapeHtml(RATIO_SCORING_KEY.modifiersNote)}</span>
+        </div>
+      ` : ''}
     </section>
   `;
 }
@@ -636,6 +642,7 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId, verif
                         <span class="ratio-pill" title="Seat-to-standby demand ratio">${ratioDisplay}</span>
                         ${isBottleneck ? '<span class="badge badge--caution">BOTTLENECK</span>' : ''}
                         ${leg.isLastFlightOut ? '<span class="badge badge--nogo">LAST FLIGHT OUT</span>' : ''}
+                        ${(ev.opsFlags || []).slice(0, 3).map((fl) => `<span class="ops-flag-pill ops-flag-pill--${escapeHtml(fl.tone || 'neutral')}" title="${escapeHtml(fl.title || fl.label)}">${escapeHtml(fl.label)}</span>`).join('')}
                         ${leg.status !== 'SCHEDULED' ? `<span class="badge badge--neutral">${formatStatusLabel(leg.status)}</span>` : ''}
                       </div>
 
@@ -1049,7 +1056,8 @@ function renderTableView(branches, trip, airportStates, verifyingLegId = null, e
                     ${isReturnRow && ev.connCheck.stayLabel ? `<span class="stay-chip" title="Destination stay before return leg">${escapeHtml(ev.connCheck.stayLabel)}</span>` : ''}
                     ${leg.isLastFlightOut ? '<span class="badge badge--nogo">LFO</span>' : ''}
                     ${!isReturnRow && (ev.connCheck.status === 'WARN' || ev.connCheck.status === 'CRITICAL') ? `<span class="badge badge--caution" title="${escapeHtml(ev.connCheck.warning || 'Tight connection buffer')}">TIGHT LAYOVER</span>` : ''}
-                    ${!isReturnRow && !leg.isLastFlightOut && ev.connCheck.status !== 'WARN' && ev.connCheck.status !== 'CRITICAL' ? '<span class="muted">—</span>' : ''}
+                    ${(ev.opsFlags || []).slice(0, 3).map((fl) => `<span class="ops-flag-pill ops-flag-pill--${escapeHtml(fl.tone || 'neutral')}" title="${escapeHtml(fl.title || fl.label)}">${escapeHtml(fl.label)}</span>`).join('')}
+                    ${!isReturnRow && !leg.isLastFlightOut && ev.connCheck.status !== 'WARN' && ev.connCheck.status !== 'CRITICAL' && !(ev.opsFlags && ev.opsFlags.length) ? '<span class="muted">—</span>' : ''}
                   </div>
                 </td>
                 <td data-label="Actions" class="flight-strip__actions-cell">
@@ -1085,7 +1093,9 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
     subtitleEl.textContent = `${stLabel} • ${dLabel}${winPart} • Party of ${activeTrip.partySize || 1}`;
   }
 
-  const evaluation = evaluateTripBranches(activeTrip, state.airportStates);
+  const evaluation = evaluateTripBranches(activeTrip, state.airportStates, {
+    savedCarriers: state.zedCarriers || []
+  });
   const overallCls = verdictClass(evaluation.overallVerdict);
   const bn = evaluation.bottleneck;
   const isLoose = activeTrip.status === 'loose';

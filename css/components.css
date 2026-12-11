@@ -5451,3 +5451,57 @@ input[type="date"]:hover::-webkit-calendar-picker-indicator {
   color: var(--text-secondary);
   cursor: pointer;
 }
+
+/* ===== ROBUST SCORING OPS FLAGS & COMMUTER HUB BADGES ===== */
+.ops-flag-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1.35;
+  white-space: nowrap;
+  cursor: help;
+}
+
+.ops-flag-pill--caution {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(251, 191, 36, 0.48);
+}
+
+.ops-flag-pill--nogo {
+  color: #fda4af;
+  background: rgba(244, 63, 94, 0.16);
+  border: 1px solid rgba(251, 113, 133, 0.5);
+}
+
+.ops-flag-pill--go {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.42);
+}
+
+.ops-flag-pill--neutral {
+  color: #cbd5e1;
+  background: rgba(148, 163, 184, 0.14);
+  border: 1px solid rgba(148, 163, 184, 0.34);
+}
+
+.badge--commuter {
+  color: #fdba74;
+  background: rgba(249, 115, 22, 0.16);
+  border: 1px solid rgba(251, 146, 60, 0.48);
+}
+
+.airport-commuter-intel {
+  margin-top: 4px;
+  padding: 4px 7px;
+  border-radius: var(--radius-xs);
+  background: rgba(249, 115, 22, 0.1);
+  border-left: 2px solid rgba(251, 146, 60, 0.65);
+  color: #fed7aa;
+}

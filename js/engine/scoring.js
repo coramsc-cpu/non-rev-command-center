@@ -5,8 +5,13 @@
  * (< 90m domestic, < 150m / 2.5h international), FAA NAS delays/stops, and Trip Bottleneck Score.
  */
 
-import { getAirportProfile } from '../data/airports.js';
-import { getPriorityMeta } from '../data/zedCarriers.js';
+import {
+  getAirportProfile,
+  getCommuterProfile,
+  isHeavyCommuterCorridor,
+  isCarrierCrewBase
+} from '../data/airports.js';
+import { getPriorityMeta, resolveZedPortal } from '../data/zedCarriers.js';
 import { getCommercialFaaEvents } from '../services/faaNas.js';
 import { computeWeatherHorizon, evaluateExtendedDateForecast } from '../services/weather.js';
 
@@ -45,14 +50,418 @@ export const RATIO_SCORING_KEY = {
       detail: 'More standbys than open seats—only viable if your confirmed gate Pos # is ≤ total open seats.'
     }
   ],
-  gatePositionNote: 'Once checked in, entering your actual waitlist spot (Pos #1, Pos #4, etc.) compares your exact place in line against open seats (J + W + Y) regardless of how many lower-priority standbys are behind you.'
+  gatePositionNote: 'Once checked in, entering your actual waitlist spot (Pos #1, Pos #4, etc.) compares your exact place in line against open seats (J + W + Y) regardless of how many lower-priority standbys are behind you.',
+  modifiersNote: 'Confidence also adjusts automatically for Commuter Hubs & Crew Bases (late T-2h employee listings), Business-Hour / Sunday Return waves vs. Off-Peak mid-week banks, Regional Jet W&B vs. Widebody no-show churn, Economy-only ZED vs. J-ZED cabin eligibility, US Holiday / Seasonal surges, and Cross-Carrier terminal transfers (capped so soft heuristics never override wide-open loads).'
 };
 
 const KNOWN_DOMESTIC_US = new Set([
   'SEA', 'PAE', 'DTW', 'PHX', 'TPA', 'SRQ', 'SFO', 'LAX', 'HNL',
   'ATL', 'ORD', 'DFW', 'DEN', 'JFK', 'EWR', 'LAS', 'MCO', 'MIA',
-  'MSP', 'SLC', 'PDX', 'SAN', 'BOS', 'IAD', 'DCA', 'CLT', 'ANC', 'OGG', 'KOA', 'LIH'
+  'MSP', 'SLC', 'PDX', 'SAN', 'BOS', 'IAD', 'DCA', 'CLT', 'ANC', 'OGG', 'KOA', 'LIH',
+  'BOI', 'GEG', 'SMF', 'OAK', 'SJC', 'SNA', 'BUR', 'ONT', 'AUS', 'BNA', 'RDU',
+  'DAL', 'MDW', 'BWI', 'FLL', 'IAH', 'LGA', 'JAC', 'ASE', 'EGE', 'EYW', 'ABQ', 'TUS',
+  'FAI', 'JNU', 'KTN', 'SIT'
 ]);
+
+const ALASKA_GROUP_CARRIERS = new Set(['AS', 'QX', 'HA']);
+
+function parseDepMinutes(hhmm) {
+  if (!hhmm || !String(hhmm).includes(':')) return null;
+  const [h, m] = String(hhmm).trim().split(':').map(Number);
+  if (Number.isNaN(h) || Number.isNaN(m)) return null;
+  return h * 60 + m;
+}
+
+function parseIsoDateParts(isoDate) {
+  const s = String(isoDate || '').trim();
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  if (Number.isNaN(dt.getTime())) return null;
+  return { year, month, day, dow: dt.getUTCDay(), utcMs: dt.getTime() };
+}
+
+function nthWeekdayOfMonthUtcMs(year, month1Based, targetDow, n) {
+  const first = new Date(Date.UTC(year, month1Based - 1, 1));
+  const offset = (targetDow - first.getUTCDay() + 7) % 7;
+  return Date.UTC(year, month1Based - 1, 1 + offset + (n - 1) * 7);
+}
+
+function lastWeekdayOfMonthUtcMs(year, month1Based, targetDow) {
+  const last = new Date(Date.UTC(year, month1Based, 0));
+  const offset = (last.getUTCDay() - targetDow + 7) % 7;
+  return Date.UTC(year, month1Based - 1, last.getUTCDate() - offset);
+}
+
+/**
+ * Evaluate aircraft gauge for regional jet weight/balance risk vs. widebody no-show churn advantage.
+ */
+export function evaluateAircraftGauge(aircraftStr = '', origin = '', dest = '') {
+  const ac = String(aircraftStr || '').trim().toUpperCase();
+  const origProf = getCommuterProfile(origin);
+  const destProf = getCommuterProfile(dest);
+  const payloadSensitive = Boolean(origProf?.payloadSensitive || destProf?.payloadSensitive);
+
+  if (!ac) {
+    return { gauge: 'UNKNOWN', payloadSensitive, delta: 0, flag: null, label: '', detail: '' };
+  }
+
+  const isRegional = /(E17[05]|E75[LS]?|E145|E135|ERJ|CRJ|CR[279]|DH8|DH4|Q400|AT[47]|ATR|SF3|B190|C208|EMBRAER\s*17[05]|EMBRAER\s*145|BOMBARDIER\s*CRJ|DASH\s*8)/.test(ac);
+  if (isRegional) {
+    const hotHub = origProf?.payloadSensitive ? origin.toUpperCase() : (destProf?.payloadSensitive ? dest.toUpperCase() : '');
+    return {
+      gauge: 'REGIONAL',
+      payloadSensitive,
+      delta: payloadSensitive ? -6 : -4,
+      flag: { label: 'RJ W&B', tone: payloadSensitive ? 'nogo' : 'caution', title: `Regional aircraft (${ac}) — smaller seat pool & weight/balance risk${hotHub ? ` at ${hotHub}` : ''}` },
+      label: payloadSensitive ? `Regional Jet W&B (${ac} @ ${hotHub})` : `Regional Aircraft Gauge (${ac})`,
+      detail: payloadSensitive
+        ? `Small regional cabin on payload-sensitive station (${hotHub}: short runway / elevation / heat) — seat blocks common`
+        : `Smaller regional cabin (${ac}) means tighter standby margin and higher weight/balance sensitivity`
+    };
+  }
+
+  const isWidebody = /(B?78[789X]|B?77[237W]|B?76[347]|B?74[478]|A35[09K]|A33[02389]|A38[08]|A34[036]|DREAMLINER)/.test(ac);
+  if (isWidebody) {
+    return {
+      gauge: 'WIDEBODY',
+      payloadSensitive: false,
+      delta: 3,
+      flag: { label: 'WIDEBODY', tone: 'go', title: `Widebody aircraft (${ac}) — larger seat pool & natural no-show/misconnect churn` },
+      label: `Widebody Capacity Cushion (${ac})`,
+      detail: `High-capacity widebody (${ac}) typically yields stronger last-minute no-show & misconnect seat turnover`
+    };
+  }
+
+  return { gauge: 'NARROWBODY', payloadSensitive, delta: 0, flag: null, label: '', detail: '' };
+}
+
+/**
+ * Evaluate crew & airline employee commuter traffic pressure on the route.
+ */
+export function evaluateCommuterPressure(
+  leg,
+  { priorityMeta, totalOpen = null, netMargin = null, ratio = null, hasGatePos = false, gateCushion = null } = {}
+) {
+  const orig = String(leg?.origin || '').trim().toUpperCase();
+  const dest = String(leg?.dest || '').trim().toUpperCase();
+  const carrier = String(leg?.carrier || '').trim().toUpperCase();
+  const origProf = getCommuterProfile(orig);
+  const destProf = getCommuterProfile(dest);
+  const isCorridor = isHeavyCommuterCorridor(orig, dest);
+  const origCrewBase = isCarrierCrewBase(carrier, orig);
+  const destCrewBase = isCarrierCrewBase(carrier, dest);
+  const crewBaseMatch = origCrewBase || destCrewBase;
+
+  if (!isCorridor && !origProf && !destProf) return null;
+
+  const bothExtremeOrHigh = Boolean(
+    origProf && destProf &&
+    ['EXTREME', 'HIGH'].includes(origProf.commuterTier) &&
+    ['EXTREME', 'HIGH'].includes(destProf.commuterTier)
+  );
+  const anyExtreme = origProf?.commuterTier === 'EXTREME' || destProf?.commuterTier === 'EXTREME';
+  const anyHigh = anyExtreme || origProf?.commuterTier === 'HIGH' || destProf?.commuterTier === 'HIGH';
+
+  if (!isCorridor && !anyHigh && !crewBaseMatch) return null;
+
+  const isZedOrLower = priorityMeta?.tier === 'ZED' || priorityMeta?.value === 'COMPANION';
+  const wideOpen = (hasGatePos && gateCushion !== null && gateCushion >= 7) ||
+    (!hasGatePos && ratio !== null && ratio >= 2.8 && netMargin !== null && netMargin >= 22);
+  const tightLoads = (hasGatePos && gateCushion !== null && gateCushion <= 3) ||
+    (!hasGatePos && ((netMargin !== null && netMargin < 8) || (ratio !== null && ratio < 1.5)));
+
+  let rawDelta = 0;
+  if (!wideOpen) {
+    if (isCorridor || (bothExtremeOrHigh && anyExtreme)) {
+      rawDelta = tightLoads ? -5 : -3;
+    } else if (anyExtreme || (crewBaseMatch && anyHigh)) {
+      rawDelta = tightLoads ? -3 : -2;
+    } else {
+      rawDelta = tightLoads ? -2 : -1;
+    }
+
+    // ZED / Companion flying out of/into the operating carrier's own crew domicile faces heavy own-metal priority bump risk
+    if (isZedOrLower && crewBaseMatch) {
+      rawDelta -= 2;
+    }
+
+    // Confirmed gate position with moderate cushion already reflects most check-ins
+    if (hasGatePos && gateCushion !== null && gateCushion >= 4) {
+      rawDelta = Math.ceil(rawDelta / 2);
+    }
+  }
+
+  const baseList = [origCrewBase ? orig : '', destCrewBase ? dest : ''].filter(Boolean).join('/');
+  const label = isCorridor
+    ? `Heavy Commuter Corridor (${orig}→${dest})`
+    : crewBaseMatch
+      ? `${carrier} Crew Base Commuter Hub (${baseList})`
+      : `High-Volume Commuter Hub (${anyExtreme ? (origProf?.commuterTier === 'EXTREME' ? orig : dest) : orig})`;
+
+  const detailParts = [];
+  if (isCorridor) detailParts.push('Known high-density airline employee & crew commuter trunk — expect late T-4h to T-1h standby surges');
+  if (crewBaseMatch && isZedOrLower) detailParts.push(`${carrier} domicile (${baseList}) means own-metal commuters & deadheading crews board ahead of ${priorityMeta?.label || 'ZED'}`);
+  else if (crewBaseMatch) detailParts.push(`${carrier} crew domicile at ${baseList} — watch jumpseat & crew commuter rollovers`);
+  if (wideOpen) detailParts.push('Wide seat cushion currently absorbs typical commuter surge');
+  else if (origProf?.note) detailParts.push(origProf.note);
+
+  return {
+    delta: rawDelta,
+    isCorridor,
+    crewBaseMatch,
+    flag: {
+      label: isCorridor ? 'COMMUTER' : 'CREW HUB',
+      tone: rawDelta <= -5 ? 'nogo' : rawDelta < 0 ? 'caution' : 'neutral',
+      title: `${label}: ${detailParts[0] || ''}`
+    },
+    label,
+    detail: detailParts.join(' • ')
+  };
+}
+
+/**
+ * Evaluate predictable business-hour, Sunday-return, evening-rollover, and mid-week off-peak demand banks.
+ */
+export function evaluateBusinessHourAndDayRisk(
+  leg,
+  { hasGatePos = false, gateCushion = null, ratio = null, netMargin = null } = {}
+) {
+  const orig = String(leg?.origin || '').trim().toUpperCase();
+  const dest = String(leg?.dest || '').trim().toUpperCase();
+  const depMin = parseDepMinutes(leg?.dep || leg?.depTime);
+  const dateInfo = parseIsoDateParts(leg?.depDate);
+
+  if (depMin === null && !dateInfo) return null;
+
+  const origProf = getCommuterProfile(orig);
+  const destProf = getCommuterProfile(dest);
+  const isBusinessCorridor = Boolean(origProf?.businessHub || destProf?.businessHub);
+  const isCongestedEvening = Boolean(origProf?.congestedEveningHub);
+  const wideOpen = (hasGatePos && gateCushion !== null && gateCushion >= 6) ||
+    (!hasGatePos && ratio !== null && ratio >= 2.8 && netMargin !== null && netMargin >= 22);
+  const tightLoads = (hasGatePos && gateCushion !== null && gateCushion <= 3) ||
+    (!hasGatePos && ((netMargin !== null && netMargin < 8) || (ratio !== null && ratio < 1.5)));
+
+  const dow = dateInfo ? dateInfo.dow : null; // 0=Sun, 1=Mon, ... 6=Sat
+
+  // 1. Monday Morning Business Rush (Mon 05:30 - 10:30)
+  if (dow === 1 && depMin !== null && depMin >= 330 && depMin <= 630 && isBusinessCorridor) {
+    const delta = wideOpen ? 0 : (tightLoads ? -5 : -3);
+    return {
+      delta,
+      flag: { label: 'MON AM PEAK', tone: delta <= -5 ? 'nogo' : delta < 0 ? 'caution' : 'neutral', title: 'Monday morning business rush — heavy corporate & commuter walk-up bookings' },
+      label: 'Monday AM Business-Hour Bottleneck',
+      detail: wideOpen
+        ? 'Peak Mon 05:30–10:30 corporate & commuter bank (wide cushion absorbs walk-ups)'
+        : 'Peak Mon 05:30–10:30 business & commuter bank — high same-day confirmed swaps & elite demand'
+    };
+  }
+
+  // 2. Thursday / Friday Afternoon-Evening Business & Commuter Exodus (14:00 - 20:30)
+  if ((dow === 4 || dow === 5) && depMin !== null && depMin >= 840 && depMin <= 1230 &&
+    (isBusinessCorridor || origProf?.commuterTier === 'EXTREME' || destProf?.commuterTier === 'EXTREME')) {
+    const dayName = dow === 4 ? 'Thursday' : 'Friday';
+    const delta = wideOpen ? 0 : (tightLoads ? -5 : -3);
+    return {
+      delta,
+      flag: { label: `${dow === 4 ? 'THU' : 'FRI'} PM PEAK`, tone: delta <= -5 ? 'nogo' : delta < 0 ? 'caution' : 'neutral', title: `${dayName} afternoon/evening business & commuter exodus` },
+      label: `${dayName} PM Business / Commuter Rush`,
+      detail: wideOpen
+        ? `${dayName} 14:00–20:30 peak exodus bank (wide cushion mitigates volatility)`
+        : `${dayName} 14:00–20:30 peak outbound bank — heavy corporate travelers & crews commuting home`
+    };
+  }
+
+  // 3. Sunday Afternoon / Evening Return Wave (Sun 12:30 - 21:30)
+  if (dow === 0 && depMin !== null && depMin >= 750 && depMin <= 1290) {
+    const delta = wideOpen ? 0 : (tightLoads ? -5 : -3);
+    return {
+      delta,
+      flag: { label: 'SUN RETURN', tone: delta <= -5 ? 'nogo' : delta < 0 ? 'caution' : 'neutral', title: 'Sunday afternoon/evening return crunch — toughest weekly non-rev bank' },
+      label: 'Sunday Return Wave Bottleneck',
+      detail: wideOpen
+        ? 'Sunday 12:30–21:30 return bank (wide seat cushion mitigates crunch)'
+        : 'Sunday 12:30–21:30 peak leisure + crew-commuter return wave — high bump & rollover risk'
+    };
+  }
+
+  // 4. Late-Afternoon / Evening Congested Hub Rollover Bank (16:00 - 21:30)
+  if (depMin !== null && depMin >= 960 && depMin <= 1290 && isCongestedEvening) {
+    const delta = wideOpen ? 0 : (tightLoads ? -4 : -2);
+    return {
+      delta,
+      flag: { label: 'PM ROLLOVER', tone: delta < 0 ? 'caution' : 'neutral', title: `Evening bank at congested hub ${orig} — earlier misconnects & bumped standbys roll onto later flights` },
+      label: `Evening Rollover Bank (${orig})`,
+      detail: wideOpen
+        ? `Late-day bank at ${orig} (wide cushion buffers prior-flight rollovers)`
+        : `16:00–21:30 bank at ${orig} inherits cascading delays, revenue rebookings & bumped standbys from earlier flights`
+    };
+  }
+
+  // 5. Off-Peak Mid-Week (Tue/Wed) or Saturday Midday Relief + First-Wave Overnighted Aircraft Bonus
+  const notOversubscribed = (hasGatePos && gateCushion !== null && gateCushion >= 1) ||
+    (!hasGatePos && netMargin !== null && netMargin >= 0);
+
+  if (notOversubscribed) {
+    if ((dow === 2 || dow === 3 || dow === 6) && depMin !== null && depMin >= 300 && depMin <= 450) {
+      return {
+        delta: 3,
+        flag: { label: '1ST WAVE', tone: 'go', title: 'Off-peak early first-wave flight — overnighted aircraft with minimal rollover & business churn' },
+        label: 'Off-Peak First-Wave Departure',
+        detail: 'Early-morning Tue/Wed/Sat departure uses overnighted aircraft with zero prior-leg rollover and light walk-up demand'
+      };
+    }
+    if ((dow === 2 || dow === 3) || (dow === 6 && depMin !== null && depMin >= 690 && depMin <= 1080)) {
+      return {
+        delta: 2,
+        flag: { label: 'OFF-PEAK', tone: 'go', title: 'Off-peak mid-week / Saturday midday window — lower revenue & commuter churn' },
+        label: dow === 6 ? 'Saturday Midday Off-Peak' : 'Mid-Week Off-Peak Window',
+        detail: 'Lower corporate walk-up bookings and lighter crew commuter competition'
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Evaluate US Peak Holiday & Seasonal Surge Windows based on leg.depDate and route profile.
+ */
+export function evaluateHolidayPeakRisk(
+  leg,
+  { hasGatePos = false, gateCushion = null, ratio = null, netMargin = null } = {}
+) {
+  const dateInfo = parseIsoDateParts(leg?.depDate);
+  if (!dateInfo) return null;
+
+  const orig = String(leg?.origin || '').trim().toUpperCase();
+  const dest = String(leg?.dest || '').trim().toUpperCase();
+  const origProf = getCommuterProfile(orig);
+  const destProf = getCommuterProfile(dest);
+  const { year, month, day, utcMs } = dateInfo;
+
+  let holidayName = '';
+  let basePenalty = 0;
+
+  // Thanksgiving: Mon before through Mon after 4th Thursday of Nov
+  const thxThu = nthWeekdayOfMonthUtcMs(year, 11, 4, 4);
+  if (utcMs >= thxThu - 3 * 86400000 && utcMs <= thxThu + 4 * 86400000) {
+    holidayName = 'Thanksgiving Peak Week';
+    basePenalty = -5;
+  }
+  // Winter Holidays / New Year's (Dec 19 - Jan 4)
+  else if ((month === 12 && day >= 19) || (month === 1 && day <= 4)) {
+    holidayName = 'Winter Holiday / New Year Peak';
+    basePenalty = -5;
+  }
+  // Memorial Day Weekend (Thu before through Tue after last Mon of May)
+  else if (month === 5 || (month === 6 && day <= 2)) {
+    const memMon = lastWeekdayOfMonthUtcMs(year, 5, 1);
+    if (utcMs >= memMon - 4 * 86400000 && utcMs <= memMon + 1 * 86400000) {
+      holidayName = 'Memorial Day Peak Weekend';
+      basePenalty = -4;
+    }
+  }
+  // Independence Day (Jul 1 - Jul 7)
+  if (!holidayName && month === 7 && day >= 1 && day <= 7) {
+    holidayName = 'July 4th Holiday Peak';
+    basePenalty = -4;
+  }
+  // Labor Day Weekend (Thu before through Tue after 1st Mon of Sep)
+  if (!holidayName && (month === 8 || month === 9)) {
+    const labMon = nthWeekdayOfMonthUtcMs(year, 9, 1, 1);
+    if (utcMs >= labMon - 4 * 86400000 && utcMs <= labMon + 1 * 86400000) {
+      holidayName = 'Labor Day Peak Weekend';
+      basePenalty = -4;
+    }
+  }
+  // Spring Break sun-destination surge (Mar 10 - Apr 10)
+  if (!holidayName && ((month === 3 && day >= 10) || (month === 4 && day <= 10)) &&
+    (origProf?.leisurePeak === 'sun' || destProf?.leisurePeak === 'sun')) {
+    holidayName = 'Spring Break Sun-Dest Surge';
+    basePenalty = -4;
+  }
+  // Alaska Summer Cruise Peak (Jun 1 - Aug 31)
+  if (!holidayName && month >= 6 && month <= 8 &&
+    (['ANC', 'FAI', 'JNU', 'KTN', 'SIT'].includes(orig) || ['ANC', 'FAI', 'JNU', 'KTN', 'SIT'].includes(dest))) {
+    holidayName = 'Alaska Summer Cruise Peak';
+    basePenalty = -3;
+  }
+
+  if (!holidayName) return null;
+
+  const wideOpen = (hasGatePos && gateCushion !== null && gateCushion >= 6) ||
+    (!hasGatePos && ratio !== null && ratio >= 2.8 && netMargin !== null && netMargin >= 22);
+
+  const delta = wideOpen ? 0 : basePenalty;
+  return {
+    delta,
+    flag: { label: 'HOLIDAY', tone: delta <= -5 ? 'nogo' : delta < 0 ? 'caution' : 'neutral', title: `${holidayName} — elevated revenue load factors & low no-show rates` },
+    label: holidayName,
+    detail: wideOpen
+      ? `${holidayName} — watch late revenue bookings (wide cushion currently holds)`
+      : `${holidayName} — high paid load factors, family groups, and lower no-show rates tighten standby clearing`
+  };
+}
+
+/**
+ * Evaluate ZED cabin eligibility (Economy-only ZED relying on J-to-Y upgrades vs. J-ZED eligible) & carrier warnings.
+ */
+export function evaluateCabinZedEligibility(
+  leg,
+  { priorityMeta, openJ = null, openY = null, party = 1, savedCarriers = [] } = {}
+) {
+  const zedInfo = resolveZedPortal(leg?.flight || leg?.carrier, { savedCarriers });
+  const results = [];
+
+  if (zedInfo.warning) {
+    const depDate = String(leg?.depDate || '').trim();
+    const isOzPostShutdown = zedInfo.code === 'OZ' && depDate && depDate >= '2026-12-16';
+    results.push({
+      delta: isOzPostShutdown ? -25 : 0,
+      tone: isOzPostShutdown ? 'nogo' : 'caution',
+      flag: { label: 'OPS WARN', tone: isOzPostShutdown ? 'nogo' : 'caution', title: `${zedInfo.name}: ${zedInfo.warning}` },
+      label: `${zedInfo.code} Carrier Notice`,
+      detail: zedInfo.warning
+    });
+  }
+
+  if (priorityMeta?.tier === 'ZED') {
+    if (zedInfo.portal === 'NONE') {
+      results.push({
+        delta: -8,
+        tone: 'nogo',
+        flag: { label: 'NO AS ZED', tone: 'nogo', title: `${zedInfo.code} is not listed in Alaska Airlines' ZED directory` },
+        label: `Unlisted ZED Carrier (${zedInfo.code})`,
+        detail: `${zedInfo.name} is not in Alaska's ZED portal roster — verify agreement in ZED Partners before relying on this leg`
+      });
+    } else if (openJ !== null && openJ >= 3) {
+      if (!zedInfo.jZed && openY !== null && openY <= Math.max(2, party)) {
+        results.push({
+          delta: -5,
+          tone: 'caution',
+          flag: { label: 'Y-ONLY ZED', tone: 'caution', title: `${zedInfo.name} is Economy-only ZED (no J-ZED) — open F/J seats only help if elites upgrade out of Y` },
+          label: `Economy-Only ZED Cabin Trap (${zedInfo.code})`,
+          detail: `${openJ} open F/J seats vs ${openY} Main Y — ${zedInfo.name} does not offer J-ZED, so clearing relies on gate upgrades cascading out of Y`
+        });
+      } else if (zedInfo.jZed) {
+        results.push({
+          delta: 2,
+          tone: 'go',
+          flag: null,
+          label: `J-ZED Eligible (${zedInfo.code})`,
+          detail: `${zedInfo.name} permits Business/First ZED ticketing — ${openJ} open F/J seats directly expand clearable inventory`
+        });
+      }
+    }
+  }
+
+  return results;
+}
 
 /**
  * Normalize an optional non-negative seat or standby count to integer >= 0 or null.
@@ -247,7 +656,8 @@ export function isReturnSegment(leg, prevLeg, tripType = 'direct') {
   return false;
 }
 
-export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = null, tripType = 'direct', nowMs = Date.now() } = {}) {
+export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = null, tripType = 'direct', savedCarriers = [], nowMs = Date.now() } = {}) {
+  const openJ = normalizeNullableCount(leg.openJ);
   const openY = normalizeNullableCount(leg.openY);
   const totalOpen = getLegTotalOpen(leg);
   const standby = normalizeNullableCount(leg.standby ?? leg.standbys);
@@ -256,6 +666,11 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
   const standbyPositions = normalizeStandbyPositions(leg.standbyPositions, leg.standbyPosition);
   const standbyPosition = syncLegacyStandbyPosition(standbyPositions);
   const hasMultiPositions = standbyPositions.length > 1;
+  const opsFlags = [];
+  const pushOpsFlag = (flagObj) => {
+    if (!flagObj?.label) return;
+    if (!opsFlags.some((f) => f.label === flagObj.label)) opsFlags.push(flagObj);
+  };
   const groupStandby = (() => {
     if (!standbyPositions.length) return null;
     const minPos = standbyPositions[0];
@@ -337,6 +752,7 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
       cushion: null,
       priorityMeta,
       connCheck,
+      opsFlags: [],
       reasons: ['Flight canceled / scrubbed'],
       breakdown,
       overrideNote: 'Flight status is CANCELED (forces NO-GO).'
@@ -364,6 +780,7 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
       cushion: openY !== null && clearedSeatsNeeded !== null ? totalOpen - clearedSeatsNeeded : null,
       priorityMeta,
       connCheck,
+      opsFlags: [],
       reasons: ['Seat already cleared'],
       breakdown,
       overrideNote: null
@@ -378,6 +795,16 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
     reasons.push(`Enter ${missingParts.join(' & ')} to compute GO / NO-GO`);
     if (connCheck.warning) reasons.push(connCheck.warning);
     if (leg.isLastFlightOut) reasons.push('Last Flight Out flagged');
+
+    // Surface commuter, peak-hour, aircraft & holiday flags even before seat loads are entered
+    const preCommuter = evaluateCommuterPressure(leg, { priorityMeta });
+    if (preCommuter?.flag) pushOpsFlag(preCommuter.flag);
+    const preSched = evaluateBusinessHourAndDayRisk(leg, {});
+    if (preSched?.flag && preSched.delta <= 0) pushOpsFlag(preSched.flag);
+    const preAc = evaluateAircraftGauge(leg.aircraft, leg.origin, leg.dest);
+    if (preAc?.flag && preAc.gauge === 'REGIONAL') pushOpsFlag(preAc.flag);
+    const preHol = evaluateHolidayPeakRisk(leg, {});
+    if (preHol?.flag) pushOpsFlag(preHol.flag);
 
     return {
       verdict: 'AWAITING',
@@ -395,6 +822,7 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
       cushion: null,
       priorityMeta,
       connCheck,
+      opsFlags,
       reasons,
       breakdown: [],
       overrideNote: null
@@ -567,6 +995,106 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
     pushFactor('Tight layover buffer', -13, { category: 'connection', tone: 'caution', detail: connCheck.warning });
   }
 
+  // Cross-carrier / split-terminal transfer risk on connecting legs
+  if (prevLeg && !isReturn && connCheck.layoverMin !== null) {
+    const prevCar = String(prevLeg.carrier || '').trim().toUpperCase();
+    const curCar = String(leg.carrier || '').trim().toUpperCase();
+    const sameAlaskaGroup = ALASKA_GROUP_CARRIERS.has(prevCar) && ALASKA_GROUP_CARRIERS.has(curCar);
+    if (prevCar && curCar && prevCar !== curCar && !sameAlaskaGroup) {
+      const hubCode = String(leg.origin || prevLeg.dest || '').trim().toUpperCase();
+      const hubProf = getCommuterProfile(hubCode);
+      const minXCarrier = connCheck.isIntl ? 180 : 120;
+      if (connCheck.layoverMin < minXCarrier) {
+        const pen = hubProf?.splitTerminal ? -7 : -5;
+        score += pen;
+        const msg = `Cross-carrier transfer (${prevCar}→${curCar}) at ${hubCode}${hubProf?.splitTerminal ? ' (split terminal)' : ''}`;
+        reasons.push(msg);
+        pushOpsFlag({ label: 'X-CARRIER', tone: 'caution', title: `${msg} — allow terminal transfer, TSA re-clear & ZED check-in cutoff` });
+        pushFactor(msg, pen, {
+          category: 'connection',
+          tone: 'caution',
+          detail: `${formatDuration(connCheck.layoverMin)} layover between different carriers (< ${formatDuration(minXCarrier)} recommended for baggage/terminal transfer & ZED T-45/T-60 check-in cutoff)`
+        });
+      }
+    }
+  }
+
+  // Real-World Non-Rev Modifiers: Commuter Hubs, Business/Return Peak Waves, Holidays, Aircraft Gauge & ZED Cabin Eligibility
+  const hasGatePos = standbyPosition !== null;
+  const evalCtx = { priorityMeta, totalOpen, netMargin, ratio, hasGatePos, gateCushion: cushion };
+
+  const commuterEval = evaluateCommuterPressure(leg, evalCtx);
+  const schedEval = evaluateBusinessHourAndDayRisk(leg, evalCtx);
+  const holidayEval = evaluateHolidayPeakRisk(leg, evalCtx);
+
+  // Cap combined negative soft demand-pressure modifiers (commuter + peak-hour + holiday) at -12 pts
+  // so soft demand heuristics inform borderline calls without overriding massive open seat counts.
+  let remainingSoftPenaltyCap = 12;
+  const applySoftDemandFactor = (evObj, category) => {
+    if (!evObj) return;
+    if (evObj.flag) pushOpsFlag(evObj.flag);
+    let applied = evObj.delta;
+    if (applied < 0) {
+      const mag = Math.min(Math.abs(applied), remainingSoftPenaltyCap);
+      applied = -mag;
+      remainingSoftPenaltyCap = Math.max(0, remainingSoftPenaltyCap - mag);
+    }
+    score += applied;
+    if (applied < 0) reasons.push(evObj.label);
+    pushFactor(evObj.label, applied, {
+      category,
+      tone: applied > 0 ? 'go' : applied <= -5 ? 'nogo' : applied < 0 ? 'caution' : 'neutral',
+      detail: applied !== evObj.delta
+        ? `${evObj.detail} (capped within -12 pt combined demand-pressure ceiling)`
+        : evObj.detail
+    });
+  };
+
+  applySoftDemandFactor(commuterEval, 'commuter');
+  applySoftDemandFactor(schedEval, 'schedule');
+  applySoftDemandFactor(holidayEval, 'seasonal');
+
+  // Aircraft Gauge: Regional Jet W&B vs. Widebody no-show turnover
+  const aircraftEval = evaluateAircraftGauge(leg.aircraft, leg.origin, leg.dest);
+  if (aircraftEval.gauge === 'REGIONAL') {
+    const rjPen = (hasGatePos && cushion !== null && cushion >= 6) ? -2 : aircraftEval.delta;
+    score += rjPen;
+    reasons.push(aircraftEval.label);
+    if (aircraftEval.flag) pushOpsFlag(aircraftEval.flag);
+    pushFactor(aircraftEval.label, rjPen, {
+      category: 'aircraft',
+      tone: rjPen <= -6 ? 'nogo' : 'caution',
+      detail: aircraftEval.detail
+    });
+  } else if (aircraftEval.gauge === 'WIDEBODY' && totalOpen >= party && leg.status !== 'WEIGHT_RESTR') {
+    score += aircraftEval.delta;
+    if (aircraftEval.flag) pushOpsFlag(aircraftEval.flag);
+    pushFactor(aircraftEval.label, aircraftEval.delta, {
+      category: 'aircraft',
+      tone: 'go',
+      detail: aircraftEval.detail
+    });
+  }
+
+  // ZED Cabin Eligibility (Economy-only J-seat cascade trap vs. J-ZED eligible) & Carrier Ops Warnings
+  const cabinChecks = evaluateCabinZedEligibility(leg, {
+    priorityMeta,
+    openJ,
+    openY,
+    party,
+    savedCarriers
+  });
+  for (const chk of cabinChecks) {
+    score += chk.delta;
+    if (chk.delta < 0) reasons.push(chk.label);
+    if (chk.flag) pushOpsFlag(chk.flag);
+    pushFactor(chk.label, chk.delta, {
+      category: 'cabin',
+      tone: chk.tone,
+      detail: chk.detail
+    });
+  }
+
   if (leg.status === 'WEIGHT_RESTR') {
     score -= 20;
     reasons.push('Payload / weight restriction flagged');
@@ -693,6 +1221,7 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
     cushion,
     priorityMeta,
     connCheck,
+    opsFlags,
     activeGroundStop,
     reasons,
     breakdown,
@@ -701,7 +1230,7 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
   };
 }
 
-export function evaluateTripBranches(trip, airportStates = {}) {
+export function evaluateTripBranches(trip, airportStates = {}, { savedCarriers = [] } = {}) {
   const branchMap = new Map();
   const legs = trip?.legs || [];
 
@@ -727,7 +1256,8 @@ export function evaluateTripBranches(trip, airportStates = {}) {
         partySize: trip.partySize,
         airportStates,
         prevLeg: idx > 0 ? sortedLegs[idx - 1] : null,
-        tripType
+        tripType,
+        savedCarriers
       })
     }));
 
