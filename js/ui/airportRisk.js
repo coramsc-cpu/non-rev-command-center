@@ -280,7 +280,22 @@ function renderRiskSignalMeter(risk, isManual = false) {
   `;
 }
 
+function extractMetarObsTime(rawMetar = '') {
+  const m = /\b\d{2}(\d{2})(\d{2})Z\b/.exec(String(rawMetar || ''));
+  return m ? `${m[1]}:${m[2]}Z` : '';
+}
+
 export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime, handlers) {
+  const riskSubEl = typeof document !== 'undefined' ? document.getElementById('risk-conditions-sub') : null;
+  if (riskSubEl) {
+    const subLabel = feedRuntime?.loading
+      ? 'Updating current conditions…'
+      : feedRuntime?.lastFetchedAt
+        ? `Current conditions · ${formatSyncTimestamp(feedRuntime.lastFetchedAt)}`
+        : 'Current conditions · Live METAR & FAA';
+    riskSubEl.innerHTML = `<span class="panel-conditions-dot ${feedRuntime?.loading ? 'is-busy' : ''}" aria-hidden="true"></span><span>${escapeHtml(subLabel)}</span>`;
+  }
+
   const codes = getActiveTripAirports(state, activeTrip, feedRuntime.focusedHub);
   const customSet = new Set(
     (state.customWxAirports || []).map((c) => String(c || '').trim().toUpperCase()).filter(Boolean)
@@ -413,7 +428,10 @@ export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime
           </div>
         </div>
 
-        <div class="station-subname">${escapeHtml(profile.name)} · <span class="mono">${escapeHtml(profile.icao)}</span></div>
+        <div class="station-subname">
+          <span>${escapeHtml(profile.name)} · <span class="mono">${escapeHtml(profile.icao)}</span></span>
+          ${wx ? `<span class="station-now-tag mono" title="Current live airport observation">· ${extractMetarObsTime(metar) ? `Current ${escapeHtml(extractMetarObsTime(metar))}` : 'Current'}</span>` : ''}
+        </div>
 
         <div class="station-threat-line station-threat-line--${risk}">
           ${escapeHtml(threatHeadline)}
@@ -443,6 +461,7 @@ export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime
             `}
 
             ${wx ? `
+              <div class="wx-block-eyebrow mono">CURRENT OBSERVATION</div>
               <div class="wx-metrics-grid" aria-label="Current aviation weather metrics">
                 <div class="wx-metric">
                   <span class="wx-metric__lbl">CEILING</span>
@@ -474,7 +493,10 @@ export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime
             ${metar || taf ? `
               <div class="metar-stack">
                 ${metar ? `<div class="metar-box">${escapeHtml(metar)}</div>` : ''}
-                ${taf ? `<div class="metar-box metar-box--taf">${escapeHtml(taf)}</div>` : ''}
+                ${taf ? `
+                  <div class="wx-block-eyebrow mono">TAF TERMINAL FORECAST</div>
+                  <div class="metar-box metar-box--taf">${escapeHtml(taf)}</div>
+                ` : ''}
               </div>
             ` : ''}
 

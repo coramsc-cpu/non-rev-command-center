@@ -107,8 +107,12 @@
       <!-- RIGHT / BOTTOM PANEL: AIRPORT & WEATHER RISK -->
       <aside id="panel-risk" class="cockpit-panel cockpit-panel--risk" aria-label="Airport and Weather Risk">
         <div class="panel-header">
-          <div>
+          <div class="panel-header__title-stack">
             <h2 class="panel-title">AIRPORT &amp; WX RISK</h2>
+            <div id="risk-conditions-sub" class="panel-conditions-sub mono" title="Live current airport weather observations (METAR/Open-Meteo) and active FAA NAS status">
+              <span class="panel-conditions-dot" aria-hidden="true"></span>
+              <span>Current conditions</span>
+            </div>
           </div>
           <div class="btn-row">
             <button id="btn-refresh-wx" class="btn btn--xs btn--subtle" type="button" title="Fetch live FAA NAS, METAR/TAF &amp; Open-Meteo weather">

@@ -315,7 +315,10 @@ export function renderLegScoreBreakdownCard(
             <div class="score-ledger__row">
               <span class="score-delta mono ${deltaCls}">${escapeHtml(deltaTxt)}</span>
               <div class="score-ledger__body">
-                <div class="score-ledger__label">${escapeHtml(f.label)}</div>
+                <div class="score-ledger__label-row">
+                  <span class="score-ledger__label">${escapeHtml(f.label)}</span>
+                  ${f.windowTag ? `<span class="score-window-tag mono" title="Evaluated for scheduled ${escapeHtml(f.windowTag)} window">◷ ${escapeHtml(f.windowTag)}</span>` : ''}
+                </div>
                 ${f.detail ? `<div class="score-ledger__detail">${escapeHtml(f.detail)}</div>` : ''}
               </div>
             </div>
@@ -340,7 +343,7 @@ export function renderLegScoreBreakdownCard(
 
       ${hasWxOrFaaPenalty ? `
         <div class="score-tip-note">
-          <strong>Tip:</strong> Airport weather or FAA risk deducted points above — open <strong>Airport &amp; WX Risk</strong> to inspect live METAR/FAA conditions or adjust manual station risk overrides.
+          <strong>Tip:</strong> Departure/arrival weather or FAA risk deducted points above — compare against current live conditions or adjust manual station overrides in <strong>Airport &amp; WX Risk</strong>.
         </div>
       ` : ''}
     </div>

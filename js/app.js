@@ -1880,8 +1880,13 @@ async function handlePullSync({ silent = false } = {}) {
 
   try {
     const prevAirportStates = state.airportStates || {};
+    const prevActiveTripId = state.activeTripId;
     const result = await pullFromGist(syncConfig);
     state = result.payload;
+    // Keep the user on the trip they were actively viewing if it still exists after Gist pull
+    if (prevActiveTripId && Array.isArray(state.trips) && state.trips.some((t) => t.id === prevActiveTripId)) {
+      state.activeTripId = prevActiveTripId;
+    }
     // Preserve locally fetched live WX/FAA snapshots when remote Gist omits transient weather
     for (const [code, prevEntry] of Object.entries(prevAirportStates)) {
       if (!prevEntry) continue;

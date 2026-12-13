@@ -716,8 +716,24 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
 
   const reasons = [];
   const breakdown = [];
-  const pushFactor = (label, delta, { category = 'ops', isBase = false, tone = 'neutral', detail = '' } = {}) => {
-    breakdown.push({ label, delta, category, isBase, tone, detail });
+  const pushFactor = (label, delta, { category = 'ops', isBase = false, tone = 'neutral', detail = '', windowTag = '' } = {}) => {
+    breakdown.push({ label, delta, category, isBase, tone, detail, windowTag });
+  };
+
+  const formatFlightWindowTag = (isOrig) => {
+    const prefix = isOrig ? 'At Dep' : 'At Arr';
+    const rawDate = isOrig ? leg.depDate : (leg.arrDate || leg.depDate);
+    const rawTime = isOrig ? (leg.dep || leg.depTime) : (leg.arr || leg.arrTime);
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    let datePart = '';
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(rawDate || '').trim());
+    if (m) {
+      const mo = months[Number(m[2]) - 1];
+      if (mo) datePart = `${mo} ${Number(m[3])}`;
+    }
+    const timePart = String(rawTime || '').trim();
+    const parts = [datePart, timePart].filter(Boolean).join(' ');
+    return parts ? `${prefix} · ${parts}` : prefix;
   };
 
   const isReturn = isReturnSegment(leg, prevLeg, tripType);
@@ -1141,7 +1157,8 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
         pushFactor(`${code} (${roleTxt}) Severe Forecast (${fcst.shortTag})`, pen, {
           category: 'weather',
           tone: fcst.risk === 'HIGH' ? 'nogo' : 'caution',
-          detail: fcst.summary
+          detail: fcst.summary,
+          windowTag: formatFlightWindowTag(isOrig)
         });
       }
     }
@@ -1157,6 +1174,7 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
     for (const [code, st, isOrig] of [[origCode, origState, true], [destCode, destState, false]]) {
       if (!code) continue;
       const roleTxt = isOrig ? 'Origin' : 'Dest';
+      const winTag = formatFlightWindowTag(isOrig);
       const commercialFaa = getCommercialFaaEvents(st.faa);
       if (commercialFaa.length > 0) {
         const gs = commercialFaa.find((e) => e.type === 'GS' || (e.type === 'CLSD' && !e.gaOnly));
@@ -1164,11 +1182,11 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
           activeGroundStop = true;
           score -= 22;
           reasons.push(`${code} FAA ${gs.detail}`);
-          pushFactor(`${code} (${roleTxt}) FAA Ground Stop / Closure`, -22, { category: 'faa', tone: 'nogo', detail: gs.detail });
+          pushFactor(`${code} (${roleTxt}) FAA Ground Stop / Closure`, -22, { category: 'faa', tone: 'nogo', detail: gs.detail, windowTag: winTag });
         } else {
           score -= 9;
           reasons.push(`${code} FAA ${st.faa.shortTag}`);
-          pushFactor(`${code} (${roleTxt}) FAA ${st.faa.shortTag}`, -9, { category: 'faa', tone: 'caution', detail: commercialFaa[0]?.detail || 'Active FAA NAS delay program' });
+          pushFactor(`${code} (${roleTxt}) FAA ${st.faa.shortTag}`, -9, { category: 'faa', tone: 'caution', detail: commercialFaa[0]?.detail || 'Active FAA NAS delay program', windowTag: winTag });
         }
       } else {
         // If cached st.faa only had GA/PPR closures and no manual override, rely on weather risk rather than stale GA-elevated risk
@@ -1176,17 +1194,19 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
         const risk = (hadOnlyGaFaa && !st.manualRiskOverride)
           ? (st.wx?.risk || getAirportProfile(code).defaultRisk)
           : (isOrig ? origRisk : destRisk);
-        const wxSummary = st.wx?.plainSummary || (st.manualRiskOverride ? 'Manual risk override active' : 'Elevated station disruption risk');
+        const wxSummary = st.manualRiskOverride && st.manualRiskOverride !== st.wx?.risk
+          ? `Manual ${st.manualRiskOverride} watch active${st.wx?.plainSummary ? ` (current station: ${st.wx.plainSummary})` : ''}`
+          : (st.wx?.plainSummary || (st.manualRiskOverride ? `Manual ${st.manualRiskOverride} risk override active` : 'Elevated station disruption risk'));
         if (risk === 'HIGH') {
           const pen = isOrig ? -16 : -14;
           score += pen;
           reasons.push(`${code} HIGH disruption risk`);
-          pushFactor(`${code} (${roleTxt}) HIGH WX / Ops Risk`, pen, { category: 'weather', tone: 'nogo', detail: wxSummary });
+          pushFactor(`${code} (${roleTxt}) HIGH WX / Ops Risk`, pen, { category: 'weather', tone: 'nogo', detail: wxSummary, windowTag: winTag });
         } else if (risk === 'MOD') {
           const pen = isOrig ? -6 : -5;
           score += pen;
           reasons.push(`${code} MOD WX/ops watch`);
-          pushFactor(`${code} (${roleTxt}) MOD WX / Ops Watch`, pen, { category: 'weather', tone: 'caution', detail: wxSummary });
+          pushFactor(`${code} (${roleTxt}) MOD WX / Ops Watch`, pen, { category: 'weather', tone: 'caution', detail: wxSummary, windowTag: winTag });
         }
       }
     }
