@@ -154,10 +154,97 @@ function renderCandidatePortalBadges(opt, savedCarriers, portalUrls) {
     .join('');
 }
 
+function normalizeFlightKey(raw = '') {
+  return String(raw || '').trim().toUpperCase().replace(/\s+/g, '');
+}
+
+export function extractPlanAAnchor(activeTrip, fallbackBase = 'SEA') {
+  const legs = Array.isArray(activeTrip?.legs) ? activeTrip.legs : [];
+  const planAAll = legs
+    .filter((l) => (l.planSlot || 'A') === 'A')
+    .sort((a, b) => (Number(a.seq) || 1) - (Number(b.seq) || 1));
+
+  // For round-trip Plan A, anchor to outbound segments when marked so origin → dest doesn't collapse to origin → origin
+  const outboundPlanA = activeTrip?.tripType === 'roundtrip'
+    ? planAAll.filter((l, idx) => l.legRole !== 'return' && (l.legRole === 'outbound' || idx === 0))
+    : planAAll;
+  const anchorLegs = outboundPlanA.length ? outboundPlanA : (planAAll.length ? planAAll : legs.slice(0, 1));
+
+  const first = anchorLegs[0] || null;
+  const last = anchorLegs[anchorLegs.length - 1] || first;
+  const origin = String(first?.origin || fallbackBase || 'SEA').trim().toUpperCase();
+  const dest = String(last?.dest || '').trim().toUpperCase();
+  const depDate = normalizeDateISO(first?.depDate) || normalizeDateISO(activeTrip?.startDate || activeTrip?.date);
+  const flightLabels = anchorLegs.map((l) => String(l.flight || '').trim()).filter(Boolean);
+  const flightKeySet = new Set(planAAll.map((l) => normalizeFlightKey(l.flight)).filter(Boolean));
+
+  return {
+    hasPlanA: planAAll.length > 0,
+    origin,
+    dest,
+    depDate,
+    flightLabels,
+    flightKeySet
+  };
+}
+
+function renderAutoBuildOptionRow(opt, { isDirect = false, checked = false, isInPlanA = false, savedCarriers = [], portalUrls = null } = {}) {
+  const legs = Array.isArray(opt?.legs) ? opt.legs : [];
+  const first = legs[0] || null;
+  const last = legs[legs.length - 1] || first;
+  const flightsHeadline = legs.length
+    ? legs.map((l) => l.flight).filter(Boolean).join(' → ')
+    : (opt.label || 'Candidate Route');
+  const routeChain = legs.length
+    ? [first?.origin, ...(legs.slice(0, -1).map((l) => l.dest)), last?.dest].filter(Boolean).join(' → ')
+    : '';
+  const timesHeadline = first?.dep && last?.arr
+    ? `${first.dep} – ${last.arr}`
+    : '';
+  const aircraftNotes = legs
+    .map((l) => l.aircraft)
+    .filter(Boolean)
+    .join(' · ');
+
+  return `
+    <div class="rf-option rf-option--clean ${isInPlanA ? 'rf-option--in-plan-a' : ''}" data-rf-row>
+      <input
+        type="checkbox"
+        class="rf-checkbox"
+        id="rf-chk-${escapeHtml(opt.id)}"
+        data-rf-opt-id="${escapeHtml(opt.id)}"
+        ${checked ? 'checked' : ''}
+      />
+      <div class="rf-option__body">
+        <div class="rf-option__top">
+          <label class="rf-option__label" for="rf-chk-${escapeHtml(opt.id)}">
+            <strong class="rf-option__flights mono">${escapeHtml(flightsHeadline)}</strong>
+            ${timesHeadline ? `<span class="rf-option__times mono">${escapeHtml(timesHeadline)}</span>` : ''}
+            ${routeChain ? `<span class="rf-option__chain mono">${escapeHtml(routeChain)}</span>` : ''}
+          </label>
+          <div class="rf-option__badges">
+            ${isInPlanA ? '<span class="rf-plan-a-tag mono" title="Already staged in Plan A">IN PLAN A</span>' : ''}
+            <span class="rf-stop-tag mono">${isDirect ? 'Nonstop' : `via ${escapeHtml(opt.hub || 'Hub')}`}</span>
+            ${renderCandidatePortalBadges(opt, savedCarriers, portalUrls)}
+          </div>
+        </div>
+        <div class="rf-option__meta">
+          <span>${escapeHtml(opt.summary || aircraftNotes)}</span>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 export function renderBuilderPanel(container, state, activeTrip, handlers, discoveryState = null) {
-  const defaultDiscOrigin = discoveryState?.origin || state.homeBase || 'SEA';
-  const defaultDiscDest = discoveryState?.dest || '';
-  const defaultDiscDate = discoveryState?.depDate || normalizeDateISO(activeTrip?.startDate || activeTrip?.date);
+  const planAAnchor = extractPlanAAnchor(activeTrip, state.homeBase || 'SEA');
+  const hasPlanA = planAAnchor.hasPlanA;
+  const keepPlanA = hasPlanA && discoveryState?.keepPlanA !== false;
+  const maxSlots = keepPlanA ? 3 : 4;
+
+  const defaultDiscOrigin = discoveryState?.origin || planAAnchor.origin || state.homeBase || 'SEA';
+  const defaultDiscDest = discoveryState?.dest || planAAnchor.dest || '';
+  const defaultDiscDate = discoveryState?.depDate || planAAnchor.depDate || normalizeDateISO(activeTrip?.startDate || activeTrip?.date);
   const defaultDiscFilter = discoveryState?.carrierFilter || 'oneworld_zed';
   const zedOnlyActive = Boolean(discoveryState?.zedOnlyFilter);
   const hasDiscResults = Boolean(discoveryState?.result?.ok);
@@ -173,30 +260,50 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
     ? rawOneStops.filter((opt) => isOptionZedOrOwnMetal(opt, savedCarriers, portalUrls))
     : rawOneStops;
 
-  // Default pre-selected options: best nonstop + top 3 distinct-hub 1-stops (up to 4 total for Plans A-D)
+  const isOptionInPlanA = (opt) => {
+    if (!hasPlanA || !opt?.legs?.length) return false;
+    return opt.legs.every((l) => planAAnchor.flightKeySet.has(normalizeFlightKey(l.flight)));
+  };
+
+  // Default pre-selected options: when Plan A exists, skip flights already in Plan A and pick top 3 backups (Plans B-D)
   const defaultSelectedIds = new Set();
-  if (discDirect.length) defaultSelectedIds.add(discDirect[0].id);
+  const pickDirect = discDirect.filter((opt) => !keepPlanA || !isOptionInPlanA(opt));
+  const pickOneStops = discOneStops.filter((opt) => !keepPlanA || !isOptionInPlanA(opt));
+
+  if (pickDirect.length) defaultSelectedIds.add(pickDirect[0].id);
   const seenHubs = new Set();
-  for (const opt of discOneStops) {
-    if (defaultSelectedIds.size >= 4) break;
+  for (const opt of pickOneStops) {
+    if (defaultSelectedIds.size >= maxSlots) break;
     if (seenHubs.has(opt.hub)) continue;
     seenHubs.add(opt.hub);
     defaultSelectedIds.add(opt.id);
   }
-  if (defaultSelectedIds.size < 4) {
-    for (const opt of [...discDirect, ...discOneStops]) {
-      if (defaultSelectedIds.size >= 4) break;
+  if (defaultSelectedIds.size < maxSlots) {
+    for (const opt of [...pickDirect, ...pickOneStops]) {
+      if (defaultSelectedIds.size >= maxSlots) break;
       defaultSelectedIds.add(opt.id);
     }
   }
+
+  const anchorSummaryHtml = hasPlanA && planAAnchor.origin && planAAnchor.dest ? `
+    <div class="rf-plan-a-anchor">
+      <span class="rf-plan-a-anchor__pill mono">PLAN A ANCHOR</span>
+      <span class="rf-plan-a-anchor__text">
+        Auto-filled from Plan A: <strong class="mono">${escapeHtml(planAAnchor.origin)} → ${escapeHtml(planAAnchor.dest)}</strong>
+        ${planAAnchor.depDate ? ` · <span class="mono">${escapeHtml(planAAnchor.depDate)}</span>` : ''}
+        ${planAAnchor.flightLabels.length ? ` (${escapeHtml(planAAnchor.flightLabels.join(' · '))})` : ''}
+      </span>
+    </div>
+  ` : '';
 
   container.innerHTML = `
     <!-- AUTO-BUILD ROUTES (AERODATABOX ROUTE DISCOVERY) -->
     <section class="section-card section-card--discover" aria-label="Auto-Build Routes Discovery">
       <h3 class="section-card__title">
-        <span>Auto-Build Routes (Origin → Dest)</span>
-        <span class="badge ${state.rapidApiKey ? 'badge--go' : 'badge--neutral'}">${state.rapidApiKey ? 'AERODATABOX READY' : 'ADD RAPIDAPI KEY'}</span>
+        <span>${hasPlanA ? 'Auto-Build Backup Plans (B – D) from Plan A' : 'Route & Schedule Parameters'}</span>
+        <span class="ops-status-tag mono ${state.rapidApiKey ? 'is-ready' : ''}">${state.rapidApiKey ? 'ADB Ready' : 'Key Required'}</span>
       </h3>
+      ${anchorSummaryHtml}
       <form id="route-finder-form" class="form-grid form-grid--2">
         <div class="field">
           <label class="field__label" for="rf-origin">Origin</label>
@@ -224,7 +331,7 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
               <circle cx="11" cy="11" r="7"/>
               <path d="M21 21l-4.35-4.35"/>
             </svg>
-            <span>${discoveryState?.loading ? 'Scanning Live Flights...' : 'Find Direct & Connecting Flights'}</span>
+            <span>${discoveryState?.loading ? 'Scanning Live Flights...' : (hasPlanA ? 'Find Backup Flights (Plans B–D)' : 'Find Direct & Connecting Flights')}</span>
           </button>
         </div>
       </form>
@@ -255,50 +362,36 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
             <div class="muted" style="font-size:12px;">No matching flights found for that filter. Try toggling off "AS Metal + ZED Only" or switching to "All Airlines".</div>
           ` : `
             ${discDirect.length ? `
-              <div class="rf-group-title">NONSTOP OPTIONS (${discDirect.length}) — PLAN A</div>
-              ${discDirect.slice(0, 6).map((opt) => `
-                <div class="rf-option" data-rf-row>
-                  <input type="checkbox" class="rf-checkbox" id="rf-chk-${escapeHtml(opt.id)}" data-rf-opt-id="${escapeHtml(opt.id)}" ${defaultSelectedIds.has(opt.id) ? 'checked' : ''} />
-                  <div class="rf-option__body">
-                    <div class="rf-option__top">
-                      <label class="rf-option__label" for="rf-chk-${escapeHtml(opt.id)}">
-                        <strong>${escapeHtml(opt.label)}</strong>
-                      </label>
-                      <div class="rf-option__badges">
-                        ${renderCandidatePortalBadges(opt, savedCarriers, portalUrls)}
-                        <span class="badge badge--go">DIRECT</span>
-                      </div>
-                    </div>
-                    <div class="rf-option__meta mono">${escapeHtml(opt.summary)}</div>
-                  </div>
-                </div>
-              `).join('')}
+              <div class="rf-group-title">NONSTOP (${discDirect.length}) · ${keepPlanA ? 'PLANS B – D' : 'PLAN A'}</div>
+              ${discDirect.slice(0, 6).map((opt) => renderAutoBuildOptionRow(opt, {
+                isDirect: true,
+                checked: defaultSelectedIds.has(opt.id),
+                isInPlanA: isOptionInPlanA(opt),
+                savedCarriers,
+                portalUrls
+              })).join('')}
             ` : ''}
 
             ${discOneStops.length ? `
-              <div class="rf-group-title">1-STOP CONNECTIONS (${discOneStops.length}) — PLANS B / C / D</div>
-              ${discOneStops.slice(0, 8).map((opt) => `
-                <div class="rf-option" data-rf-row>
-                  <input type="checkbox" class="rf-checkbox" id="rf-chk-${escapeHtml(opt.id)}" data-rf-opt-id="${escapeHtml(opt.id)}" ${defaultSelectedIds.has(opt.id) ? 'checked' : ''} />
-                  <div class="rf-option__body">
-                    <div class="rf-option__top">
-                      <label class="rf-option__label" for="rf-chk-${escapeHtml(opt.id)}">
-                        <strong>${escapeHtml(opt.label)}</strong>
-                      </label>
-                      <div class="rf-option__badges">
-                        ${renderCandidatePortalBadges(opt, savedCarriers, portalUrls)}
-                        <span class="badge badge--cyan">via ${escapeHtml(opt.hub)}</span>
-                      </div>
-                    </div>
-                    <div class="rf-option__meta mono">${escapeHtml(opt.summary)}</div>
-                  </div>
-                </div>
-              `).join('')}
+              <div class="rf-group-title">1-STOP CONNECTIONS (${discOneStops.length}) · PLANS B – D</div>
+              ${discOneStops.slice(0, 8).map((opt) => renderAutoBuildOptionRow(opt, {
+                isDirect: false,
+                checked: defaultSelectedIds.has(opt.id),
+                isInPlanA: isOptionInPlanA(opt),
+                savedCarriers,
+                portalUrls
+              })).join('')}
             ` : ''}
 
             <div class="rf-apply-bar">
-              <button id="btn-rf-apply" type="button" class="btn btn--accent" style="width:100%;" data-action="apply-discovered-routes">
-                Load Selected into Plans A–D (max 4)
+              ${hasPlanA ? `
+                <label class="rf-keep-plana-toggle">
+                  <input id="rf-keep-plan-a" type="checkbox" ${keepPlanA ? 'checked' : ''} />
+                  <span>Keep Plan A intact &amp; fill selected into <strong>Plans B – D</strong> (max 3 backups)</span>
+                </label>
+              ` : ''}
+              <button id="btn-rf-apply" type="button" class="btn btn--primary" style="width:100%;" data-action="apply-discovered-routes">
+                ${keepPlanA ? 'Build Plans B – D Backups (Keep Plan A)' : 'Load Selected into Plans A – D (max 4)'}
               </button>
             </div>
           `}
@@ -330,6 +423,12 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
     if (handlers.onToggleZedOnly) handlers.onToggleZedOnly();
   });
 
+  container.querySelector('#rf-keep-plan-a')?.addEventListener('change', (e) => {
+    if (handlers.onToggleKeepPlanA) {
+      handlers.onToggleKeepPlanA(Boolean(e.target.checked));
+    }
+  });
+
   container.querySelectorAll('[data-rf-row]').forEach((row) => {
     row.addEventListener('click', (e) => {
       if (e.target?.closest?.('a, button, input, label')) return;
@@ -340,8 +439,10 @@ export function renderBuilderPanel(container, state, activeTrip, handlers, disco
 
   container.querySelector('[data-action="apply-discovered-routes"]')?.addEventListener('click', () => {
     const checkedIds = [...container.querySelectorAll('.rf-checkbox:checked')].map((cb) => cb.dataset.rfOptId);
+    const keepToggle = container.querySelector('#rf-keep-plan-a');
+    const keepFlag = keepToggle ? Boolean(keepToggle.checked) : false;
     if (handlers.onApplyDiscoveredRoutes) {
-      handlers.onApplyDiscoveredRoutes(checkedIds);
+      handlers.onApplyDiscoveredRoutes(checkedIds, { keepPlanA: keepFlag });
     }
   });
 }

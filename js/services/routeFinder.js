@@ -481,24 +481,30 @@ export async function searchRouteFlights(
 }
 
 /**
- * Convert selected discovered route options into Plan A–D leg objects.
+ * Convert selected discovered route options into Plan A–D (or Plans B–D when preserving Plan A) leg objects.
  * Guarantees every leg has null seat/standby counts (no fake numbers ever injected)
  * and scheduleSource: 'aerodatabox' with an ISO verifiedAt timestamp.
  */
-export function buildPlanLegsFromDiscovery(selectedOptions = [], verifiedAtIso = null) {
-  const slots = ['A', 'B', 'C', 'D'];
+export function buildPlanLegsFromDiscovery(
+  selectedOptions = [],
+  verifiedAtIso = null,
+  { startSlotIndex = 0 } = {}
+) {
+  const allSlots = ['A', 'B', 'C', 'D'];
+  const startIdx = Math.max(0, Math.min(allSlots.length - 1, Number(startSlotIndex) || 0));
+  const slots = allSlots.slice(startIdx);
   const legs = [];
-  let primaryBranch = 'Plan A: Nonstop';
+  let primaryBranch = 'Plan A';
   const verifiedAt = verifiedAtIso || new Date().toISOString();
 
-  const chosen = selectedOptions.slice(0, 4);
+  const chosen = selectedOptions.slice(0, slots.length);
 
   chosen.forEach((opt, idx) => {
     const slot = slots[idx] || 'D';
     const isDirect = opt.type === 'direct';
-    const branchName = slot === 'A'
-      ? (isDirect ? `Plan A: Nonstop (${opt.legs[0].flight})` : `Plan A: via ${opt.hub}`)
-      : (isDirect ? `Plan ${slot}: Nonstop Alt (${opt.legs[0].flight})` : `Plan ${slot}: via ${opt.hub}`);
+    const branchName = isDirect
+      ? `Plan ${slot}: Nonstop (${opt.legs[0].flight})`
+      : `Plan ${slot}: via ${opt.hub}`;
 
     if (slot === 'A') primaryBranch = branchName;
 
@@ -538,7 +544,7 @@ export function buildPlanLegsFromDiscovery(selectedOptions = [], verifiedAtIso =
     });
   });
 
-  return { legs, primaryBranch };
+  return { legs, primaryBranch, assignedSlots: chosen.map((_, i) => slots[i] || 'D') };
 }
 
 const airportCarriersCache = new Map();

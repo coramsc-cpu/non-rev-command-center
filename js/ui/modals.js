@@ -805,7 +805,267 @@ export function sortTripsByDate(trips = []) {
 let portfolioHandlersRef = null;
 let portfolioFilterState = 'ALL';
 let portfolioShowNewForm = false;
+let portfolioBulkMode = true;
 let portfolioDelegationBound = false;
+
+const PLAN_SLOT_ORDER = { A: 0, B: 1, C: 2, D: 3 };
+
+function sortTripLegsForBulk(legs = []) {
+  return [...legs].sort((a, b) => {
+    const sa = PLAN_SLOT_ORDER[a.planSlot || 'A'] ?? 9;
+    const sb = PLAN_SLOT_ORDER[b.planSlot || 'A'] ?? 9;
+    if (sa !== sb) return sa - sb;
+    return (Number(a.seq) || 1) - (Number(b.seq) || 1);
+  });
+}
+
+function formatBulkLegVerdict(ev) {
+  if (!ev || ev.awaitingLoads || ev.score === null || ev.score === undefined) {
+    return { label: 'Awaiting', cls: 'neutral', tip: 'Enter Main Y and Standbys to evaluate' };
+  }
+  const marginTxt = ev.cushion !== null && ev.cushion !== undefined
+    ? (ev.cushion >= 0 ? `+${ev.cushion} buf` : `${Math.abs(ev.cushion)} short`)
+    : (ev.netMargin !== null && ev.netMargin !== undefined
+      ? (ev.netMargin >= 0 ? `+${ev.netMargin} buf` : `${Math.abs(ev.netMargin)} short`)
+      : '');
+  const ratioTxt = ev.ratio !== null && ev.ratio !== undefined ? ` · ${ev.ratio.toFixed(1)}x` : '';
+  return {
+    label: `${ev.verdict} ${ev.score}%`,
+    cls: verdictClass(ev.verdict),
+    tip: `${ev.verdict} ${ev.score}%${marginTxt ? ` (${marginTxt}${ratioTxt})` : ''}`
+  };
+}
+
+function updatePortfolioLiveBadges(dialog, state, tripId, legId) {
+  const trip = state.trips.find((t) => t.id === tripId);
+  if (!trip || !dialog) return;
+
+  const ev = evaluateTripBranches(trip, state.airportStates, {
+    savedCarriers: state.zedCarriers || []
+  });
+  const vCls = verdictClass(ev.overallVerdict);
+  const bestLabel = ev.bestBranch ? `Plan ${ev.bestBranch.planSlot}: ${ev.bestBranch.path}` : 'No legs yet';
+
+  const tripVerdictEl = dialog.querySelector(`[data-portfolio-trip-verdict="${tripId}"]`);
+  if (tripVerdictEl) {
+    tripVerdictEl.className = `verdict-chip verdict-chip--${vCls} mono`;
+    tripVerdictEl.textContent = ev.overallVerdict === 'AWAITING'
+      ? 'Awaiting'
+      : `${ev.overallVerdict} ${ev.overallScore}%`;
+    tripVerdictEl.title = `Strongest branch survivability (${bestLabel})`;
+  }
+
+  const tripBestEl = dialog.querySelector(`[data-portfolio-trip-best="${tripId}"]`);
+  if (tripBestEl) {
+    tripBestEl.textContent = bestLabel;
+  }
+
+  const cardEl = dialog.querySelector(`[data-select-trip-card="${tripId}"]`);
+  if (cardEl && !cardEl.classList.contains('is-current') && !cardEl.classList.contains('portfolio-card--loose')) {
+    cardEl.classList.remove('portfolio-card--go', 'portfolio-card--caution', 'portfolio-card--nogo', 'portfolio-card--neutral');
+    cardEl.classList.add(`portfolio-card--${vCls}`);
+  }
+
+  // Update all evaluated leg badges inside this trip (multi-leg branch scores can shift together)
+  const legEvalMap = new Map();
+  for (const branch of ev.branches || []) {
+    for (const item of branch.legs || []) {
+      if (item?.leg?.id) legEvalMap.set(item.leg.id, item.eval);
+    }
+  }
+  const targetLegIds = legId ? [legId, ...legEvalMap.keys()] : [...legEvalMap.keys()];
+  const seen = new Set();
+  for (const id of targetLegIds) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const legBadgeEl = dialog.querySelector(`[data-portfolio-leg-verdict="${id}"]`);
+    if (!legBadgeEl) continue;
+    const info = formatBulkLegVerdict(legEvalMap.get(id));
+    legBadgeEl.className = `verdict-chip verdict-chip--${info.cls} mono bulk-verdict-chip`;
+    legBadgeEl.textContent = info.label;
+    legBadgeEl.title = info.tip;
+  }
+}
+
+function renderBulkTripLegsHtml(trip, ev) {
+  const legs = sortTripLegsForBulk(trip.legs || []);
+  if (!legs.length) {
+    return `<div class="bulk-loads-empty muted">No flights staged in this trip yet.</div>`;
+  }
+
+  const legEvalMap = new Map();
+  for (const branch of ev?.branches || []) {
+    for (const item of branch.legs || []) {
+      if (item?.leg?.id) legEvalMap.set(item.leg.id, item.eval);
+    }
+  }
+
+  const party = Math.max(1, Number(trip.partySize) || 1);
+  const tripStartDate = normalizeDateISO(trip.startDate || trip.date);
+
+  return `
+    <div class="bulk-loads-wrap" aria-label="Bulk edit flight loads for ${escapeHtml(trip.name)}">
+      <table class="bulk-loads-table">
+        <thead>
+          <tr>
+            <th>Plan</th>
+            <th>Flight &amp; Route</th>
+            <th>Verdict</th>
+            <th class="bulk-num-col">J</th>
+            <th class="bulk-num-col">W</th>
+            <th class="bulk-num-col">Y</th>
+            <th class="bulk-num-col">SB</th>
+            <th class="bulk-pos-col">${party > 1 ? `Pos (P1–P${party})` : 'Pos'}</th>
+            <th class="bulk-del-col" aria-label="Delete leg"></th>
+          </tr>
+        </thead>
+        <tbody>
+          ${legs.map((leg) => {
+            const slot = leg.planSlot || 'A';
+            const legEv = legEvalMap.get(leg.id);
+            const vInfo = formatBulkLegVerdict(legEv);
+            const legDate = normalizeDateISO(leg.depDate);
+            const dateTag = legDate && legDate !== tripStartDate ? ` · ${legDate.slice(5)}` : '';
+            const positions = normalizeStandbyPositions(leg.standbyPositions, leg.standbyPosition);
+
+            const posInputsHtml = party > 1
+              ? `
+                <div class="bulk-pos-group">
+                  ${Array.from({ length: party }, (_, pIdx) => `
+                    <input
+                      type="number"
+                      min="1"
+                      max="200"
+                      step="1"
+                      class="bulk-num-input bulk-num-input--pos mono"
+                      value="${positions[pIdx] ?? ''}"
+                      placeholder="P${pIdx + 1}"
+                      data-bulk-trip-id="${escapeHtml(trip.id)}"
+                      data-bulk-leg-id="${escapeHtml(leg.id)}"
+                      data-bulk-field="standbyPositions"
+                      data-pos-index="${pIdx}"
+                      aria-label="${escapeHtml(leg.flight)} passenger ${pIdx + 1} standby position"
+                    />
+                  `).join('')}
+                </div>
+              `
+              : `
+                <input
+                  type="number"
+                  min="1"
+                  max="200"
+                  step="1"
+                  class="bulk-num-input bulk-num-input--pos mono"
+                  value="${leg.standbyPosition ?? ''}"
+                  placeholder="—"
+                  data-bulk-trip-id="${escapeHtml(trip.id)}"
+                  data-bulk-leg-id="${escapeHtml(leg.id)}"
+                  data-bulk-field="standbyPosition"
+                  aria-label="${escapeHtml(leg.flight)} standby position"
+                />
+              `;
+
+            return `
+              <tr class="bulk-leg-row bulk-leg-row--slot-${escapeHtml(slot)}">
+                <td>
+                  <span class="bulk-plan-chip bulk-plan-chip--${escapeHtml(slot)} mono">Plan ${escapeHtml(slot)}</span>
+                </td>
+                <td>
+                  <div class="bulk-flight-cell">
+                    <strong class="mono">${escapeHtml(leg.flight || 'TBD')}</strong>
+                    <span class="bulk-route mono">${escapeHtml(leg.origin || '---')} → ${escapeHtml(leg.dest || '---')}</span>
+                    ${leg.dep ? `<span class="bulk-time mono">${escapeHtml(leg.dep)}${leg.arr ? `–${escapeHtml(leg.arr)}` : ''}${escapeHtml(dateTag)}</span>` : ''}
+                  </div>
+                </td>
+                <td>
+                  <span
+                    class="verdict-chip verdict-chip--${vInfo.cls} mono bulk-verdict-chip"
+                    data-portfolio-leg-verdict="${escapeHtml(leg.id)}"
+                    title="${escapeHtml(vInfo.tip)}"
+                  >${escapeHtml(vInfo.label)}</span>
+                </td>
+                <td class="bulk-num-col">
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="1"
+                    class="bulk-num-input mono"
+                    value="${leg.openJ ?? ''}"
+                    placeholder="—"
+                    data-bulk-trip-id="${escapeHtml(trip.id)}"
+                    data-bulk-leg-id="${escapeHtml(leg.id)}"
+                    data-bulk-field="openJ"
+                    aria-label="${escapeHtml(leg.flight)} open First/J seats"
+                  />
+                </td>
+                <td class="bulk-num-col">
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="1"
+                    class="bulk-num-input mono"
+                    value="${leg.openW ?? ''}"
+                    placeholder="—"
+                    data-bulk-trip-id="${escapeHtml(trip.id)}"
+                    data-bulk-leg-id="${escapeHtml(leg.id)}"
+                    data-bulk-field="openW"
+                    aria-label="${escapeHtml(leg.flight)} open Premium W seats"
+                  />
+                </td>
+                <td class="bulk-num-col">
+                  <input
+                    type="number"
+                    min="0"
+                    max="400"
+                    step="1"
+                    class="bulk-num-input bulk-num-input--primary mono"
+                    value="${leg.openY ?? ''}"
+                    placeholder="Y"
+                    data-bulk-trip-id="${escapeHtml(trip.id)}"
+                    data-bulk-leg-id="${escapeHtml(leg.id)}"
+                    data-bulk-field="openY"
+                    aria-label="${escapeHtml(leg.flight)} open Main Y seats"
+                  />
+                </td>
+                <td class="bulk-num-col">
+                  <input
+                    type="number"
+                    min="0"
+                    max="200"
+                    step="1"
+                    class="bulk-num-input bulk-num-input--primary mono"
+                    value="${leg.standby ?? ''}"
+                    placeholder="SB"
+                    data-bulk-trip-id="${escapeHtml(trip.id)}"
+                    data-bulk-leg-id="${escapeHtml(leg.id)}"
+                    data-bulk-field="standby"
+                    aria-label="${escapeHtml(leg.flight)} listed standbys"
+                  />
+                </td>
+                <td class="bulk-pos-col">
+                  ${posInputsHtml}
+                </td>
+                <td class="bulk-del-col">
+                  <button
+                    type="button"
+                    class="bulk-leg-del-btn"
+                    data-bulk-action="delete-leg"
+                    data-trip-id="${escapeHtml(trip.id)}"
+                    data-leg-id="${escapeHtml(leg.id)}"
+                    title="Delete ${escapeHtml(leg.flight)} (click twice to confirm)"
+                    aria-label="Delete leg ${escapeHtml(leg.flight)}"
+                  >&times;</button>
+                </td>
+              </tr>
+            `;
+          }).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
 
 function renderPortfolioNewTripForm(defaultHomeBase = 'SEA') {
   const panel = document.getElementById('portfolio-new-trip-panel');
@@ -901,6 +1161,45 @@ function bindTripPortfolioDelegation(dialog) {
       return;
     }
 
+    const bulkModeBtn = e.target?.closest?.('[data-portfolio-mode]');
+    if (bulkModeBtn) {
+      portfolioBulkMode = bulkModeBtn.dataset.portfolioMode === 'bulk';
+      renderTripPortfolioContents(handlers.getState(), portfolioFilterState);
+      return;
+    }
+
+    const bulkActionBtn = e.target?.closest?.('[data-bulk-action]');
+    if (bulkActionBtn) {
+      const bAction = bulkActionBtn.dataset.bulkAction;
+      if (bAction === 'delete-leg') {
+        const tId = bulkActionBtn.dataset.tripId;
+        const lId = bulkActionBtn.dataset.legId;
+        if (bulkActionBtn.dataset.confirmArmed === '1') {
+          if (handlers.onDeleteTripLeg) {
+            handlers.onDeleteTripLeg(tId, lId);
+            renderTripPortfolioContents(handlers.getState(), portfolioFilterState);
+          }
+        } else {
+          dialog.querySelectorAll('[data-bulk-action="delete-leg"]').forEach((b) => {
+            b.dataset.confirmArmed = '0';
+            b.textContent = '×';
+            b.classList.remove('is-armed');
+          });
+          bulkActionBtn.dataset.confirmArmed = '1';
+          bulkActionBtn.textContent = 'Del?';
+          bulkActionBtn.classList.add('is-armed');
+          setTimeout(() => {
+            if (bulkActionBtn.dataset.confirmArmed === '1') {
+              bulkActionBtn.dataset.confirmArmed = '0';
+              bulkActionBtn.textContent = '×';
+              bulkActionBtn.classList.remove('is-armed');
+            }
+          }, 4000);
+        }
+      }
+      return;
+    }
+
     const filterBtn = e.target?.closest?.('[data-portfolio-filter]');
     if (filterBtn) {
       portfolioFilterState = filterBtn.dataset.portfolioFilter || 'ALL';
@@ -953,8 +1252,8 @@ function bindTripPortfolioDelegation(dialog) {
       return;
     }
 
-    // Click anywhere on a trip card (outside inputs/buttons) to select & open that trip
-    if (e.target?.closest?.('button, input, select, textarea, label, a')) return;
+    // Click anywhere on a trip card header (outside inputs/buttons/bulk editor) to select & open that trip
+    if (e.target?.closest?.('button, input, select, textarea, label, a, .bulk-loads-wrap')) return;
     const cardEl = e.target?.closest?.('[data-select-trip-card]');
     if (cardEl && cardEl.dataset.selectTripCard) {
       handlers.onSelectTrip(cardEl.dataset.selectTripCard);
@@ -975,9 +1274,37 @@ function bindTripPortfolioDelegation(dialog) {
     dialog.close();
   });
 
+  const handleBulkLoadEdit = (e) => {
+    const handlers = portfolioHandlersRef;
+    if (!handlers?.onUpdateTripLegLoad) return;
+    const bulkInput = e.target?.closest?.('[data-bulk-leg-id]');
+    if (!bulkInput) return;
+    const tripId = bulkInput.dataset.bulkTripId;
+    const legId = bulkInput.dataset.bulkLegId;
+    const field = bulkInput.dataset.bulkField;
+    if (!tripId || !legId || !field) return;
+
+    let valueToSend = bulkInput.value;
+    if (field === 'standbyPositions') {
+      const slotInputs = [...dialog.querySelectorAll(
+        `[data-bulk-trip-id="${tripId}"][data-bulk-leg-id="${legId}"][data-bulk-field="standbyPositions"]`
+      )].sort((a, b) => (Number(a.dataset.posIndex) || 0) - (Number(b.dataset.posIndex) || 0));
+      valueToSend = slotInputs.map((el) => el.value);
+    }
+
+    handlers.onUpdateTripLegLoad(tripId, legId, field, valueToSend);
+    updatePortfolioLiveBadges(dialog, handlers.getState(), tripId, legId);
+  };
+
+  dialog.addEventListener('input', handleBulkLoadEdit);
+
   dialog.addEventListener('change', (e) => {
     const handlers = portfolioHandlersRef;
     if (!handlers) return;
+    if (e.target?.closest?.('[data-bulk-leg-id]')) {
+      handleBulkLoadEdit(e);
+      return;
+    }
     const dateInput = e.target?.closest?.('[data-trip-date-id]');
     if (dateInput && handlers.onUpdateTripDate) {
       handlers.onUpdateTripDate(dateInput.dataset.tripDateId, normalizeDateISO(dateInput.value));
@@ -1095,7 +1422,13 @@ function renderTripPortfolioContents(state, filterStatus = 'ALL') {
             Loose / Watchlist (${looseCount})
           </button>
         </div>
-        <span class="muted mono" style="font-size:11px;">Click any trip card or Switch to open</span>
+        <div class="portfolio-mode-cluster">
+          <div class="segmented segmented--xs" role="group" aria-label="Trip list display mode">
+            <button type="button" class="segmented__btn ${portfolioBulkMode ? 'is-active' : ''}" data-portfolio-mode="bulk">Bulk Loads</button>
+            <button type="button" class="segmented__btn ${!portfolioBulkMode ? 'is-active' : ''}" data-portfolio-mode="compact">Summary</button>
+          </div>
+          <span class="muted mono" style="font-size:10.5px;">${portfolioBulkMode ? 'Tab across J/W/Y/SB/Pos — live Gist auto-sync' : 'Click any trip card to open'}</span>
+        </div>
       </div>
       ${quickJumpHtml}
     `;
@@ -1154,21 +1487,24 @@ function renderTripPortfolioContents(state, filterStatus = 'ALL') {
               </div>
 
               <div class="trip-card__badges">
-                ${isCurrent ? '<span class="badge badge--cyan badge--glow-cyan">● ACTIVE TRIP</span>' : ''}
-                <span class="trip-status-pill ${isLoose ? 'trip-status-pill--loose' : 'trip-status-pill--firm'}">
-                  ${isLoose ? 'WATCHLIST' : 'FIRM'}
-                </span>
+                ${isCurrent ? '<span class="zed-quiet-tag mono" style="color:var(--accent);border-color:var(--accent-border);">Active</span>' : ''}
+                <span class="zed-quiet-tag mono">${isLoose ? 'Watchlist' : 'Firm'}</span>
                 <button
                   type="button"
-                  class="trip-type-pill ${typeMeta.cls}"
+                  class="zed-quiet-tag mono"
+                  style="cursor:pointer;"
                   data-trip-action="cycle-type"
                   data-trip-id="${escapeHtml(trip.id)}"
                   title="Click to cycle Trip Structure (Direct 1-Way / Multi-Leg / Round-Trip)"
                 >
-                  ${escapeHtml(typeMeta.label)}
+                  ${escapeHtml(typeMeta.shortLabel || typeMeta.label)} ⇄
                 </button>
-                <span class="badge badge--${vCls}" title="Strongest branch survivability (${escapeHtml(bestLabel)})">
-                  ${ev.overallVerdict === 'AWAITING' ? 'AWAITING LOADS' : `${ev.overallVerdict} ${ev.overallScore}%`}
+                <span
+                  class="verdict-chip verdict-chip--${vCls} mono"
+                  data-portfolio-trip-verdict="${escapeHtml(trip.id)}"
+                  title="Strongest branch survivability (${escapeHtml(bestLabel)})"
+                >
+                  ${ev.overallVerdict === 'AWAITING' ? 'Awaiting' : `${ev.overallVerdict} ${ev.overallScore}%`}
                 </span>
               </div>
             </div>
@@ -1188,9 +1524,11 @@ function renderTripPortfolioContents(state, filterStatus = 'ALL') {
               <span class="portfolio-meta-chip mono">${trip.legs.length} leg${trip.legs.length === 1 ? '' : 's'}</span>
               ${trip.targetWindow ? `<span class="portfolio-meta-chip">${escapeHtml(trip.targetWindow)}</span>` : ''}
             </div>
-            <div class="portfolio-card__path">Best path: <strong>${escapeHtml(bestLabel)}</strong></div>
+            <div class="portfolio-card__path">Best path: <strong data-portfolio-trip-best="${escapeHtml(trip.id)}">${escapeHtml(bestLabel)}</strong></div>
           </div>
         </div>
+
+        ${portfolioBulkMode ? renderBulkTripLegsHtml(trip, ev) : ''}
 
         <div class="portfolio-card__footer">
           <div class="portfolio-card__select-zone">

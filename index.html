@@ -20,86 +20,63 @@
   <div id="app-shell" class="app-shell" data-mobile-panel="board">
     <!-- TOP AVIATION STATUS BAR -->
     <header class="status-bar" role="banner">
-      <div class="status-bar__brand">
-        <div class="brand-emblem" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 2L14.5 9.5L22 12L14.5 14.5L12 22L9.5 14.5L2 12L9.5 9.5Z"/>
-            <circle cx="12" cy="12" r="2.2" fill="currentColor"/>
-          </svg>
+      <div class="status-bar__left">
+        <div class="status-bar__brand">
+          <div class="brand-emblem" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2L14.5 9.5L22 12L14.5 14.5L12 22L9.5 14.5L2 12L9.5 9.5Z"/>
+              <circle cx="12" cy="12" r="2.2" fill="currentColor"/>
+            </svg>
+          </div>
+          <div class="brand-text">
+            <span class="brand-title">NON-REV OPS</span>
+          </div>
         </div>
-        <div class="brand-text">
-          <span class="brand-title">NON-REV FLIGHT COMMAND CENTER</span>
-          <span class="brand-sub">OPS DECK • BASE SEA / PAE</span>
+
+        <!-- COMPACT DUAL UTC / LOCAL AVIATION CLOCK -->
+        <div class="clock-cluster" aria-label="Aviation dual clock">
+          <div class="clock-readout clock-readout--utc">
+            <time id="clock-utc" class="clock-value">--:--Z</time>
+          </div>
+          <div class="clock-divider" aria-hidden="true"></div>
+          <div class="clock-readout clock-readout--local">
+            <time id="clock-local" class="clock-value">--:--</time>
+            <span id="clock-local-tz" class="clock-label">LCL</span>
+          </div>
         </div>
       </div>
 
-      <!-- DUAL UTC / LOCAL AVIATION CLOCK -->
-      <div class="clock-cluster" aria-label="Aviation dual clock">
-        <div class="clock-readout clock-readout--utc">
-          <span class="clock-label">UTC</span>
-          <time id="clock-utc" class="clock-value">--:--:--Z</time>
-        </div>
-        <div class="clock-divider" aria-hidden="true"></div>
-        <div class="clock-readout clock-readout--local">
-          <span id="clock-local-tz" class="clock-label">LCL</span>
-          <time id="clock-local" class="clock-value">--:--:--</time>
-        </div>
-      </div>
-
-      <!-- PROMINENT MULTI-TRIP SWITCHER -->
+      <!-- TRIP SWITCHER + DATE + NEW TRIP -->
       <div class="trip-bar">
-        <button id="active-trip-status-pill" class="trip-status-pill trip-status-pill--firm" type="button" title="Toggle active trip between Firm / Listed and Loosely Planned / Watchlist">
-          FIRM
-        </button>
-        <label class="sr-only" for="active-trip-select">Active Trip</label>
-        <select id="active-trip-select" class="input-select trip-select" title="Switch active trip plan"></select>
-        <span id="active-trip-date-pill" class="trip-date-pill mono" title="Active trip start date">----</span>
-        <button id="btn-new-trip" class="btn btn--sm btn--accent" type="button" title="Create a new non-rev trip with your first flight leg">
-          + New Trip
-        </button>
-        <button id="btn-trip-manager" class="btn btn--sm btn--trips-switcher" type="button" title="Switch between trips, manage Firm & Watchlist portfolio, or delete trips">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <rect x="3" y="4" width="18" height="5" rx="1.5"/>
-            <rect x="3" y="11" width="18" height="5" rx="1.5"/>
-            <path d="M7 20h10"/>
-          </svg>
+        <div class="trip-switcher-group">
+          <label class="sr-only" for="active-trip-select">Active Trip</label>
+          <select id="active-trip-select" class="input-select trip-select" title="Switch active trip plan"></select>
+          <span id="active-trip-date-pill" class="trip-date-chip mono" title="Active trip start date">----</span>
+        </div>
+        <button id="btn-trip-manager" class="btn btn--sm btn--subtle" type="button" title="Open All Trips — bulk edit flight loads or delete trips">
           <span>All Trips</span>
           <span id="trip-count-badge" class="trips-count-badge">0</span>
         </button>
-        <button id="btn-delete-active-trip" class="btn btn--sm btn--danger-ghost btn--icon-compact" type="button" title="Delete current trip (click twice to confirm)" aria-label="Delete active trip">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polyline points="3 6 5 6 21 6"/>
-            <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
-            <path d="M10 11v6M14 11v6M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>
-          </svg>
+        <button id="btn-new-trip" class="btn btn--sm btn--primary" type="button" title="Create a new non-rev trip with your first flight leg">
+          + New Trip
         </button>
       </div>
 
-      <!-- SYNC STATUS, ZED DRAWER & CONTROLS -->
+      <!-- ZED DRAWER, SUBTLE SINGLE-DOT SYNC & SETTINGS -->
       <div class="sync-cluster">
-        <button id="btn-open-zed-drawer" class="btn btn--sm btn--subtle" type="button" title="Open ZED Partner Reference">
-          <span>ZED</span>
-          <span id="header-zed-badge" class="badge badge--cyan">0</span>
+        <button id="btn-open-zed-drawer" class="btn btn--sm btn--subtle" type="button" title="Open ZED Partner Directory">
+          <span>ZED Partners</span>
+          <span id="header-zed-badge" class="header-station-tag mono">SEA</span>
         </button>
-        <button id="btn-sync-status" class="sync-pill" type="button" title="Configure GitHub Gist two-way sync">
+        <button id="btn-sync-status" class="sync-dot-btn" type="button" title="Gist Sync &amp; Ops Settings" aria-label="Open Gist Sync and Ops Settings">
           <span id="sync-dot" class="sync-dot sync-dot--local" aria-hidden="true"></span>
-          <span class="sync-pill__text">
-            <span id="sync-state-label" class="sync-state">LOCAL ONLY</span>
-            <span id="sync-timestamp" class="sync-time">Not synced</span>
-          </span>
+          <span id="sync-short-label" class="sync-dot-btn__lbl">Sync</span>
         </button>
-        <div class="sync-actions" role="group" aria-label="Gist sync actions">
-          <button id="btn-sync-pull" class="btn btn--sm btn--subtle" type="button" title="Pull latest state from GitHub Gist">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 3v14m0 0l-5-5m5 5l5-5M5 21h14"/></svg>
-            <span class="btn-label">Pull</span>
-          </button>
-          <button id="btn-sync-push" class="btn btn--sm btn--primary" type="button" title="Push current state to GitHub Gist">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 21V7m0 0l-5 5m5-5l5 5M5 3h14"/></svg>
-            <span class="btn-label">Push</span>
-          </button>
-        </div>
-        <button id="btn-install-pwa" class="btn btn--sm btn--accent hidden" type="button" title="Install app to device">
-          Install
+        <button id="btn-open-ops-drawer" class="btn btn--sm btn--ghost btn--icon" type="button" title="Settings, Home Base, Sync &amp; Ratio Key" aria-label="Open Ops Settings and Reference Drawer" aria-expanded="false" aria-controls="ops-drawer">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
         </button>
       </div>
     </header>
@@ -124,18 +101,6 @@
     <main class="cockpit-grid" data-active-mobile-panel="board">
       <!-- MAIN PANEL: INTERACTIVE ROUTE TREE & STANDBY DECISION ENGINE -->
       <section id="panel-board" class="cockpit-panel cockpit-panel--board standby-engine-panel" aria-label="Route Tree and Standby Decision Board">
-        <div class="panel-header panel-header--board">
-          <div>
-            <div class="panel-title-row">
-              <h2 class="panel-title">MULTI-LEG ROUTE TREE &amp; STANDBY ENGINE</h2>
-              <span class="engine-live-pill" aria-label="Standby Engine Active">
-                <span class="engine-live-pill__dot" aria-hidden="true"></span>
-                <span>ENGINE ACTIVE</span>
-              </span>
-            </div>
-            <p id="board-trip-subtitle" class="panel-subtitle">Plan A–D fallback routing, load calculator &amp; bottleneck score</p>
-          </div>
-        </div>
         <div id="board-content" class="panel-body"></div>
       </section>
 
@@ -144,19 +109,11 @@
         <div class="panel-header">
           <div>
             <h2 class="panel-title">AIRPORT &amp; WX RISK</h2>
-            <p class="panel-subtitle">FAA NAS, METAR/TAF, Open-Meteo &amp; hub notes</p>
           </div>
           <div class="btn-row">
-            <button id="btn-feed-settings" class="btn btn--ghost btn--xs proxy-pill-btn" type="button" title="Configure Cloudflare Proxy, RapidAPI Key & live feeds">
-              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="3"/>
-                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-              </svg>
-              <span>Proxy</span>
-            </button>
-            <button id="btn-refresh-wx" class="btn btn--sm btn--primary" type="button" title="Fetch live FAA NAS, METAR/TAF & Open-Meteo weather">
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></svg>
-              <span>Live WX/FAA</span>
+            <button id="btn-refresh-wx" class="btn btn--xs btn--subtle" type="button" title="Fetch live FAA NAS, METAR/TAF &amp; Open-Meteo weather">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></svg>
+              <span>Refresh WX</span>
             </button>
           </div>
         </div>
@@ -168,6 +125,107 @@
   <!-- SLIDE-OUT DRAWER: ZED CARRIER REFERENCE -->
   <div id="zed-drawer-backdrop" class="drawer-backdrop hidden" aria-hidden="true"></div>
   <aside id="zed-drawer" class="drawer" aria-label="ZED Carrier Reference" aria-hidden="true"></aside>
+
+  <!-- SLIDE-OUT DRAWER: OPS, SYNC & REFERENCE SETTINGS -->
+  <div id="ops-drawer-backdrop" class="drawer-backdrop hidden" aria-hidden="true"></div>
+  <aside id="ops-drawer" class="drawer ops-drawer" aria-label="Ops, Sync and Reference Settings" aria-hidden="true">
+    <div class="drawer__header">
+      <div>
+        <h3 class="drawer__title">OPS &amp; SYNC SETTINGS</h3>
+        <p class="drawer__subtitle">Home base, cloud sync, APIs, feed status &amp; scoring reference</p>
+      </div>
+      <button type="button" class="btn btn--ghost btn--icon" id="btn-close-ops-drawer" aria-label="Close Ops Settings">✕</button>
+    </div>
+
+    <div class="drawer__body">
+      <!-- 1. HOME BASE ORIGIN -->
+      <section class="ops-section" aria-label="Home Base Origin">
+        <div class="ops-section__head">
+          <span class="ops-section__title">HOME BASE ORIGIN</span>
+          <span class="ops-section__hint mono">PNW OPS</span>
+        </div>
+        <div class="ops-base-grid" role="group" aria-label="Select default home base airport">
+          <button type="button" class="ops-base-btn" data-ops-base="SEA">
+            <span class="ops-base-btn__code mono">SEA</span>
+            <span class="ops-base-btn__meta">Seattle-Tacoma · Primary</span>
+          </button>
+          <button type="button" class="ops-base-btn" data-ops-base="PAE">
+            <span class="ops-base-btn__code mono">PAE</span>
+            <span class="ops-base-btn__meta">Paine Field · Alternate</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 2. GITHUB GIST CLOUD SYNC -->
+      <section id="ops-sync-section" class="ops-section" aria-label="GitHub Gist Cloud Sync">
+        <div class="ops-section__head">
+          <span class="ops-section__title">GITHUB GIST SYNC</span>
+          <button type="button" id="btn-open-sync-modal" class="btn btn--xs btn--ghost">Configure Token…</button>
+        </div>
+        <div class="ops-sync-card">
+          <div class="ops-sync-card__status">
+            <span id="ops-sync-dot" class="sync-dot sync-dot--local" aria-hidden="true"></span>
+            <div class="ops-sync-card__text">
+              <span id="sync-state-label" class="sync-state">LOCAL ONLY</span>
+              <span id="sync-timestamp" class="sync-time">Not synced</span>
+            </div>
+          </div>
+          <div class="ops-sync-card__actions" role="group" aria-label="Manual Gist sync actions">
+            <button id="btn-sync-pull" class="btn btn--sm btn--subtle" type="button" title="Pull latest state from GitHub Gist">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M12 3v14m0 0l-5-5m5 5l5-5M5 21h14"/></svg>
+              <span>Pull</span>
+            </button>
+            <button id="btn-sync-push" class="btn btn--sm btn--subtle" type="button" title="Push current state to GitHub Gist">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M12 21V7m0 0l-5 5m5-5l5 5M5 3h14"/></svg>
+              <span>Push</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. APIS, PROXY & LIVE FEEDS ATTRIBUTION -->
+      <section class="ops-section" aria-label="Schedule API, Proxy and Live Feeds">
+        <div class="ops-section__head">
+          <span class="ops-section__title">DATA FEEDS &amp; APIS</span>
+          <span id="ops-adb-badge" class="ops-status-tag mono">ADB KEY</span>
+        </div>
+        <div class="ops-action-list">
+          <button type="button" id="btn-schedule-api" class="ops-action-row">
+            <div>
+              <div class="ops-action-row__title">Schedule API &amp; ZED Portal URLs</div>
+              <div class="ops-action-row__sub">AeroDataBox RapidAPI key, fallback provider &amp; ID90/myID links</div>
+            </div>
+            <span class="ops-action-row__chev" aria-hidden="true">›</span>
+          </button>
+          <button type="button" id="btn-feed-settings" class="ops-action-row">
+            <div>
+              <div class="ops-action-row__title">Cloudflare Proxy &amp; Live WX Feeds</div>
+              <div class="ops-action-row__sub">FAA NAS CORS proxy URL &amp; automatic weather refresh</div>
+            </div>
+            <span class="ops-action-row__chev" aria-hidden="true">›</span>
+          </button>
+        </div>
+        <div class="ops-feeds-attribution">
+          <div class="ops-feeds-attribution__lbl mono">LIVE FEEDS ATTRIBUTION</div>
+          <div id="ops-live-feeds-text" class="ops-feeds-attribution__val">FAA NAS (Proxy) · AviationWeather.gov METAR/TAF · Open-Meteo</div>
+        </div>
+        <div id="ops-install-wrap" class="ops-install-wrap hidden">
+          <button id="btn-install-pwa" class="btn btn--sm btn--primary hidden" style="width:100%;" type="button" title="Install app to device">
+            Install Non-Rev Command Center App
+          </button>
+        </div>
+      </section>
+
+      <!-- 4. RATIO & LOAD SCORING REFERENCE KEY -->
+      <section id="ops-ratio-key-section" class="ops-section" aria-label="Ratio and Load Scoring Key">
+        <div class="ops-section__head">
+          <span class="ops-section__title">RATIO &amp; LOAD SCORING KEY</span>
+          <span class="ops-section__hint mono">REFERENCE</span>
+        </div>
+        <div id="ops-ratio-key-body" class="ops-ratio-body"></div>
+      </section>
+    </div>
+  </aside>
 
   <!-- MODAL: GITHUB GIST SYNC SETTINGS -->
   <dialog id="modal-sync" class="modal" aria-labelledby="modal-sync-title">
@@ -249,10 +307,10 @@
           <div class="field">
             <label class="field__label" for="leg-plan-slot">Plan Slot</label>
             <select id="leg-plan-slot" class="input-select">
-              <option value="A">Plan A: Primary Metal</option>
-              <option value="B">Plan B: Alternate Gateway</option>
-              <option value="C">Plan C: ZED Partner</option>
-              <option value="D">Plan D: Next-Day / Co-Terminal</option>
+              <option value="A">Plan A (Primary)</option>
+              <option value="B">Plan B</option>
+              <option value="C">Plan C</option>
+              <option value="D">Plan D</option>
             </select>
           </div>
           <div class="field">
@@ -266,7 +324,7 @@
 
           <div class="field field--full">
             <label class="field__label" for="leg-branch">Branch Display Name</label>
-            <input id="leg-branch" class="input" type="text" required placeholder="e.g. Plan B: Alternate Gateway (via SFO)" list="branch-suggestions" />
+            <input id="leg-branch" class="input" type="text" required placeholder="e.g. Plan B (via SFO)" list="branch-suggestions" />
             <datalist id="branch-suggestions"></datalist>
           </div>
 
@@ -532,10 +590,10 @@
           <div class="field">
             <label class="field__label" for="new-trip-slot">Plan Slot</label>
             <select id="new-trip-slot" class="input-select">
-              <option value="A">Plan A: Primary Metal</option>
-              <option value="B">Plan B: Alternate Gateway</option>
-              <option value="C">Plan C: ZED Partner</option>
-              <option value="D">Plan D: Next-Day / Co-Terminal</option>
+              <option value="A">Plan A (Primary)</option>
+              <option value="B">Plan B</option>
+              <option value="C">Plan C</option>
+              <option value="D">Plan D</option>
             </select>
           </div>
           <div class="field">
@@ -594,13 +652,13 @@
     </form>
   </dialog>
 
-  <!-- MODAL: TRIP PORTFOLIO & BACKUP -->
-  <dialog id="modal-trips" class="modal modal--wide" aria-labelledby="modal-trips-title">
+  <!-- MODAL: TRIP PORTFOLIO & BULK LOAD EDITOR -->
+  <dialog id="modal-trips" class="modal modal--xl" aria-labelledby="modal-trips-title">
     <div class="modal__card">
       <div class="modal__header">
         <div>
-          <h3 id="modal-trips-title" class="modal__title">Trip Portfolio &amp; Local Backup</h3>
-          <p class="modal__subtitle">Manage all upcoming Firm &amp; Watchlist non-rev trips sorted by date (synced via Gist).</p>
+          <h3 id="modal-trips-title" class="modal__title">All Trips &amp; Bulk Load Editor</h3>
+          <p class="modal__subtitle">Edit open seats &amp; standbys in bulk across all trips, switch active plans, or delete trips (auto-synced via Gist).</p>
         </div>
         <div class="btn-row">
           <button id="btn-portfolio-new-trip" class="btn btn--sm btn--accent" type="button" data-portfolio-action="toggle-new-trip" aria-expanded="false">+ New Trip</button>
@@ -759,8 +817,8 @@
     <div class="modal__card">
       <div class="modal__header">
         <div>
-          <h3 id="modal-auto-build-title" class="modal__title">Auto-Build Routes (Origin → Dest)</h3>
-          <p class="modal__subtitle">Scan live AeroDataBox schedules for nonstop (Plan A) and legal 1-stop connecting options (Plans B–D).</p>
+          <h3 id="modal-auto-build-title" class="modal__title">Auto-Build Routes (Plan A → Plans B–D)</h3>
+          <p class="modal__subtitle">Automatically find live nonstop &amp; 1-stop backup flights matching your Plan A origin → destination.</p>
         </div>
         <button type="button" class="btn btn--ghost btn--icon modal-close" data-close-modal="modal-auto-build" aria-label="Close">✕</button>
       </div>
@@ -821,9 +879,12 @@
           </div>
         </div>
       </div>
-      <div class="modal__footer">
-        <button type="button" class="btn btn--subtle" data-close-modal="modal-edit-trip">Cancel</button>
-        <button type="submit" class="btn btn--primary">Save Trip</button>
+      <div class="modal__footer" style="justify-content:space-between;">
+        <button type="button" id="btn-edit-trip-delete" class="btn btn--danger-ghost btn--sm" title="Delete this trip (click twice to confirm)">Delete Trip</button>
+        <div class="btn-row">
+          <button type="button" class="btn btn--subtle" data-close-modal="modal-edit-trip">Cancel</button>
+          <button type="submit" class="btn btn--primary">Save Trip</button>
+        </div>
       </div>
     </form>
   </dialog>

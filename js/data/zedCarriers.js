@@ -7,26 +7,26 @@
 export const PLAN_SLOTS = [
   {
     code: 'A',
-    roleLabel: 'Primary Metal',
-    defaultName: 'Plan A: Primary Metal',
+    roleLabel: 'Primary',
+    defaultName: 'Plan A',
     badgeClass: 'badge--cyan'
   },
   {
     code: 'B',
-    roleLabel: 'Alternate Gateway',
-    defaultName: 'Plan B: Alternate Gateway',
+    roleLabel: '',
+    defaultName: 'Plan B',
     badgeClass: 'badge--neutral'
   },
   {
     code: 'C',
-    roleLabel: 'ZED Partner',
-    defaultName: 'Plan C: ZED Partner',
+    roleLabel: '',
+    defaultName: 'Plan C',
     badgeClass: 'badge--neutral'
   },
   {
     code: 'D',
-    roleLabel: 'Next-Day / Co-Terminal',
-    defaultName: 'Plan D: Next-Day / Co-Terminal',
+    roleLabel: '',
+    defaultName: 'Plan D',
     badgeClass: 'badge--neutral'
   }
 ];

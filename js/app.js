@@ -10,7 +10,8 @@ import {
   normalizeStandbyPosition,
   normalizeStandbyPositions,
   syncLegacyStandbyPosition,
-  normalizeNullableCount
+  normalizeNullableCount,
+  RATIO_SCORING_KEY
 } from './engine/scoring.js';
 import {
   loadState,
@@ -52,7 +53,7 @@ import {
 import { fetchCombinedAviationWeather, resolveAirportStation } from './services/weather.js';
 import { startAviationClock } from './ui/clock.js';
 import { initGlobalDatePickers, normalizeDateISO } from './ui/datePicker.js';
-import { renderBuilderPanel } from './ui/builder.js';
+import { renderBuilderPanel, extractPlanAAnchor } from './ui/builder.js';
 import { renderRouteBoard } from './ui/routeTree.js';
 import {
   getActiveTripAirports,
@@ -116,6 +117,8 @@ const discoveryState = {
   depDate: '',
   carrierFilter: 'oneworld_zed',
   zedOnlyFilter: false,
+  keepPlanA: true,
+  anchorSignature: '',
   statusMessage: '',
   statusKind: 'idle',
   needsKey: false,
@@ -132,6 +135,7 @@ const feedRuntime = {
   faaOk: false,
   faaNotice: '',
   focusedHub: null,
+  rippleShowAllHubs: false,
   rippleMobileCollapsed: typeof window !== 'undefined' && window.innerWidth < 860,
   manualLookupLoading: false,
   manualLookupStatus: '',
@@ -153,6 +157,7 @@ const uiState = {
   boardFilter: 'ALL',    // 'ALL' | 'GO' | 'PRIMARY'
   mobilePanel: 'board',  // 'builder' | 'board' | 'risk'
   drawerOpen: false,
+  opsDrawerOpen: false,
   drawerAirport: '',
   drawerScope: 'airport', // 'airport' | 'all'
   drawerFilter: 'all', // 'all' | 'myid' | 'id90' | 'jzed' | 'plans' | 'backups' | 'oneworld'
@@ -165,6 +170,8 @@ const uiState = {
   drawerScanError: '',
   drawerAirportCarriers: {},
   verifyingLegId: null,
+  editingLoadsLegId: null,
+  nextInlineFocus: null,
   ratioKeyOpen: loadRatioKeyOpen(),
   expandedScoreLegId: null,
   heroBreakdownOpen: false
@@ -276,6 +283,17 @@ function deleteTripById(tripId) {
   );
 }
 
+function selectHomeBase(baseCode) {
+  const clean = baseCode === 'PAE' ? 'PAE' : 'SEA';
+  if (state.homeBase === clean) return;
+  const activeTrip = getActiveTrip();
+  state.homeBase = clean;
+  if (activeTrip) activeTrip.homeBase = clean;
+  discoveryState.origin = clean;
+  commitState();
+  showToast(`Home base switched to ${clean}.`, 'go');
+}
+
 // ===== RENDER PIPELINE =====
 function renderTripSelector() {
   const select = document.getElementById('active-trip-select');
@@ -294,18 +312,29 @@ function renderTripSelector() {
     statusPill.className = `trip-status-pill ${isLoose ? 'trip-status-pill--loose' : 'trip-status-pill--firm'}`;
   }
 
-  if (datePill && activeTrip) {
-    datePill.textContent = normalizeDateISO(activeTrip.startDate || activeTrip.date) || 'Flex Date';
+  if (datePill) {
+    const dt = activeTrip ? normalizeDateISO(activeTrip.startDate || activeTrip.date) : '';
+    datePill.textContent = dt || 'Flex';
   }
 
   if (!select) return;
   select.innerHTML = '';
-  for (const trip of sortTripsByDate(state.trips)) {
+  const sorted = sortTripsByDate(state.trips);
+  const nameCounts = new Map();
+  for (const t of sorted) {
+    const k = String(t.name || '').trim();
+    nameCounts.set(k, (nameCounts.get(k) || 0) + 1);
+  }
+
+  for (const trip of sorted) {
     const opt = document.createElement('option');
     opt.value = trip.id;
-    const tag = trip.status === 'loose' ? 'LOOSE' : 'FIRM';
+    const isLoose = trip.status === 'loose';
     const dt = normalizeDateISO(trip.startDate || trip.date);
-    opt.textContent = `[${tag}] ${trip.name}${dt ? ` • ${dt}` : ''}`;
+    const needsDateDisambig = (nameCounts.get(String(trip.name || '').trim()) || 0) > 1 || trip.id !== state.activeTripId;
+    const looseSuffix = isLoose ? ' · Watchlist' : '';
+    const dateSuffix = needsDateDisambig && dt ? ` · ${dt}` : '';
+    opt.textContent = `${trip.name}${looseSuffix}${dateSuffix}`;
     if (trip.id === state.activeTripId) opt.selected = true;
     select.appendChild(opt);
   }
@@ -364,35 +393,140 @@ function renderHeaderChecklistBadge() {
 
 function renderSyncBar() {
   const dot = document.getElementById('sync-dot');
+  const opsDot = document.getElementById('ops-sync-dot');
+  const shortLbl = document.getElementById('sync-short-label');
+  const syncBtn = document.getElementById('btn-sync-status');
   const label = document.getElementById('sync-state-label');
   const timeEl = document.getElementById('sync-timestamp');
 
-  if (!dot || !label || !timeEl) return;
+  let dotMod = 'sync-dot--local';
+  let shortText = 'Sync';
+  let stateText = 'LOCAL CACHE';
+  let timeText = 'Configure Gist Sync';
 
-  dot.className = 'sync-dot';
-  if (!isSyncConfigured(syncConfig)) {
-    dot.classList.add('sync-dot--local');
-    label.textContent = 'LOCAL CACHE';
-    timeEl.textContent = 'Configure Gist Sync';
-    return;
+  if (isSyncConfigured(syncConfig)) {
+    if (syncRuntimeState === 'syncing') {
+      dotMod = 'sync-dot--syncing';
+      shortText = 'Syncing';
+      stateText = 'SYNCING...';
+      timeText = 'GitHub Gist API';
+    } else if (syncRuntimeState === 'error') {
+      dotMod = 'sync-dot--error';
+      shortText = 'Sync Err';
+      stateText = 'SYNC ERROR';
+      timeText = formatSyncTimestamp(syncConfig.lastSyncedAt);
+    } else if (syncConfig.dirty) {
+      dotMod = 'sync-dot--dirty';
+      shortText = 'Pending';
+      stateText = syncConfig.autoSync ? 'AUTO-SYNC QUEUED' : 'UNPUSHED EDITS';
+      timeText = `Last: ${formatSyncTimestamp(syncConfig.lastSyncedAt)}`;
+    } else {
+      dotMod = 'sync-dot--synced';
+      shortText = 'Synced';
+      stateText = syncConfig.autoSync ? 'GIST AUTO-SYNC' : 'GIST SYNCED';
+      timeText = formatSyncTimestamp(syncConfig.lastSyncedAt);
+    }
   }
 
-  if (syncRuntimeState === 'syncing') {
-    dot.classList.add('sync-dot--syncing');
-    label.textContent = 'SYNCING...';
-    timeEl.textContent = 'GitHub Gist API';
-  } else if (syncRuntimeState === 'error') {
-    dot.classList.add('sync-dot--error');
-    label.textContent = 'SYNC ERROR';
-    timeEl.textContent = formatSyncTimestamp(syncConfig.lastSyncedAt);
-  } else if (syncConfig.dirty) {
-    dot.classList.add('sync-dot--dirty');
-    label.textContent = syncConfig.autoSync ? 'AUTO-SYNC QUEUED' : 'UNPUSHED EDITS';
-    timeEl.textContent = `Last: ${formatSyncTimestamp(syncConfig.lastSyncedAt)}`;
-  } else {
-    dot.classList.add('sync-dot--synced');
-    label.textContent = syncConfig.autoSync ? 'GIST AUTO-SYNC' : 'GIST SYNCED';
-    timeEl.textContent = formatSyncTimestamp(syncConfig.lastSyncedAt);
+  if (dot) dot.className = `sync-dot ${dotMod}`;
+  if (opsDot) opsDot.className = `sync-dot ${dotMod}`;
+  if (shortLbl) shortLbl.textContent = shortText;
+  if (label) label.textContent = stateText;
+  if (timeEl) timeEl.textContent = timeText;
+  if (syncBtn) syncBtn.title = `${stateText} • ${timeText}`;
+}
+
+function renderOpsRatioKeyOnce() {
+  const bodyEl = document.getElementById('ops-ratio-key-body');
+  if (!bodyEl || bodyEl.dataset.rendered === '1') return;
+  bodyEl.dataset.rendered = '1';
+  const esc = (s) => String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+  bodyEl.innerHTML = `
+    <div class="ops-ratio-formula">
+      <code>${esc(RATIO_SCORING_KEY.formula)}</code>
+    </div>
+    <div class="ops-ratio-tiers">
+      ${RATIO_SCORING_KEY.tiers.map((t) => `
+        <div class="ops-ratio-tier ops-ratio-tier--${esc(t.tone)}">
+          <div class="ops-ratio-tier__top">
+            <span class="mono ops-ratio-tier__range">${esc(t.range)}</span>
+            <span class="ops-ratio-tier__verdict">${esc(t.verdict)}</span>
+          </div>
+          <div class="ops-ratio-tier__label">${esc(t.label)}</div>
+          <div class="ops-ratio-tier__detail">${esc(t.detail)}</div>
+        </div>
+      `).join('')}
+    </div>
+    <p class="ops-ratio-note"><strong>Gate Position:</strong> ${esc(RATIO_SCORING_KEY.gatePositionNote)}</p>
+    ${RATIO_SCORING_KEY.modifiersNote ? `<p class="ops-ratio-note"><strong>Ops Modifiers:</strong> ${esc(RATIO_SCORING_KEY.modifiersNote)}</p>` : ''}
+  `;
+}
+
+function renderOpsDrawer() {
+  const opsEl = document.getElementById('ops-drawer');
+  const backdropEl = document.getElementById('ops-drawer-backdrop');
+  const triggerBtn = document.getElementById('btn-open-ops-drawer');
+  if (!opsEl || !backdropEl) return;
+
+  opsEl.classList.toggle('is-open', uiState.opsDrawerOpen);
+  opsEl.setAttribute('aria-hidden', String(!uiState.opsDrawerOpen));
+  backdropEl.classList.toggle('hidden', !uiState.opsDrawerOpen);
+  if (triggerBtn) triggerBtn.setAttribute('aria-expanded', String(uiState.opsDrawerOpen));
+
+  const currentBase = state.homeBase === 'PAE' ? 'PAE' : 'SEA';
+  opsEl.querySelectorAll('[data-ops-base]').forEach((btn) => {
+    const active = btn.dataset.opsBase === currentBase;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+
+  const adbBadge = document.getElementById('ops-adb-badge');
+  if (adbBadge) {
+    const hasKey = Boolean((scheduleApiConfig.rapidApiKey || state.rapidApiKey || '').trim());
+    adbBadge.textContent = hasKey ? 'ADB READY' : 'KEY NOT SET';
+    adbBadge.classList.toggle('is-ready', hasKey);
+  }
+
+  const feedsText = document.getElementById('ops-live-feeds-text');
+  if (feedsText) {
+    const srcText = feedRuntime.loading
+      ? 'Refreshing FAA NAS, METAR/TAF & Open-Meteo…'
+      : (feedRuntime.sources.length
+        ? feedRuntime.sources.join(' · ')
+        : 'FAA NAS (Proxy) · AviationWeather.gov METAR/TAF · Open-Meteo');
+    const tsText = !feedRuntime.loading && feedRuntime.lastFetchedAt
+      ? ` · Updated ${formatSyncTimestamp(feedRuntime.lastFetchedAt)}`
+      : '';
+    feedsText.textContent = `${srcText}${tsText}`;
+  }
+
+  const installWrap = document.getElementById('ops-install-wrap');
+  const installBtn = document.getElementById('btn-install-pwa');
+  if (installWrap && installBtn) {
+    const canInstall = Boolean(deferredInstallPrompt);
+    installWrap.classList.toggle('hidden', !canInstall);
+    installBtn.classList.toggle('hidden', !canInstall);
+  }
+
+  renderOpsRatioKeyOnce();
+}
+
+function setOpsDrawerOpen(open, { scrollToId = '' } = {}) {
+  if (open && uiState.drawerOpen) {
+    uiState.drawerOpen = false;
+    renderDrawer();
+  }
+  uiState.opsDrawerOpen = Boolean(open);
+  renderOpsDrawer();
+  if (open && scrollToId) {
+    const sec = document.getElementById(scrollToId);
+    if (sec && typeof sec.scrollIntoView === 'function') {
+      setTimeout(() => sec.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+    }
   }
 }
 
@@ -513,6 +647,10 @@ function renderDrawer() {
 }
 
 function setDrawerOpen(open) {
+  if (open && uiState.opsDrawerOpen) {
+    uiState.opsDrawerOpen = false;
+    renderOpsDrawer();
+  }
   uiState.drawerOpen = open;
   if (open) {
     const activeTrip = getActiveTrip();
@@ -545,6 +683,7 @@ function renderRipplePanel() {
   const rippleEl = document.getElementById('hub-ripple-bar');
   if (!rippleEl) return;
   renderHubRippleStrip(rippleEl, state, feedRuntime, {
+    activeTrip: getActiveTrip(),
     onSelectRippleHub(hubCode) {
       feedRuntime.focusedHub = hubCode;
       switchMobilePanel('risk');
@@ -556,6 +695,32 @@ function renderRipplePanel() {
       handleRefreshFeeds({ silent: false });
     }
   });
+}
+
+function syncDiscoveryFromActivePlanA() {
+  const active = getActiveTrip();
+  const anchor = extractPlanAAnchor(active, state.homeBase || 'SEA');
+  const nextOrigin = anchor.origin || state.homeBase || 'SEA';
+  const nextDest = anchor.dest || '';
+  const nextDate = anchor.depDate || normalizeDateISO(active?.startDate || active?.date);
+  const sig = `${active?.id || ''}|${nextOrigin}|${nextDest}|${nextDate}`;
+
+  if (sig !== discoveryState.anchorSignature) {
+    discoveryState.anchorSignature = sig;
+    discoveryState.origin = nextOrigin;
+    discoveryState.dest = nextDest;
+    discoveryState.depDate = nextDate;
+    discoveryState.keepPlanA = anchor.hasPlanA;
+    discoveryState.result = null;
+    discoveryState.statusMessage = '';
+    discoveryState.statusKind = 'idle';
+    discoveryState.needsKey = false;
+  } else {
+    if (!discoveryState.origin) discoveryState.origin = nextOrigin;
+    if (!discoveryState.dest && nextDest) discoveryState.dest = nextDest;
+    if (!discoveryState.depDate && nextDate) discoveryState.depDate = nextDate;
+    if (!anchor.hasPlanA) discoveryState.keepPlanA = false;
+  }
 }
 
 function renderBuilderOnly() {
@@ -572,8 +737,8 @@ function renderBuilderOnly() {
     onDiscoverRoutes(params) {
       handleDiscoverRoutes(params);
     },
-    onApplyDiscoveredRoutes(selectedIds) {
-      handleApplyDiscoveredRoutes(selectedIds);
+    onApplyDiscoveredRoutes(selectedIds, opts) {
+      handleApplyDiscoveredRoutes(selectedIds, opts);
     },
     onOpenScheduleApi() {
       closeAutoBuildModal();
@@ -581,6 +746,10 @@ function renderBuilderOnly() {
     },
     onToggleZedOnly() {
       discoveryState.zedOnlyFilter = !discoveryState.zedOnlyFilter;
+      renderBuilderOnly();
+    },
+    onToggleKeepPlanA(flag) {
+      discoveryState.keepPlanA = Boolean(flag);
       renderBuilderOnly();
     }
   }, discoveryState);
@@ -592,15 +761,18 @@ function renderBoardOnly() {
   syncBoardViewButtons();
   if (!boardEl) return;
 
-  // Capture currently focused inline input so Load Table edits/tabbing never lose focus
+  // Capture currently focused inline input (or pending Tab target) so Load Popover edits never lose focus
   const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
-  const focusState = activeEl?.dataset?.inlineLeg && activeEl?.dataset?.inlineField
-    ? {
-      legId: activeEl.dataset.inlineLeg,
-      field: activeEl.dataset.inlineField,
-      posIndex: activeEl.dataset.posIndex ?? null
-    }
-    : null;
+  const focusState = uiState.nextInlineFocus || (
+    activeEl?.dataset?.inlineLeg && activeEl?.dataset?.inlineField
+      ? {
+        legId: activeEl.dataset.inlineLeg,
+        field: activeEl.dataset.inlineField,
+        posIndex: activeEl.dataset.posIndex ?? null
+      }
+      : null
+  );
+  uiState.nextInlineFocus = null;
 
   const boardUiState = {
     ...uiState,
@@ -617,11 +789,7 @@ function renderBoardOnly() {
       openAddLeg();
     },
     onOpenAutoBuild() {
-      const active = getActiveTrip();
-      if (!discoveryState.origin) discoveryState.origin = state.homeBase || 'SEA';
-      if (!discoveryState.depDate && active) {
-        discoveryState.depDate = normalizeDateISO(active.startDate || active.date);
-      }
+      syncDiscoveryFromActivePlanA();
       renderBuilderOnly();
       openAutoBuildModal();
     },
@@ -647,15 +815,7 @@ function renderBoardOnly() {
       handleVerifyManualLeg(legId);
     },
     onToggleRatioKey() {
-      uiState.ratioKeyOpen = !uiState.ratioKeyOpen;
-      try {
-        if (typeof sessionStorage !== 'undefined') {
-          sessionStorage.setItem(RATIO_KEY_SESSION_KEY, uiState.ratioKeyOpen ? '1' : '0');
-        }
-      } catch {
-        // ignore storage unavailability
-      }
-      renderBoardOnly();
+      setOpsDrawerOpen(true, { scrollToId: 'ops-ratio-key-section' });
     },
     onToggleHeroBreakdown() {
       uiState.heroBreakdownOpen = !uiState.heroBreakdownOpen;
@@ -664,6 +824,26 @@ function renderBoardOnly() {
     onToggleScoreBreakdown(legId) {
       uiState.expandedScoreLegId = uiState.expandedScoreLegId === legId ? null : legId;
       renderBoardOnly();
+    },
+    onOpenLoadEditor(legId, focusField = 'openY') {
+      uiState.editingLoadsLegId = legId;
+      uiState.nextInlineFocus = { legId, field: focusField, posIndex: focusField === 'standbyPositions' ? '0' : null };
+      renderBoardOnly();
+      const target = boardEl.querySelector?.(
+        `[data-inline-leg="${legId}"][data-inline-field="${focusField}"]`
+      ) || boardEl.querySelector?.(`[data-inline-leg="${legId}"]`);
+      if (target && typeof target.select === 'function') {
+        target.select();
+      }
+    },
+    onCloseLoadEditor() {
+      if (!uiState.editingLoadsLegId) return;
+      uiState.editingLoadsLegId = null;
+      uiState.nextInlineFocus = null;
+      renderBoardOnly();
+    },
+    onQueueInlineFocus(nextFocus) {
+      uiState.nextInlineFocus = nextFocus || null;
     },
     onChangeFilter(filter) {
       uiState.boardFilter = filter;
@@ -685,6 +865,9 @@ function renderBoardOnly() {
       });
       const removed = before - trip.legs.length;
       if (removed <= 0) return;
+      if (slotCode && (uiState.boardFilter === `PLAN_${slotCode}` || (slotCode === 'A' && uiState.boardFilter === 'PRIMARY'))) {
+        uiState.boardFilter = 'ALL';
+      }
       if (trip.primaryBranch && !trip.legs.some((l) => l.branch === trip.primaryBranch)) {
         trip.primaryBranch = trip.legs[0]?.branch || '';
       }
@@ -742,79 +925,38 @@ function renderBoardOnly() {
       const trip = getActiveTrip();
       const leg = trip?.legs.find((l) => l.id === legId);
       if (!leg) return;
-
-      let changed = false;
-
-      if (['openJ', 'openW', 'openY', 'standby'].includes(field)) {
-        const parsed = normalizeNullableCount(rawValue);
-        if (leg[field] !== parsed) {
-          leg[field] = parsed;
-          changed = true;
-        }
-      } else if (field === 'standbyPosition') {
-        const parsed = normalizeStandbyPosition(rawValue);
-        const nextPositions = parsed !== null ? [parsed] : [];
-        const prevPositions = normalizeStandbyPositions(leg.standbyPositions, leg.standbyPosition);
-        if (leg.standbyPosition !== parsed || prevPositions.join(',') !== nextPositions.join(',')) {
-          leg.standbyPosition = parsed;
-          leg.standbyPositions = nextPositions;
-          changed = true;
-        }
-      } else if (field === 'standbyPositions') {
-        const nextPositions = normalizeStandbyPositions(rawValue);
-        const nextLegacy = syncLegacyStandbyPosition(nextPositions);
-        const prevPositions = normalizeStandbyPositions(leg.standbyPositions, leg.standbyPosition);
-        if (prevPositions.join(',') !== nextPositions.join(',') || leg.standbyPosition !== nextLegacy) {
-          leg.standbyPositions = nextPositions;
-          leg.standbyPosition = nextLegacy;
-          changed = true;
-        }
-      } else if (field === 'connectMin') {
-        const parsed = String(rawValue).trim() === '' ? null : Math.max(0, Number(rawValue));
-        if (leg.connectMin !== parsed) {
-          leg.connectMin = parsed;
-          changed = true;
-        }
-      } else if (field === 'flight') {
-        const clean = String(rawValue || '').trim().toUpperCase();
-        if (clean) {
-          const norm = normalizeFlightCode(clean);
-          const nextFlight = norm.display || clean;
-          if (leg.flight !== nextFlight) {
-            leg.flight = nextFlight;
-            if (norm.carrier) leg.carrier = norm.carrier;
-            leg.scheduleSource = 'manual';
-            leg.verifiedAt = null;
-            if (!state.learnedSchedules) state.learnedSchedules = {};
-            recordLearnedSchedule(state.learnedSchedules, leg);
-            changed = true;
-          }
-        }
-      } else if (field === 'aircraft') {
-        const nextAc = String(rawValue || '').trim().toUpperCase();
-        if (leg.aircraft !== nextAc) {
-          leg.aircraft = nextAc;
-          if (!state.learnedSchedules) state.learnedSchedules = {};
-          recordLearnedSchedule(state.learnedSchedules, leg);
-          changed = true;
-        }
-      } else if (field === 'priorityCode') {
-        if (leg.priorityCode !== rawValue) {
-          leg.priorityCode = rawValue;
-          leg.passType = getPriorityMeta(rawValue).label;
-          changed = true;
-        }
-      }
-
-      if (changed) {
+      if (applyLegInlineFieldUpdate(leg, field, rawValue)) {
         commitState({ rerender: 'board' });
       }
     },
-    onStepLegField(legId, field, delta) {
+    onStepLegField(legId, field, delta, posIndex = null) {
       const trip = getActiveTrip();
       const leg = trip?.legs.find((l) => l.id === legId);
       if (!leg) return;
-      leg[field] = Math.max(0, (Number(leg[field]) || 0) + delta);
+      uiState.editingLoadsLegId = legId;
+
+      if (field === 'standbyPosition') {
+        const cur = normalizeStandbyPosition(leg.standbyPosition);
+        const nextVal = cur === null ? (delta > 0 ? 1 : null) : (cur + delta < 1 ? null : cur + delta);
+        leg.standbyPosition = nextVal;
+        leg.standbyPositions = nextVal !== null ? [nextVal] : [];
+      } else if (field === 'standbyPositions' && posIndex !== null) {
+        const party = Math.max(1, Number(trip?.partySize) || 1);
+        const currentArr = normalizeStandbyPositions(leg.standbyPositions, leg.standbyPosition);
+        const slots = Array.from({ length: party }, (_, i) => currentArr[i] ?? null);
+        const cur = slots[posIndex];
+        slots[posIndex] = cur === null ? (delta > 0 ? 1 : null) : (cur + delta < 1 ? null : cur + delta);
+        const cleaned = normalizeStandbyPositions(slots);
+        leg.standbyPositions = cleaned;
+        leg.standbyPosition = syncLegacyStandbyPosition(cleaned);
+      } else if (['openJ', 'openW', 'openY', 'standby'].includes(field)) {
+        const cur = leg[field];
+        if (cur === null || cur === undefined) {
+          leg[field] = delta > 0 ? delta : 0;
+        } else {
+          leg[field] = Math.max(0, Number(cur) + delta);
+        }
+      }
       commitState({ rerender: 'board' });
     }
   });
@@ -840,12 +982,7 @@ function renderRiskOnly() {
 
   renderAirportRiskPanel(riskEl, state, activeTrip, feedRuntime, {
     onSelectBase(baseCode) {
-      if (state.homeBase === baseCode) return;
-      state.homeBase = baseCode;
-      if (activeTrip) activeTrip.homeBase = baseCode;
-      discoveryState.origin = baseCode;
-      commitState();
-      showToast(`Home base switched to ${baseCode}.`, 'go');
+      selectHomeBase(baseCode);
     },
     onCheckManualAirport(rawCode) {
       handleCheckManualAirport(rawCode);
@@ -857,8 +994,21 @@ function renderRiskOnly() {
       openFeedSettingsModal(feedConfig, feedRuntime, scheduleApiConfig.rapidApiKey || state.rapidApiKey || '');
     },
     onSetAirportRisk(code, riskLevel) {
+      const prev = state.airportStates[code] || {};
+      if (riskLevel === 'AUTO') {
+        const profile = getAirportProfile(code);
+        const autoRisk = prev.wx?.risk || prev.faa?.severity || profile.defaultRisk || 'LOW';
+        state.airportStates[code] = {
+          ...prev,
+          risk: autoRisk,
+          manualRiskOverride: null
+        };
+        commitState();
+        showToast(`${code} returned to live automatic WX/FAA risk (${autoRisk}).`, 'go');
+        return;
+      }
       state.airportStates[code] = {
-        ...(state.airportStates[code] || {}),
+        ...prev,
         risk: riskLevel,
         manualRiskOverride: riskLevel
       };
@@ -897,6 +1047,7 @@ function renderAll() {
 
   renderBoardOnly();
   renderRiskOnly();
+  renderOpsDrawer();
 
   if (uiState.drawerOpen) {
     renderDrawer();
@@ -935,26 +1086,111 @@ async function handleDiscoverRoutes({ origin, dest, depDate, carrierFilter }) {
   renderBuilderOnly();
 }
 
-function handleApplyDiscoveredRoutes(selectedIds = []) {
+function applyLegInlineFieldUpdate(leg, field, rawValue) {
+  if (!leg) return false;
+  let changed = false;
+
+  if (['openJ', 'openW', 'openY', 'standby'].includes(field)) {
+    const parsed = normalizeNullableCount(rawValue);
+    if (leg[field] !== parsed) {
+      leg[field] = parsed;
+      changed = true;
+    }
+  } else if (field === 'standbyPosition') {
+    const parsed = normalizeStandbyPosition(rawValue);
+    const nextPositions = parsed !== null ? [parsed] : [];
+    const prevPositions = normalizeStandbyPositions(leg.standbyPositions, leg.standbyPosition);
+    if (leg.standbyPosition !== parsed || prevPositions.join(',') !== nextPositions.join(',')) {
+      leg.standbyPosition = parsed;
+      leg.standbyPositions = nextPositions;
+      changed = true;
+    }
+  } else if (field === 'standbyPositions') {
+    const nextPositions = normalizeStandbyPositions(rawValue);
+    const nextLegacy = syncLegacyStandbyPosition(nextPositions);
+    const prevPositions = normalizeStandbyPositions(leg.standbyPositions, leg.standbyPosition);
+    if (prevPositions.join(',') !== nextPositions.join(',') || leg.standbyPosition !== nextLegacy) {
+      leg.standbyPositions = nextPositions;
+      leg.standbyPosition = nextLegacy;
+      changed = true;
+    }
+  } else if (field === 'connectMin') {
+    const parsed = String(rawValue).trim() === '' ? null : Math.max(0, Number(rawValue));
+    if (leg.connectMin !== parsed) {
+      leg.connectMin = parsed;
+      changed = true;
+    }
+  } else if (field === 'flight') {
+    const clean = String(rawValue || '').trim().toUpperCase();
+    if (clean) {
+      const norm = normalizeFlightCode(clean);
+      const nextFlight = norm.display || clean;
+      if (leg.flight !== nextFlight) {
+        leg.flight = nextFlight;
+        if (norm.carrier) leg.carrier = norm.carrier;
+        leg.scheduleSource = 'manual';
+        leg.verifiedAt = null;
+        if (!state.learnedSchedules) state.learnedSchedules = {};
+        recordLearnedSchedule(state.learnedSchedules, leg);
+        changed = true;
+      }
+    }
+  } else if (field === 'aircraft') {
+    const nextAc = String(rawValue || '').trim().toUpperCase();
+    if (leg.aircraft !== nextAc) {
+      leg.aircraft = nextAc;
+      if (!state.learnedSchedules) state.learnedSchedules = {};
+      recordLearnedSchedule(state.learnedSchedules, leg);
+      changed = true;
+    }
+  } else if (field === 'priorityCode') {
+    if (leg.priorityCode !== rawValue) {
+      leg.priorityCode = rawValue;
+      leg.passType = getPriorityMeta(rawValue).label;
+      changed = true;
+    }
+  }
+
+  return changed;
+}
+
+function handleApplyDiscoveredRoutes(selectedIds = [], { keepPlanA = false } = {}) {
   const trip = getActiveTrip();
   const res = discoveryState.result;
   if (!trip || !res?.ok) return;
 
+  const existingPlanALegs = (trip.legs || []).filter((l) => (l.planSlot || 'A') === 'A');
+  const shouldKeepPlanA = Boolean(keepPlanA && existingPlanALegs.length > 0);
+  const maxSlots = shouldKeepPlanA ? 3 : 4;
+
   const allOptions = [...(res.direct || []), ...(res.oneStops || [])];
   const selected = selectedIds.length
     ? allOptions.filter((o) => selectedIds.includes(o.id))
-    : allOptions.slice(0, 4);
+    : allOptions.slice(0, maxSlots);
 
   if (!selected.length) {
     showToast('Select at least one nonstop or 1-stop route option first.', 'caution');
     return;
   }
 
-  const { legs, primaryBranch } = buildPlanLegsFromDiscovery(selected, res.verifiedAt);
-  trip.legs = legs;
-  trip.primaryBranch = primaryBranch;
-  trip.startDate = res.depDate;
-  trip.date = res.depDate;
+  const { legs, primaryBranch, assignedSlots } = buildPlanLegsFromDiscovery(
+    selected,
+    res.verifiedAt,
+    { startSlotIndex: shouldKeepPlanA ? 1 : 0 }
+  );
+
+  if (shouldKeepPlanA) {
+    trip.legs = [...existingPlanALegs, ...legs];
+    if (!trip.primaryBranch) {
+      trip.primaryBranch = existingPlanALegs[0]?.branch || 'Plan A';
+    }
+  } else {
+    trip.legs = legs;
+    trip.primaryBranch = primaryBranch;
+    trip.startDate = res.depDate;
+    trip.date = res.depDate;
+  }
+
   if (!state.learnedSchedules) state.learnedSchedules = {};
   for (const leg of legs) {
     recordLearnedSchedule(state.learnedSchedules, leg);
@@ -964,7 +1200,12 @@ function handleApplyDiscoveredRoutes(selectedIds = []) {
   closeAutoBuildModal();
   commitState();
   switchMobilePanel('board');
-  showToast(`Loaded ${Math.min(4, selected.length)} route plan(s) into Plans A–D (enter Open/Stby counts in Load Table).`, 'go');
+  if (shouldKeepPlanA) {
+    const slotList = assignedSlots.map((s) => `Plan ${s}`).join(', ');
+    showToast(`Kept Plan A & loaded ${assignedSlots.length} backup route(s) into ${slotList}.`, 'go');
+  } else {
+    showToast(`Loaded ${Math.min(4, selected.length)} route plan(s) into Plans A–D (enter Open/Stby counts in Load Table).`, 'go');
+  }
 }
 
 async function handleVerifyManualLeg(legId) {
@@ -1395,6 +1636,7 @@ async function handleRefreshFeeds({ silent = false } = {}) {
   if (btn) btn.disabled = true;
   renderRipplePanel();
   renderRiskOnly();
+  if (uiState.opsDrawerOpen) renderOpsDrawer();
   if (!silent) showToast(`Fetching live FAA NAS + WX for ${allCodes.length} airports...`);
 
   // Fetch FAA NAS Status and AviationWeather.gov + Open-Meteo in parallel
@@ -1417,6 +1659,7 @@ async function handleRefreshFeeds({ silent = false } = {}) {
   if (!faaRes.ok && !wxRes.ok) {
     renderRipplePanel();
     renderRiskOnly();
+    if (uiState.opsDrawerOpen) renderOpsDrawer();
     if (!silent) showToast('Live feeds unavailable (offline or blocked). Manual risk controls remain active.', 'caution');
     return;
   }
@@ -1733,17 +1976,52 @@ function switchMobilePanel(panel) {
 function wireEvents() {
   wireModalClosers();
 
-  // ZED & Checklist Drawer Triggers
+  // ZED & Ops Settings Drawer Triggers
   document.getElementById('btn-open-zed-drawer')?.addEventListener('click', () => {
     setDrawerOpen(!uiState.drawerOpen);
   });
   document.getElementById('zed-drawer-backdrop')?.addEventListener('click', () => {
     setDrawerOpen(false);
   });
+  document.getElementById('btn-open-ops-drawer')?.addEventListener('click', () => {
+    setOpsDrawerOpen(!uiState.opsDrawerOpen);
+  });
+  document.getElementById('btn-close-ops-drawer')?.addEventListener('click', () => {
+    setOpsDrawerOpen(false);
+  });
+  document.getElementById('ops-drawer-backdrop')?.addEventListener('click', () => {
+    setOpsDrawerOpen(false);
+  });
+  document.querySelectorAll('[data-ops-base]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      selectHomeBase(btn.dataset.opsBase);
+    });
+  });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && uiState.drawerOpen) {
-      setDrawerOpen(false);
+    if (e.key === 'Escape') {
+      if (uiState.drawerOpen) setDrawerOpen(false);
+      if (uiState.opsDrawerOpen) setOpsDrawerOpen(false);
+      if (uiState.editingLoadsLegId) {
+        uiState.editingLoadsLegId = null;
+        renderBoardOnly();
+      }
     }
+  });
+
+  // Close inline Gate Load Quick-Edit Popover when clicking outside it
+  document.addEventListener('mousedown', (e) => {
+    if (!uiState.editingLoadsLegId) return;
+    if (e.target?.closest?.('[data-load-editor-zone]')) return;
+    const boardEl = document.getElementById('board-content');
+    const activePop = boardEl?.querySelector?.('[data-load-popover]');
+    if (activePop) {
+      activePop.querySelectorAll('[data-inline-leg]').forEach((inp) => {
+        inp.dispatchEvent(new Event('change'));
+      });
+    }
+    uiState.editingLoadsLegId = null;
+    uiState.nextInlineFocus = null;
+    renderBoardOnly();
   });
 
   // Global Smart Click Handler for ZED Ticketing Portal Pills & Unlisted Carrier Drawer Launch
@@ -1794,6 +2072,7 @@ function wireEvents() {
 
   // Live Feeds & Proxy Settings Modal
   document.getElementById('btn-feed-settings')?.addEventListener('click', () => {
+    setOpsDrawerOpen(false);
     openFeedSettingsModal(feedConfig, feedRuntime, scheduleApiConfig.rapidApiKey || state.rapidApiKey || '');
   });
 
@@ -1812,11 +2091,7 @@ function wireEvents() {
 
   // Auto-Build Routes Modal Trigger
   document.getElementById('btn-open-auto-build')?.addEventListener('click', () => {
-    const active = getActiveTrip();
-    if (!discoveryState.origin) discoveryState.origin = state.homeBase || 'SEA';
-    if (!discoveryState.depDate && active) {
-      discoveryState.depDate = normalizeDateISO(active.startDate || active.date);
-    }
+    syncDiscoveryFromActivePlanA();
     renderBuilderOnly();
     openAutoBuildModal();
   });
@@ -1862,8 +2137,36 @@ function wireEvents() {
     showToast(`Saved trip "${trip.name}".`, 'go');
   });
 
+  // Delete Active Trip inside Edit Trip Modal (2-tap safe confirmation)
+  const editTripDeleteBtn = document.getElementById('btn-edit-trip-delete');
+  if (editTripDeleteBtn) {
+    editTripDeleteBtn.addEventListener('click', () => {
+      const trip = getActiveTrip();
+      if (!trip) return;
+      if (editTripDeleteBtn.dataset.confirmArmed === '1') {
+        editTripDeleteBtn.dataset.confirmArmed = '0';
+        editTripDeleteBtn.classList.remove('is-armed');
+        editTripDeleteBtn.textContent = 'Delete Trip';
+        document.getElementById('modal-edit-trip')?.close();
+        deleteTripById(trip.id);
+        return;
+      }
+      editTripDeleteBtn.dataset.confirmArmed = '1';
+      editTripDeleteBtn.classList.add('is-armed');
+      editTripDeleteBtn.textContent = 'Confirm Delete?';
+      setTimeout(() => {
+        if (editTripDeleteBtn.dataset.confirmArmed === '1') {
+          editTripDeleteBtn.dataset.confirmArmed = '0';
+          editTripDeleteBtn.classList.remove('is-armed');
+          editTripDeleteBtn.textContent = 'Delete Trip';
+        }
+      }, 4000);
+    });
+  }
+
   // Schedule API & RapidAPI Settings Modal
   document.getElementById('btn-schedule-api')?.addEventListener('click', () => {
+    setOpsDrawerOpen(false);
     openScheduleApiModal(scheduleApiConfig, Object.keys(state.learnedSchedules || {}).length, state.zedPortalUrls);
   });
 
@@ -1953,6 +2256,7 @@ function wireEvents() {
   document.getElementById('active-trip-select')?.addEventListener('change', (e) => {
     state.activeTripId = e.target.value;
     uiState.boardView = 'table';
+    uiState.editingLoadsLegId = null;
     commitState({ markDirty: false });
   });
 
@@ -2508,6 +2812,7 @@ function wireEvents() {
     onSelectTrip(id) {
       state.activeTripId = id;
       uiState.boardView = 'table';
+      uiState.editingLoadsLegId = null;
       commitState({ markDirty: false });
     },
     onToggleTripStatus(id) {
@@ -2543,6 +2848,31 @@ function wireEvents() {
     },
     onDeleteTrip(id) {
       deleteTripById(id);
+    },
+    onUpdateTripLegLoad(tripId, legId, field, rawValue) {
+      const targetTrip = state.trips.find((t) => t.id === tripId);
+      const leg = targetTrip?.legs?.find((l) => l.id === legId);
+      if (!targetTrip || !leg) return;
+      if (applyLegInlineFieldUpdate(leg, field, rawValue)) {
+        const nowIso = new Date().toISOString();
+        targetTrip.updatedAt = nowIso;
+        targetTrip.branches = buildTripBranchesMap(targetTrip.legs || []);
+        commitState({ rerender: targetTrip.id === state.activeTripId ? 'board' : false });
+      }
+    },
+    onDeleteTripLeg(tripId, legId) {
+      const targetTrip = state.trips.find((t) => t.id === tripId);
+      if (!targetTrip || !Array.isArray(targetTrip.legs)) return;
+      const idx = targetTrip.legs.findIndex((l) => l.id === legId);
+      if (idx === -1) return;
+      const [removed] = targetTrip.legs.splice(idx, 1);
+      if (targetTrip.primaryBranch && !targetTrip.legs.some((l) => l.branch === targetTrip.primaryBranch)) {
+        targetTrip.primaryBranch = targetTrip.legs[0]?.branch || '';
+      }
+      targetTrip.updatedAt = new Date().toISOString();
+      targetTrip.branches = buildTripBranchesMap(targetTrip.legs);
+      commitState({ rerender: targetTrip.id === state.activeTripId });
+      showToast(`Removed ${removed?.flight || 'flight leg'} from "${targetTrip.name}".`, 'caution');
     }
   };
 
@@ -2607,7 +2937,17 @@ function wireEvents() {
   document.getElementById('btn-add-leg-top')?.addEventListener('click', () => openAddLeg());
 
   // Sync Controls
-  document.getElementById('btn-sync-status')?.addEventListener('click', () => openSyncModal(syncConfig));
+  document.getElementById('btn-sync-status')?.addEventListener('click', () => {
+    if (uiState.opsDrawerOpen) {
+      setOpsDrawerOpen(false);
+    } else {
+      setOpsDrawerOpen(true, { scrollToId: 'ops-sync-section' });
+    }
+  });
+  document.getElementById('btn-open-sync-modal')?.addEventListener('click', () => {
+    setOpsDrawerOpen(false);
+    openSyncModal(syncConfig);
+  });
   document.getElementById('btn-sync-push')?.addEventListener('click', () => handlePushSync());
   document.getElementById('btn-sync-pull')?.addEventListener('click', () => handlePullSync());
   document.getElementById('btn-modal-push')?.addEventListener('click', () => {
@@ -2775,6 +3115,7 @@ function wireEvents() {
     e.preventDefault();
     deferredInstallPrompt = e;
     document.getElementById('btn-install-pwa')?.classList.remove('hidden');
+    document.getElementById('ops-install-wrap')?.classList.remove('hidden');
   });
 
   document.getElementById('btn-install-pwa')?.addEventListener('click', async () => {
@@ -2783,6 +3124,7 @@ function wireEvents() {
     await deferredInstallPrompt.userChoice;
     deferredInstallPrompt = null;
     document.getElementById('btn-install-pwa')?.classList.add('hidden');
+    document.getElementById('ops-install-wrap')?.classList.add('hidden');
   });
 }
 

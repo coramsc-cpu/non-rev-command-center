@@ -4,39 +4,47 @@
   min-height: 100dvh;
 }
 
-/* ===== TOP STATUS BAR ===== */
+/* ===== QUIET TOP STATUS BAR ===== */
 .status-bar {
   position: sticky;
   top: 0;
   z-index: 40;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px 14px;
-  padding: 8px 16px;
+  gap: 12px 16px;
+  padding: 7px 16px;
   min-height: var(--status-bar-height);
-  background: rgba(9, 15, 28, 0.92);
+  background: rgba(11, 17, 29, 0.94);
   backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--border-default);
+  border-bottom: 1px solid var(--hairline-subtle);
+}
+
+.status-bar__left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex-shrink: 0;
 }
 
 .status-bar__brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   min-width: 0;
 }
 
 .brand-emblem {
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: 30px;
+  height: 30px;
   border-radius: var(--radius-sm);
-  background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(16, 185, 129, 0.18));
-  border: 1px solid var(--cyan-border);
-  color: var(--cyan);
+  background: var(--surface-2);
+  border: 1px solid var(--hairline-default);
+  color: var(--accent);
   flex-shrink: 0;
 }
 
@@ -47,94 +55,128 @@
 }
 
 .brand-title {
-  font-size: 13px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  color: var(--text-primary);
-}
-
-.brand-sub {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12.5px;
+  font-weight: 700;
   letter-spacing: 0.06em;
-  color: var(--cyan);
+  color: var(--text-primary);
+  white-space: nowrap;
 }
 
-/* Dual Clock */
+/* Compact Dual Aviation Clock */
 .clock-cluster {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  padding: 5px 12px;
+  gap: 7px;
+  padding: 4px 9px;
   border-radius: var(--radius-sm);
-  background: var(--bg-input);
-  border: 1px solid var(--border-subtle);
+  background: var(--surface-recessed);
+  border: 1px solid var(--hairline-subtle);
 }
 
 .clock-readout {
-  display: flex;
+  display: inline-flex;
   align-items: baseline;
-  gap: 6px;
+  gap: 4px;
 }
 
 .clock-label {
   font-family: var(--font-mono);
   font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  font-weight: 600;
+  letter-spacing: 0.05em;
   color: var(--text-muted);
-}
-
-.clock-readout--utc .clock-value {
-  color: var(--cyan);
-}
-
-.clock-readout--local .clock-value {
-  color: var(--text-primary);
 }
 
 .clock-value {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-secondary);
+}
+
+.clock-readout--utc .clock-value {
+  color: var(--text-primary);
 }
 
 .clock-divider {
   width: 1px;
-  height: 16px;
-  background: var(--border-default);
+  height: 12px;
+  background: var(--hairline-default);
 }
 
-/* Prominent Multi-Trip Switcher Bar */
+/* Center Trip Switcher Bar */
 .trip-bar {
   display: flex;
   align-items: center;
-  gap: 7px;
-  flex: 1 1 360px;
-  max-width: 560px;
-  flex-wrap: wrap;
+  gap: 8px;
+  flex: 1 1 340px;
+  max-width: 600px;
+  min-width: 0;
+}
+
+.trip-switcher-group {
+  display: flex;
+  align-items: center;
+  flex: 1 1 220px;
+  min-width: 0;
+  background: var(--surface-2);
+  border: 1px solid var(--border-interactive);
+  border-radius: var(--radius-sm);
+  padding-right: 4px;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.trip-switcher-group:focus-within {
+  border-color: var(--accent-border);
+  background: var(--surface-2-hover);
 }
 
 .trip-select {
-  flex: 1 1 180px;
-  min-width: 150px;
-  font-weight: 700;
-  border-color: var(--cyan-border);
+  flex: 1 1 auto;
+  min-width: 120px;
+  min-height: 34px;
+  padding: 4px 10px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
 }
 
-/* Sync Cluster */
+.trip-select:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.trip-select option {
+  background: var(--surface-1);
+  color: var(--text-primary);
+}
+
+.trip-date-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-recessed);
+  border: 1px solid var(--hairline-subtle);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Right Header Utility Cluster */
 .sync-cluster {
   display: flex;
   align-items: center;
-  gap: 8px;
-}
-
-.sync-actions {
-  display: flex;
-  align-items: center;
-  gap: 5px;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 /* ===== MOBILE NAVIGATION TABS ===== */
@@ -143,33 +185,33 @@
   position: sticky;
   top: var(--status-bar-height);
   z-index: 35;
-  background: var(--bg-panel);
-  border-bottom: 1px solid var(--border-default);
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--hairline-subtle);
   padding: 6px 10px;
   gap: 6px;
 }
 
 .mobile-nav__btn {
   flex: 1;
-  min-height: var(--touch-min);
+  min-height: 40px;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-input);
+  border: 1px solid var(--hairline-subtle);
+  background: var(--surface-recessed);
   color: var(--text-secondary);
   font-size: 12.5px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
+  font-weight: 600;
+  letter-spacing: 0.01em;
   transition: background 0.15s, border-color 0.15s, color 0.15s;
 }
 
 .mobile-nav__btn.is-active {
-  background: var(--cyan-dim);
-  border-color: var(--cyan-border);
-  color: var(--cyan);
+  background: var(--surface-3);
+  border-color: var(--hairline-default);
+  color: var(--text-primary);
 }
 
 .mobile-nav__nas-dot {
@@ -182,27 +224,25 @@
 
 .mobile-nav__nas-dot--MOD {
   background: var(--caution);
-  box-shadow: 0 0 6px rgba(245, 158, 11, 0.75);
 }
 
 .mobile-nav__nas-dot--HIGH {
   background: var(--nogo);
-  box-shadow: 0 0 8px rgba(244, 63, 94, 0.85);
 }
 
 /* ===== 2-PANEL COCKPIT GRID (MAIN ROUTE BOARD + RIGHT AIRPORT/WX PANEL) ===== */
 .cockpit-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
+  grid-template-columns: minmax(0, 1fr) 344px;
   gap: 12px;
-  padding: 12px 14px 18px;
+  padding: 10px 14px 16px;
   flex: 1;
   align-items: start;
 }
 
 .cockpit-panel {
-  background: var(--bg-panel);
-  border: 1px solid var(--border-subtle);
+  background: var(--surface-1);
+  border: 1px solid var(--hairline-subtle);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-panel);
   display: flex;
@@ -213,24 +253,13 @@
 
 .cockpit-panel--board,
 .standby-engine-panel {
-  background:
-    radial-gradient(ellipse at top center, rgba(56, 189, 248, 0.10), transparent 60%),
-    linear-gradient(180deg, rgba(17, 27, 48, 0.98) 0%, rgba(10, 16, 30, 0.99) 100%);
-  border: 1px solid rgba(56, 189, 248, 0.28);
-  box-shadow:
-    0 22px 55px rgba(0, 0, 0, 0.6),
-    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  background: var(--surface-1);
+  border: 1px solid var(--hairline-subtle);
 }
 
 .cockpit-panel--risk {
-  background: rgba(9, 14, 26, 0.85);
-  border-color: rgba(148, 163, 184, 0.12);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38);
-}
-
-.cockpit-panel--risk .panel-header {
-  background: rgba(9, 14, 26, 0.72);
-  border-bottom-color: rgba(148, 163, 184, 0.12);
+  background: var(--surface-1);
+  border-color: var(--hairline-subtle);
 }
 
 .panel-header {
@@ -238,73 +267,38 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 12px 14px;
-  background: linear-gradient(180deg, rgba(19, 29, 51, 0.9), rgba(11, 18, 32, 0.95));
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.panel-header--board {
-  flex-wrap: wrap;
-  background: linear-gradient(180deg, rgba(22, 36, 64, 0.92), rgba(13, 22, 40, 0.92));
-  border-bottom-color: rgba(56, 189, 248, 0.2);
+  padding: 12px 16px;
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--hairline-subtle);
 }
 
 .panel-title-row {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   flex-wrap: wrap;
-}
-
-.engine-live-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  background: rgba(16, 185, 129, 0.14);
-  border: 1px solid rgba(52, 211, 153, 0.42);
-  color: #6ee7b7;
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  white-space: nowrap;
-}
-
-.engine-live-pill__dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #10b981;
-  box-shadow: 0 0 8px rgba(16, 185, 129, 0.9);
-  animation: engine-pulse 2.2s ease-in-out infinite;
-}
-
-@keyframes engine-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.55; transform: scale(0.85); }
 }
 
 .panel-title {
   margin: 0;
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 0.09em;
-  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
 }
 
 .panel-subtitle {
   margin: 2px 0 0;
   font-size: 11.5px;
-  color: var(--text-secondary);
+  color: var(--text-muted);
 }
 
 .panel-body {
-  padding: 14px;
+  padding: 13px 14px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .board-header-controls {
@@ -314,11 +308,13 @@
   flex-wrap: wrap;
 }
 
-/* Wide desktop screens: independent scrolling panels for full-cockpit feel */
-@media (min-width: 1280px) {
+/* Wide Desktop (1440px+): Balanced ~70% Standby Engine / ~30% Airport & WX Rail */
+@media (min-width: 1440px) {
   .cockpit-grid {
-    grid-template-columns: minmax(0, 1fr) 340px;
-    height: calc(100dvh - var(--status-bar-height) - 46px);
+    grid-template-columns: minmax(0, 7fr) minmax(380px, 3fr);
+    gap: 14px;
+    padding: 12px 16px 16px;
+    height: calc(100dvh - var(--status-bar-height) - 39px);
     overflow: hidden;
   }
 
@@ -332,21 +328,47 @@
   }
 }
 
-/* Tablet / Medium Laptop (860px - 1279px): crisp 2-column split */
-@media (max-width: 1279px) and (min-width: 860px) {
+/* Laptop / Chromebook (1280px - 1439px): Fits Hero + 3–4 Flight Rows cleanly above 800px fold */
+@media (min-width: 1280px) and (max-width: 1439px) {
   .cockpit-grid {
-    grid-template-columns: minmax(0, 1fr) 310px;
+    grid-template-columns: minmax(0, 7.1fr) minmax(332px, 2.9fr);
+    gap: 12px;
+    padding: 10px 14px 12px;
+    height: calc(100dvh - var(--status-bar-height) - 39px);
+    overflow: hidden;
+  }
+
+  .cockpit-panel {
+    height: 100%;
+  }
+
+  .panel-body {
+    padding: 12px 13px;
+    gap: 10px;
+    overflow-y: auto;
+    flex: 1;
+  }
+}
+
+/* Tablet / Medium Laptop (860px - 1279px) */
+@media (max-width: 1279px) and (min-width: 860px) {
+  .status-bar {
+    flex-wrap: wrap;
+    padding: 8px 14px;
+  }
+
+  .cockpit-grid {
+    grid-template-columns: minmax(0, 1fr) 316px;
   }
 }
 
 /* Narrow / Mobile Viewports (< 860px) */
 @media (max-width: 859px) {
-  /* Put Standby Engine immediately at the top on mobile; tuck Hub Ripple Monitor below it
-     on the Standby Engine tab and surface it at the top when viewing Airports & WX. */
   .status-bar {
     order: 1;
-    padding: 7px 10px;
-    gap: 6px 8px;
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    gap: 7px 8px;
     min-height: 0;
     position: relative;
   }
@@ -360,36 +382,36 @@
   }
 
   .mobile-nav__btn {
-    min-height: 38px;
-    font-size: 12px;
+    min-height: var(--touch-min);
+    font-size: 12.5px;
   }
 
   .cockpit-grid {
     order: 3;
     display: block;
-    padding: 8px 8px 14px;
+    padding: 8px 8px 16px;
   }
 
   .hub-ripple-bar {
     order: 4;
-    border-top: 1px solid var(--border-subtle);
+    border-top: 1px solid var(--hairline-subtle);
     border-bottom: none;
   }
 
   .app-shell[data-mobile-panel="risk"] .hub-ripple-bar {
     order: 3;
     border-top: none;
-    border-bottom: 1px solid var(--border-subtle);
+    border-bottom: 1px solid var(--hairline-subtle);
   }
 
   .app-shell[data-mobile-panel="risk"] .cockpit-grid {
     order: 4;
   }
 
-  .status-bar__brand {
+  .status-bar__left {
     order: 1;
     flex: 1 1 auto;
-    gap: 7px;
+    gap: 8px;
   }
 
   .brand-emblem {
@@ -398,16 +420,12 @@
   }
 
   .brand-emblem svg {
-    width: 17px;
-    height: 17px;
-  }
-
-  .brand-sub {
-    display: none;
+    width: 16px;
+    height: 16px;
   }
 
   .brand-title {
-    font-size: 11px;
+    font-size: 11.5px;
     letter-spacing: 0.05em;
   }
 
@@ -422,63 +440,39 @@
     flex-shrink: 0;
   }
 
-  /* Compact header utility pills on Row 1 — zero extra row between All Trips and Standby Engine */
-  .sync-cluster #header-zed-badge,
-  .sync-cluster .sync-time,
-  .sync-cluster .sync-actions .btn-label {
+  .sync-cluster #header-zed-badge {
     display: none;
   }
 
-  .sync-cluster #btn-open-zed-drawer {
-    padding: 0 7px;
-    min-height: 32px;
-    gap: 3px;
-  }
-
-  .sync-cluster .sync-pill {
-    min-height: 32px;
-    padding: 3px 8px;
-    gap: 5px;
-  }
-
-  .sync-cluster .sync-state {
-    font-size: 9.5px;
-  }
-
-  .sync-cluster .sync-actions .btn {
-    min-height: 32px;
-    min-width: 32px;
-    padding: 0 7px;
-  }
-
-  /* Row 2: Clean single-line Trip Switcher (Dropdown + All Trips + New Trip) */
+  /* Row 2 on Mobile: Clean single-line Trip Switcher + Trips + New Trip */
   .trip-bar {
     order: 3;
     flex: 1 1 100%;
     max-width: none;
     flex-wrap: nowrap;
-    gap: 5px;
+    gap: 6px;
   }
 
-  .trip-bar #active-trip-status-pill,
-  .trip-bar #active-trip-date-pill,
-  .trip-bar #btn-delete-active-trip {
+  .trip-date-chip {
     display: none;
   }
 
-  .trip-bar .trip-select {
+  .trip-switcher-group {
     flex: 1 1 auto;
-    min-width: 0;
-    min-height: 38px;
-    font-size: 12.5px;
-    padding: 6px 8px;
+    padding-right: 0;
+  }
+
+  .trip-bar .trip-select {
+    min-height: var(--touch-min);
+    font-size: 13px;
+    padding: 6px 10px;
   }
 
   .trip-bar #btn-new-trip,
   .trip-bar #btn-trip-manager {
-    min-height: 38px;
-    padding: 0 9px;
-    font-size: 11.5px;
+    min-height: var(--touch-min);
+    padding: 0 11px;
+    font-size: 12px;
     flex-shrink: 0;
     white-space: nowrap;
   }
@@ -493,12 +487,8 @@
     display: flex;
   }
 
-  .panel-header--board {
-    padding: 9px 12px;
-  }
-
   .panel-body {
-    padding: 10px;
-    gap: 10px;
+    padding: 12px;
+    gap: 12px;
   }
 }

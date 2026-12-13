@@ -428,26 +428,26 @@ function renderConnectionConnector(prevLeg, leg, ev, airportStates) {
       <div class="stay-card" aria-label="Destination stay duration">
         <div class="stay-card__spine" aria-hidden="true"></div>
         <div class="stay-card__content">
-          <span class="mono"><strong>DESTINATION STAY:</strong> ${escapeHtml(conn.stayLabel || 'Return flight')}</span>
-          <span class="badge badge--cyan">ROUND-TRIP TURN</span>
+          <span class="mono"><strong>Destination Stay:</strong> ${escapeHtml(conn.stayLabel || 'Return flight')}</span>
+          <span class="quiet mono" style="font-size:10.5px;">ROUND-TRIP TURN</span>
         </div>
       </div>
     `;
   }
   const hub = (leg.origin || prevLeg?.dest || '').toUpperCase();
   const minLabel = conn.isIntl ? '2.5h Intl' : '90m Dom';
-  const durStr = conn.layoverMin !== null ? formatDuration(conn.layoverMin) : 'Set layover';
+  const durStr = conn.layoverMin !== null ? formatDuration(conn.layoverMin) : 'Unset';
   const hubFaa = airportStates?.[hub]?.faa;
   const hubCommercialFaa = getCommercialFaaEvents(hubFaa);
 
   let stateCls = 'conn-card--ok';
-  let statusBadge = `<span class="badge badge--go">BUFFER OK (${minLabel})</span>`;
+  let statusHtml = `<span class="quiet mono">Buffer OK (${minLabel} min)</span>`;
   if (conn.status === 'CRITICAL') {
     stateCls = 'conn-card--critical';
-    statusBadge = `<span class="badge badge--nogo">⚠ CRITICAL &lt; ${minLabel}</span>`;
+    statusHtml = `<span class="threat-pill threat-pill--nogo">Critical &lt; ${minLabel}</span>`;
   } else if (conn.status === 'WARN') {
     stateCls = 'conn-card--warn';
-    statusBadge = `<span class="badge badge--caution">⚡ TIGHT &lt; ${minLabel}</span>`;
+    statusHtml = `<span class="threat-pill threat-pill--caution">Tight &lt; ${minLabel}</span>`;
   }
 
   return `
@@ -455,26 +455,13 @@ function renderConnectionConnector(prevLeg, leg, ev, airportStates) {
       <div class="conn-card__spine" aria-hidden="true"></div>
       <div class="conn-card__content">
         <div class="conn-card__top">
-          <span class="mono"><strong>${escapeHtml(hub)} LAYOVER:</strong> ${escapeHtml(durStr)}</span>
-          ${statusBadge}
-          ${hubCommercialFaa.length ? `<span class="badge badge--${hubFaa.severity === 'HIGH' ? 'nogo' : 'caution'}">FAA ${escapeHtml(hubFaa.shortTag)}</span>` : ''}
-          <label class="conn-inline-edit" title="Adjust layover minutes">
-            <span class="muted">Min:</span>
-            <input
-              type="number"
-              min="0"
-              max="1440"
-              class="inline-num inline-num--xs"
-              value="${conn.layoverMin ?? ''}"
-              placeholder="min"
-              data-inline-leg="${leg.id}"
-              data-inline-field="connectMin"
-            />
-          </label>
+          <span class="mono"><strong>${escapeHtml(hub)} Layover:</strong> ${escapeHtml(durStr)}</span>
+          ${statusHtml}
+          ${hubCommercialFaa.length ? `<span class="threat-pill threat-pill--${hubFaa.severity === 'HIGH' ? 'nogo' : 'caution'}">FAA ${escapeHtml(hubFaa.shortTag)}</span>` : ''}
         </div>
         ${leg.terminalNote ? `
           <div class="conn-card__transfer">
-            <strong>Transfer / Terminal:</strong> ${escapeHtml(leg.terminalNote)}
+            <strong>Transfer:</strong> ${escapeHtml(leg.terminalNote)}
           </div>
         ` : ''}
       </div>
@@ -482,49 +469,279 @@ function renderConnectionConnector(prevLeg, leg, ev, airportStates) {
   `;
 }
 
-function renderPlanSlotBar(branches) {
-  const existingSlots = new Set(branches.map((b) => b.planSlot));
-  const missingSlots = PLAN_SLOTS.filter((s) => !existingSlots.has(s.code));
+const PLAN_SHORT_ROLES = {
+  A: 'Primary',
+  B: '',
+  C: '',
+  D: ''
+};
+
+function renderUnifiedPlanBar(branches, boardFilter = 'ALL', bestGoBranchName = null) {
+  const bySlot = new Map();
+  for (const b of branches) {
+    if (!bySlot.has(b.planSlot)) bySlot.set(b.planSlot, b);
+  }
 
   return `
-    <div class="plan-slot-bar" aria-label="Primary and fallback plan branches">
-      <div class="plan-slot-bar__left">
-        <span class="mono muted" style="font-size:11px;">PLANS (${branches.length}/4):</span>
+    <div class="plan-strip" role="navigation" aria-label="Route plans">
+      <div class="plan-strip__tabs">
         ${PLAN_SLOTS.map((slot) => {
-          const active = existingSlots.has(slot.code);
+          const branch = bySlot.get(slot.code);
+          if (!branch) {
+            return `
+              <button
+                type="button"
+                class="plan-tab plan-tab--ghost"
+                data-action="add-plan-slot"
+                data-slot="${escapeHtml(slot.code)}"
+                title="Add Plan ${escapeHtml(slot.code)}"
+              >
+                <span class="plan-tab__plus" aria-hidden="true">+</span>
+                <span>Plan ${escapeHtml(slot.code)}</span>
+              </button>
+            `;
+          }
+
+          const vCls = verdictClass(branch.verdict);
+          const isBest = Boolean(bestGoBranchName && branch.name === bestGoBranchName);
+          const filterKey = `PLAN_${slot.code}`;
+          const isSelected = boardFilter === filterKey || (slot.code === 'A' && boardFilter === 'PRIMARY');
+          const shortRole = PLAN_SHORT_ROLES[slot.code] || '';
+          const scoreTxt = branch.score !== null && branch.score !== undefined ? `${branch.score}%` : '';
+
           return `
-            <span class="plan-pill plan-pill--${slot.code} ${active ? 'plan-pill--active' : 'plan-pill--empty'}">
-              <span>PLAN ${slot.code} <small>${slot.roleLabel}</small></span>
-              ${active ? `
-                <button
-                  type="button"
-                  class="plan-pill__delete"
-                  data-action="delete-plan-slot"
-                  data-slot="${slot.code}"
-                  title="Delete Plan ${slot.code} (click twice to confirm)"
-                  aria-label="Delete Plan ${slot.code}"
-                >&times;</button>
-              ` : ''}
-            </span>
+            <div class="plan-tab plan-tab--active plan-tab--slot-${escapeHtml(slot.code)} plan-tab--${vCls} ${isSelected ? 'is-selected' : ''}">
+              <button
+                type="button"
+                class="plan-tab__select"
+                data-plan-tab="${escapeHtml(filterKey)}"
+                aria-pressed="${String(isSelected)}"
+                title="${isSelected ? `Showing Plan ${slot.code} only — click to show all plans` : `Focus Plan ${slot.code}${branch.path ? ` (${branch.path})` : ''}`}"
+              >
+                <span class="plan-tab__dot plan-tab__dot--${vCls}" aria-hidden="true"></span>
+                <span class="plan-tab__name">Plan ${escapeHtml(slot.code)}</span>
+                ${shortRole ? `<span class="plan-tab__role">· ${escapeHtml(shortRole)}</span>` : ''}
+                ${isBest ? '<span class="plan-tab__star" title="Strongest GO route" aria-label="Best path">★</span>' : ''}
+                ${scoreTxt ? `<span class="plan-tab__score mono">${escapeHtml(scoreTxt)}</span>` : ''}
+              </button>
+              <button
+                type="button"
+                class="plan-tab__close"
+                data-action="delete-plan-slot"
+                data-slot="${escapeHtml(slot.code)}"
+                title="Delete Plan ${escapeHtml(slot.code)} (click twice to confirm)"
+                aria-label="Delete Plan ${escapeHtml(slot.code)}"
+              >&times;</button>
+            </div>
           `;
         }).join('')}
       </div>
-      ${missingSlots.length ? `
-        <div class="plan-slot-bar__actions">
-          ${missingSlots.map((slot) => `
-            <button
-              type="button"
-              class="btn btn--subtle btn--sm"
-              data-action="add-plan-slot"
-              data-slot="${slot.code}"
-            >
-              + Plan ${slot.code} (${slot.roleLabel})
-            </button>
-          `).join('')}
-        </div>
-      ` : ''}
     </div>
   `;
+}
+
+export function buildHeroDisplayMeta(activeTrip, evaluation) {
+  const focusBranch = evaluation?.bestBranch || evaluation?.primaryBranch || evaluation?.branches?.[0] || null;
+  const primaryBranch = evaluation?.primaryBranch || evaluation?.branches?.[0] || null;
+  const displayBranch = primaryBranch || focusBranch;
+
+  let routeHeadline = activeTrip?.name || 'Untitled Non-Rev Trip';
+  let flightLabel = '';
+  let showCustomTitle = false;
+
+  if (displayBranch && displayBranch.legs.length > 0) {
+    const firstLeg = displayBranch.legs[0].leg;
+    const lastLeg = displayBranch.legs[displayBranch.legs.length - 1].leg;
+    const isRtTurn = activeTrip?.tripType === 'roundtrip' &&
+      displayBranch.legs.length >= 2 &&
+      firstLeg.origin &&
+      lastLeg.dest &&
+      firstLeg.origin.toUpperCase() === lastLeg.dest.toUpperCase();
+
+    routeHeadline = isRtTurn
+      ? `${firstLeg.origin.toUpperCase()} ⇄ ${(firstLeg.dest || '').toUpperCase()}`
+      : (displayBranch.path || `${firstLeg.origin} → ${firstLeg.dest}`);
+
+    const flights = displayBranch.legs.map((s) => s.leg.flight).filter(Boolean);
+    flightLabel = flights.slice(0, 3).join(' · ');
+
+    const cleanName = String(activeTrip?.name || '').trim();
+    if (
+      cleanName &&
+      !cleanName.includes(routeHeadline) &&
+      !(flights[0] && cleanName.includes(flights[0])) &&
+      !cleanName.startsWith('My Non-Rev Trip') &&
+      !cleanName.startsWith('Non-Rev Trip')
+    ) {
+      showCustomTitle = true;
+    }
+  }
+
+  return { routeHeadline, flightLabel, showCustomTitle };
+}
+
+export function buildHeroOperationalTakeaway(activeTrip, evaluation) {
+  if (!evaluation?.branches?.length) {
+    return 'No flights staged yet — run Auto-Build Routes or + Add Leg to build Plan A–D.';
+  }
+
+  const target = evaluation.bestBranch || evaluation.primaryBranch || evaluation.branches[0];
+  const bn = target?.bottleneck || evaluation.bottleneck || null;
+
+  if (!bn || !bn.eval || bn.eval.awaitingLoads || evaluation.overallVerdict === 'AWAITING') {
+    const planCount = evaluation.branches.length;
+    return `Enter open seats & standbys below to calculate live boarding margin (${planCount} plan${planCount === 1 ? '' : 's'} staged).`;
+  }
+
+  const { leg, eval: ev } = bn;
+  const party = Math.max(1, Number(activeTrip?.partySize) || 1);
+  const isBackupBest = target.planSlot !== 'A' && evaluation.primaryBranch && evaluation.primaryBranch.verdict !== 'GO';
+  const isMultiLeg = target.legs.length > 1;
+  const prefix = isBackupBest
+    ? `Best path via Plan ${target.planSlot} (${leg.flight}): `
+    : (isMultiLeg ? `Bottleneck ${leg.flight}: ` : '');
+
+  if (leg.status === 'CLEARED') {
+    return `${prefix}Cleared at gate — seat assigned on ${leg.flight}.`;
+  }
+  if (leg.status === 'CANCELED') {
+    return `${leg.flight} canceled — pivot immediately to backup plan.`;
+  }
+
+  const positions = Array.isArray(ev.standbyPositions) ? ev.standbyPositions : [];
+
+  if (party > 1 && positions.length > 1 && ev.groupStandby && ev.totalOpen !== null) {
+    const posLbl = formatStandbyPositionsLabel(positions);
+    if (ev.groupStandby.status === 'ALL_CLEAR') {
+      const buf = ev.groupStandby.buffer;
+      return `${prefix}Strong group margin: all ${positions.length} clear (${posLbl}) for ${ev.totalOpen} seats (+${buf} buffer)`;
+    }
+    if (ev.groupStandby.status === 'PARTIAL') {
+      return `${prefix}Split-party risk (${posLbl}): ${ev.groupStandby.clearedCount} of ${positions.length} clear ${ev.totalOpen} seats`;
+    }
+    return `${prefix}Seat deficit (${posLbl}): 0 of ${positions.length} clear ${ev.totalOpen} seats`;
+  }
+
+  if (positions.length === 1 && ev.totalOpen !== null && ev.cushion !== null) {
+    const pos = positions[0];
+    const totalListed = Math.max(pos, Number(ev.standby) || 0);
+    const buf = ev.cushion;
+    const lead = buf >= 5
+      ? 'Strong margin'
+      : buf >= 1
+        ? 'Tight margin'
+        : buf === 0
+          ? 'Exact cutoff'
+          : 'Seat deficit';
+    const bufTxt = buf > 0 ? `+${buf} buffer` : buf === 0 ? '0 buffer' : `${Math.abs(buf)} short`;
+    return `${prefix}${lead}: #${pos} of ${totalListed} for ${ev.totalOpen} seats (${bufTxt})`;
+  }
+
+  if (ev.totalOpen !== null && ev.standby !== null && ev.netMargin !== null) {
+    const margin = ev.netMargin;
+    const lead = margin >= 6
+      ? 'Strong margin'
+      : margin >= 1
+        ? 'Moderate margin'
+        : margin === 0
+          ? 'Exact cutoff'
+          : 'Over-listed';
+    const bufTxt = margin > 0 ? `+${margin} buffer` : margin === 0 ? '0 buffer' : `${Math.abs(margin)} short`;
+    const partyTxt = party > 1 ? ` + party of ${party}` : '';
+    const ratioTxt = ev.ratio !== null ? ` · ${ev.ratio.toFixed(2)}x` : '';
+    return `${prefix}${lead}: ${ev.totalOpen} seats for ${ev.standby} listed${partyTxt} (${bufTxt}${ratioTxt})`;
+  }
+
+  return evaluation.summary || 'Standby loads evaluated.';
+}
+
+export function evaluateHeroTopThreat(activeTrip, evaluation, airportStates = {}) {
+  const focusBranch = evaluation?.primaryBranch || evaluation?.bestBranch || evaluation?.branches?.[0] || null;
+  if (!focusBranch || !focusBranch.legs.length) {
+    return {
+      tone: 'clear',
+      headline: 'No active threats',
+      detail: 'Add flight legs to monitor WX & bottlenecks'
+    };
+  }
+
+  const severe = [];
+  const cautions = [];
+
+  for (const { leg, eval: ev } of focusBranch.legs) {
+    const orig = (leg.origin || '').toUpperCase();
+    const dest = (leg.dest || '').toUpperCase();
+    const depWin = evaluateWindowDisruption(orig, leg.dep, airportStates?.[orig], { depDate: leg.depDate });
+    const arrWin = evaluateWindowDisruption(dest, leg.arr, airportStates?.[dest], { depDate: leg.arrDate || leg.depDate });
+
+    if (leg.status === 'CANCELED') {
+      severe.push({ headline: `${leg.flight} canceled`, detail: `${orig}→${dest} scrubbed — use backup plan` });
+    }
+    if (ev.activeGroundStop) {
+      severe.push({ headline: `FAA Ground Stop / Closure`, detail: `${orig}→${dest} (${leg.flight}) impacted` });
+    }
+    if (depWin.horizon !== 'strategic' && depWin.risk === 'HIGH') {
+      severe.push({ headline: `${orig} ${depWin.shortTag || 'HIGH WX'}`, detail: depWin.summary || `${leg.flight} departure window` });
+    }
+    if (arrWin.horizon !== 'strategic' && arrWin.risk === 'HIGH') {
+      severe.push({ headline: `${dest} ${arrWin.shortTag || 'HIGH WX'}`, detail: arrWin.summary || `${leg.flight} arrival window` });
+    }
+    if (ev.connCheck?.status === 'CRITICAL') {
+      severe.push({ headline: `Critical layover at ${orig}`, detail: ev.connCheck.warning || `${leg.flight} misconnect risk` });
+    } else if (ev.connCheck?.status === 'WARN') {
+      cautions.push({ headline: `Tight layover at ${orig}`, detail: ev.connCheck.warning || `${leg.flight} connection watch` });
+    }
+
+    if (depWin.horizon !== 'strategic' && depWin.risk === 'MOD') {
+      cautions.push({ headline: `${orig} ${depWin.shortTag || 'WX Watch'}`, detail: `${leg.flight} departure weather watch` });
+    }
+    if (arrWin.horizon !== 'strategic' && arrWin.risk === 'MOD') {
+      cautions.push({ headline: `${dest} ${arrWin.shortTag || 'WX Watch'}`, detail: `${leg.flight} arrival weather watch` });
+    }
+    if (leg.isLastFlightOut) {
+      cautions.push({ headline: `Last Flight Out (${leg.flight})`, detail: `Overnight stranding risk at ${orig} if missed` });
+    }
+
+    for (const fl of ev.opsFlags || []) {
+      if (fl.tone === 'nogo') {
+        severe.push({ headline: `${fl.label} (${leg.flight})`, detail: fl.title || fl.label });
+      } else if (fl.tone === 'caution' && (ev.score === null || ev.score < 85)) {
+        cautions.push({ headline: `${fl.label} (${leg.flight})`, detail: fl.title || fl.label });
+      }
+    }
+  }
+
+  const bn = focusBranch.bottleneck || evaluation?.bottleneck || null;
+  if (bn && bn.eval && !bn.eval.awaitingLoads) {
+    if (bn.eval.verdict === 'NO-GO') {
+      severe.unshift({
+        headline: `Bottleneck: ${bn.leg.flight} (${bn.eval.score}%)`,
+        detail: `${bn.leg.origin}→${bn.leg.dest}${bn.eval.ratio !== null ? ` · Ratio ${bn.eval.ratio.toFixed(2)}x` : ''}`
+      });
+    } else if (bn.eval.verdict === 'MARGINAL') {
+      cautions.unshift({
+        headline: `Bottleneck: ${bn.leg.flight} (${bn.eval.score}%)`,
+        detail: `${bn.leg.origin}→${bn.leg.dest}${bn.eval.ratio !== null ? ` · Ratio ${bn.eval.ratio.toFixed(2)}x` : ''}`
+      });
+    }
+  }
+
+  if (severe.length > 0) {
+    return { tone: 'nogo', headline: severe[0].headline, detail: severe[0].detail };
+  }
+  if (cautions.length > 0) {
+    return { tone: 'caution', headline: cautions[0].headline, detail: cautions[0].detail };
+  }
+
+  const clearDetail = bn && focusBranch.legs.length > 1 && bn.eval?.score !== null
+    ? `Pacing leg: ${bn.leg.flight} (${bn.eval.score}%)`
+    : 'WX, schedule & connections nominal';
+
+  return {
+    tone: 'clear',
+    headline: 'No active threats',
+    detail: clearDetail
+  };
 }
 
 function renderWindowRiskStrip(leg, airportStates) {
@@ -560,23 +777,369 @@ function renderWindowRiskStrip(leg, airportStates) {
   `;
 }
 
-function renderTreeView(branches, trip, airportStates, activeBottleneckId, verifyingLegId = null, expandedScoreLegId = null, bestGoBranchName = null, zedCtx = {}) {
+function renderFlightVerificationIcon(leg, verifyingLegId = null) {
+  if (verifyingLegId && verifyingLegId === leg.id) {
+    return `<span class="verif-check verif-check--busy" title="Querying live AeroDataBox schedule…">⟳</span>`;
+  }
+  const src = leg.scheduleSource === 'aerodatabox' || leg.scheduleSource === 'cached'
+    ? leg.scheduleSource
+    : 'manual';
+  if (src !== 'manual') {
+    const ts = formatVerifiedTimestamp(leg.verifiedAt);
+    const tip = src === 'aerodatabox'
+      ? `Verified via AeroDataBox${ts ? ` on ${ts}` : ''}`
+      : `Matched from cached AeroDataBox schedule${ts ? ` (${ts})` : ''}`;
+    return `<span class="verif-check verif-check--ok" title="${escapeHtml(tip)}" aria-label="Schedule verified">✓</span>`;
+  }
+  return `<button type="button" class="verif-check verif-check--manual" data-action="verify-leg" data-leg-id="${escapeHtml(leg.id)}" title="Manually entered — click to verify schedule via AeroDataBox">Verify ↻</button>`;
+}
+
+function formatReadableWxTag(shortTag = '') {
+  const raw = String(shortTag || '').trim();
+  if (!raw || raw.toUpperCase() === 'OK') return 'OK';
+  const cleaned = raw.replace(/^FCST\s+/i, '');
+  if (/^(IFR|LIFR|MVFR|GDP|GS|FAA|VFR)$/i.test(cleaned)) return cleaned.toUpperCase();
+  if (/^(GUST|WIND|DLY)\b/i.test(cleaned)) {
+    const [head, ...rest] = cleaned.split(/\s+/);
+    const capHead = head.charAt(0).toUpperCase() + head.slice(1).toLowerCase();
+    return [capHead, ...rest].join(' ');
+  }
+  if (/^DE-ICE$/i.test(cleaned)) return 'De-Ice';
+  if (/^TS$/i.test(cleaned)) return 'T-Storms';
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1).toLowerCase();
+}
+
+export function renderQuietThreatCell(leg, ev, airportStates, { isReturnRow = false } = {}) {
+  const orig = (leg.origin || '').toUpperCase();
+  const dest = (leg.dest || '').toUpperCase();
+  const depWin = evaluateWindowDisruption(orig, leg.dep, airportStates?.[orig], { depDate: leg.depDate });
+  const arrWin = evaluateWindowDisruption(dest, leg.arr, airportStates?.[dest], { depDate: leg.arrDate || leg.depDate });
+
+  const threats = [];
+  if (depWin.horizon !== 'strategic') {
+    if (depWin.risk === 'HIGH' || depWin.risk === 'MOD') {
+      threats.push({
+        tone: depWin.risk === 'HIGH' ? 'nogo' : 'caution',
+        label: `${orig} ${formatReadableWxTag(depWin.shortTag)}`,
+        title: depWin.summary || `${orig} departure weather/FAA alert`
+      });
+    }
+    if (arrWin.risk === 'HIGH' || arrWin.risk === 'MOD') {
+      threats.push({
+        tone: arrWin.risk === 'HIGH' ? 'nogo' : 'caution',
+        label: `${dest} ${formatReadableWxTag(arrWin.shortTag)}`,
+        title: arrWin.summary || `${dest} arrival weather/FAA alert`
+      });
+    }
+  }
+
+  if (leg.isLastFlightOut) {
+    threats.push({
+      tone: 'nogo',
+      label: 'Last Out',
+      title: 'Last Flight Out — overnight stranding risk if missed'
+    });
+  }
+
+  if (!isReturnRow && (ev.connCheck.status === 'CRITICAL' || ev.connCheck.status === 'WARN')) {
+    threats.push({
+      tone: ev.connCheck.status === 'CRITICAL' ? 'nogo' : 'caution',
+      label: ev.connCheck.status === 'CRITICAL' ? 'Critical Conn' : 'Tight Conn',
+      title: ev.connCheck.warning || 'Tight connection buffer'
+    });
+  }
+
+  for (const fl of ev.opsFlags || []) {
+    if (fl.tone === 'nogo' || fl.tone === 'caution') {
+      threats.push({
+        tone: fl.tone,
+        label: fl.label,
+        title: fl.title || fl.label
+      });
+    }
+  }
+
+  const stayHtml = isReturnRow && ev.connCheck.stayLabel
+    ? `<span class="threat-quiet mono" title="Destination stay before return leg">${escapeHtml(ev.connCheck.stayLabel)}</span>`
+    : '';
+
+  if (threats.length === 0) {
+    const okLabel = depWin.horizon === 'strategic' ? 'OK · >14d' : 'OK';
+    const okTip = depWin.summary || 'No active weather, FAA, or connection threats';
+    return `
+      <div class="threat-cell">
+        ${stayHtml}
+        <span class="threat-quiet" title="${escapeHtml(okTip)}">${escapeHtml(okLabel)}</span>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="threat-cell">
+      ${stayHtml}
+      ${threats.slice(0, 3).map((t) => `
+        <span class="threat-pill threat-pill--${escapeHtml(t.tone)}" title="${escapeHtml(t.title)}">${escapeHtml(t.label)}</span>
+      `).join('')}
+    </div>
+  `;
+}
+
+export function buildSeatSafetyModel(leg, ev, partySize = 1) {
+  const party = Math.max(1, Number(partySize) || 1);
+  const positions = Array.isArray(ev?.standbyPositions)
+    ? ev.standbyPositions
+    : normalizeStandbyPositions(leg?.standbyPositions, leg?.standbyPosition);
+
+  const hasSeatInput = leg.openY !== null || leg.openJ !== null || leg.openW !== null;
+  const hasStbyInput = leg.standby !== null || positions.length > 0;
+  const hasAnyLoad = hasSeatInput || hasStbyInput;
+
+  const jVal = leg.openJ ?? 0;
+  const wVal = leg.openW ?? 0;
+  const yVal = leg.openY;
+  const totalOpen = ev?.totalOpen !== null && ev?.totalOpen !== undefined
+    ? ev.totalOpen
+    : (hasSeatInput ? jVal + wVal + (Number(yVal) || 0) : null);
+
+  const openHeadline = totalOpen !== null ? `${totalOpen} open` : '— open';
+  const cabinSub = hasSeatInput ? `J${jVal} W${wVal} Y${yVal ?? '—'}` : 'Enter J / W / Y';
+
+  let stbyHeadline = '— stby';
+  if (party > 1 && positions.length > 1) {
+    const pLbl = formatStandbyPositionsLabel(positions);
+    stbyHeadline = leg.standby !== null ? `${pLbl} / ${leg.standby}` : pLbl;
+  } else if (positions.length === 1) {
+    const pos = positions[0];
+    const listed = leg.standby !== null ? Math.max(pos, Number(leg.standby)) : null;
+    stbyHeadline = listed !== null ? `#${pos} / ${listed} stby` : `Pos #${pos}`;
+  } else if (leg.standby !== null) {
+    stbyHeadline = `${leg.standby} stby`;
+  }
+
+  const ratioShort = ev?.ratio !== null && ev?.ratio !== undefined
+    ? `${ev.ratio.toFixed(1)}x`
+    : '';
+
+  const effectiveBuffer = ev?.cushion !== null && ev?.cushion !== undefined
+    ? ev.cushion
+    : (ev?.netMargin !== null && ev?.netMargin !== undefined ? ev.netMargin : null);
+
+  const demandUsed = ev?.seatsNeeded !== null && ev?.seatsNeeded !== undefined
+    ? ev.seatsNeeded
+    : (leg.standby !== null ? Number(leg.standby) + party : 0);
+
+  let barTone = 'neutral';
+  let fillPct = 0;
+  let bufferText = 'Awaiting loads';
+
+  if (leg.status === 'CLEARED') {
+    barTone = 'go';
+    fillPct = 100;
+    bufferText = 'Seat cleared';
+  } else if (leg.status === 'CANCELED') {
+    barTone = 'nogo';
+    fillPct = 100;
+    bufferText = 'Canceled';
+  } else if (ev?.awaitingLoads) {
+    barTone = 'neutral';
+    fillPct = hasAnyLoad ? 24 : 0;
+    bufferText = leg.openY === null ? 'Add Main Y' : 'Add Standbys';
+  } else if (party > 1 && ev?.groupStandby?.status === 'PARTIAL') {
+    barTone = 'caution';
+    fillPct = Math.max(20, Math.min(84, Math.round((ev.groupStandby.clearedCount / party) * 100)));
+    bufferText = `${ev.groupStandby.clearedCount}/${party} clear`;
+  } else if (effectiveBuffer !== null) {
+    if (effectiveBuffer < 0) {
+      barTone = 'nogo';
+      fillPct = 100;
+      bufferText = `${Math.abs(effectiveBuffer)} short`;
+    } else if (effectiveBuffer === 0) {
+      barTone = 'caution';
+      fillPct = 12;
+      bufferText = '0 buffer';
+    } else {
+      barTone = (effectiveBuffer <= 2 || ev?.verdict === 'MARGINAL')
+        ? 'caution'
+        : (ev?.verdict === 'NO-GO' ? 'nogo' : 'go');
+      const safetyRatio = totalOpen > 0
+        ? Math.round(((totalOpen - Math.max(0, demandUsed - 1)) / totalOpen) * 100)
+        : 14;
+      fillPct = Math.max(16, Math.min(100, safetyRatio));
+      bufferText = `+${effectiveBuffer} buffer`;
+    }
+  }
+
+  return {
+    hasAnyLoad,
+    openHeadline,
+    cabinSub,
+    stbyHeadline,
+    bufferText,
+    ratioShort,
+    barTone,
+    fillPct
+  };
+}
+
+function renderStepperField({ legId, field, label, value, placeholder = '—', min = 0, max = 400, posIndex = null, primary = false }) {
+  const posAttr = posIndex !== null ? `data-pos-index="${posIndex}"` : '';
+  return `
+    <div class="qe-field ${primary ? 'qe-field--primary' : ''}">
+      <span class="qe-field__lbl mono">${escapeHtml(label)}</span>
+      <div class="qe-stepper">
+        <button
+          type="button"
+          class="qe-stepper__btn"
+          data-action="step-leg"
+          data-leg-id="${escapeHtml(legId)}"
+          data-field="${escapeHtml(field)}"
+          ${posAttr}
+          data-delta="-1"
+          tabindex="-1"
+          aria-label="Decrease ${escapeHtml(label)}"
+        >−</button>
+        <input
+          type="number"
+          min="${min}"
+          max="${max}"
+          step="1"
+          class="qe-stepper__input mono"
+          placeholder="${escapeHtml(placeholder)}"
+          value="${value ?? ''}"
+          data-inline-leg="${escapeHtml(legId)}"
+          data-inline-field="${escapeHtml(field)}"
+          ${posAttr}
+          aria-label="${escapeHtml(label)}"
+        />
+        <button
+          type="button"
+          class="qe-stepper__btn"
+          data-action="step-leg"
+          data-leg-id="${escapeHtml(legId)}"
+          data-field="${escapeHtml(field)}"
+          ${posAttr}
+          data-delta="1"
+          tabindex="-1"
+          aria-label="Increase ${escapeHtml(label)}"
+        >+</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderLoadQuickEditor(leg, ev, partySize = 1) {
+  const party = Math.max(1, Number(partySize) || 1);
+  const model = buildSeatSafetyModel(leg, ev, party);
+  const vCls = verdictClass(ev.verdict);
+  const legPositions = normalizeStandbyPositions(leg.standbyPositions, leg.standbyPosition);
+
+  return `
+    <div class="load-popover" data-load-editor-zone data-load-popover role="region" aria-label="Update gate loads for ${escapeHtml(leg.flight)}">
+      <div class="load-popover__head">
+        <div class="load-popover__title">
+          <strong class="mono">${escapeHtml(leg.flight)}</strong>
+          <span class="load-popover__live load-popover__live--${vCls} mono">
+            ${ev.score !== null && ev.score !== undefined ? `${escapeHtml(ev.verdict)} ${ev.score}% · ${escapeHtml(model.bufferText)}` : escapeHtml(model.bufferText)}
+          </span>
+        </div>
+        <button type="button" class="btn btn--xs btn--primary load-popover__done" data-action="close-load-editor">Done ✓</button>
+      </div>
+
+      <div class="load-popover__grid">
+        ${renderStepperField({ legId: leg.id, field: 'openY', label: 'Main Y', value: leg.openY, max: 400, primary: true })}
+        ${renderStepperField({ legId: leg.id, field: 'standby', label: 'Standbys', value: leg.standby, max: 200, primary: true })}
+        ${party <= 1
+          ? renderStepperField({ legId: leg.id, field: 'standbyPosition', label: 'My Pos', value: leg.standbyPosition, min: 1, max: 200 })
+          : ''
+        }
+        ${renderStepperField({ legId: leg.id, field: 'openJ', label: 'First / J', value: leg.openJ, max: 100 })}
+        ${renderStepperField({ legId: leg.id, field: 'openW', label: 'Prem W', value: leg.openW, max: 100 })}
+      </div>
+
+      ${party > 1 ? `
+        <div class="load-popover__group">
+          <span class="qe-field__lbl mono">Group Standby Positions (Party of ${party})</span>
+          <div class="load-popover__group-grid">
+            ${Array.from({ length: party }, (_, pIdx) => renderStepperField({
+              legId: leg.id,
+              field: 'standbyPositions',
+              label: `P${pIdx + 1}`,
+              value: legPositions[pIdx] ?? '',
+              min: 1,
+              max: 200,
+              posIndex: pIdx
+            })).join('')}
+          </div>
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
+export function renderSeatSafetyModule(leg, ev, partySize = 1, isEditing = false) {
+  if (isEditing) {
+    return renderLoadQuickEditor(leg, ev, partySize);
+  }
+
+  const model = buildSeatSafetyModel(leg, ev, partySize);
+
+  if (!model.hasAnyLoad && leg.status !== 'CLEARED' && leg.status !== 'CANCELED') {
+    return `
+      <div class="seat-safety-wrap" data-load-editor-zone>
+        <button
+          type="button"
+          class="seat-scan seat-scan--empty"
+          data-action="open-load-editor"
+          data-leg-id="${escapeHtml(leg.id)}"
+          title="Click to update open seats and listed standbys"
+        >
+          <span class="seat-scan__empty-lbl">Update loads</span>
+          <span class="seat-scan__pencil" aria-hidden="true">✎</span>
+        </button>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="seat-safety-wrap" data-load-editor-zone>
+      <button
+        type="button"
+        class="seat-scan seat-scan--${escapeHtml(model.barTone)}"
+        data-action="open-load-editor"
+        data-leg-id="${escapeHtml(leg.id)}"
+        title="Click to update gate loads (${escapeHtml(model.cabinSub)})"
+      >
+        <div class="seat-scan__top mono">
+          <span class="seat-scan__open">${escapeHtml(model.openHeadline)}</span>
+          <span class="seat-scan__stby">${escapeHtml(model.stbyHeadline)}</span>
+        </div>
+        <div class="seat-bar" aria-hidden="true">
+          <div class="seat-bar__fill seat-bar__fill--${escapeHtml(model.barTone)}" style="width:${model.fillPct}%;"></div>
+        </div>
+        <div class="seat-scan__sub mono">
+          <span class="seat-scan__cabins">${escapeHtml(model.cabinSub)}</span>
+          <span class="seat-scan__margin seat-scan__margin--${escapeHtml(model.barTone)}">
+            ${escapeHtml(model.bufferText)}${model.ratioShort ? `<span class="seat-scan__ratio"> · ${escapeHtml(model.ratioShort)}</span>` : ''}
+            <span class="seat-scan__pencil" aria-hidden="true">✎</span>
+          </span>
+        </div>
+      </button>
+    </div>
+  `;
+}
+
+function renderTreeView(branches, trip, airportStates, activeBottleneckId, verifyingLegId = null, expandedScoreLegId = null, bestGoBranchName = null, zedCtx = {}, editingLoadsLegId = null) {
   if (!branches.length) {
     return `
       <div class="empty-state">
         <p><strong>No route branches match the current filter.</strong></p>
-        <p class="muted">Switch filter to "All Plans" or add Plan A / B / C / D branches above.</p>
+        <p class="muted">Switch filter to "All" or add Plan A / B / C / D branches above.</p>
       </div>
     `;
   }
 
   return `
     <div class="route-tree">
-      <div class="tree-origin-bar">
-        <span>BASES: <strong>SEA</strong> (Primary) / <strong>PAE</strong> (Alt)</span>
-        <span>PARTY: <strong>${Number(trip.partySize) || 1}</strong> • MCT RULES: <strong>90m Dom</strong> / <strong>2.5h Intl</strong></span>
-      </div>
-
       ${branches.map((branch) => {
         const vCls = verdictClass(branch.verdict);
         const isPlanA = branch.planSlot === 'A';
@@ -585,24 +1148,21 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId, verif
           <article class="tree-branch tree-branch--plan-${escapeHtml(branch.planSlot)} ${isPlanA ? 'tree-branch--primary' : ''} ${isBestPath ? 'tree-branch--best-path' : ''}">
             <div class="tree-branch__header">
               <div class="tree-branch__left">
-                <span class="plan-tag plan-tag--${branch.planSlot}">PLAN ${branch.planSlot}</span>
-                ${isBestPath ? '<span class="best-path-pill" title="Highest-scoring GO route branch">★ BEST PATH</span>' : ''}
-                <span class="badge badge--${vCls}">${formatVerdictBadgeText(branch.verdict, branch.score)}</span>
-                <span class="tree-branch__name">${escapeHtml(branch.name)}</span>
-                ${branch.hasLastFlightOut ? '<span class="badge badge--caution" title="Contains Last Flight Out leg">LFO RISK</span>' : ''}
-                ${branch.connWarnings.length ? '<span class="badge badge--nogo" title="Connection below minimum buffer">TIGHT CONN</span>' : ''}
+                <span class="plan-label-clean ${isPlanA ? 'plan-label-clean--hero' : `plan-label-clean--${escapeHtml(branch.planSlot)}`}">Plan ${escapeHtml(branch.planSlot)}${isPlanA ? ' · Primary' : ''}${isBestPath ? ' <span class="plan-best-star" title="Strongest GO route">★</span>' : ''}</span>
+                <span class="verdict-chip verdict-chip--${vCls} mono">${escapeHtml(formatVerdictBadgeText(branch.verdict, branch.score))}</span>
+                <span class="tree-branch__path mono">${escapeHtml(branch.path || branch.name)}</span>
               </div>
               <div class="tree-branch__right">
                 ${!isPlanA ? `
-                  <button type="button" class="btn btn--ghost btn--sm" data-action="promote-plan-a" data-branch="${escapeHtml(branch.name)}">
-                    Promote to Plan A
+                  <button type="button" class="btn btn--ghost btn--xs" data-action="promote-plan-a" data-branch="${escapeHtml(branch.name)}">
+                    Make Plan A
                   </button>
                 ` : ''}
-                <button type="button" class="btn btn--subtle btn--sm" data-action="add-branch-leg" data-branch="${escapeHtml(branch.name)}" data-slot="${branch.planSlot}">
+                <button type="button" class="btn btn--subtle btn--xs" data-action="add-branch-leg" data-branch="${escapeHtml(branch.name)}" data-slot="${branch.planSlot}">
                   + Connect Leg
                 </button>
-                <button type="button" class="btn btn--danger-ghost btn--xs" data-action="delete-plan-slot" data-slot="${branch.planSlot}" data-branch="${escapeHtml(branch.name)}" title="Delete Plan ${branch.planSlot} (click twice to confirm)">
-                  Delete Plan ${branch.planSlot}
+                <button type="button" class="btn btn--ghost btn--xs" data-action="delete-plan-slot" data-slot="${branch.planSlot}" data-branch="${escapeHtml(branch.name)}" title="Delete Plan ${branch.planSlot} (click twice to confirm)">
+                  Delete
                 </button>
               </div>
             </div>
@@ -613,217 +1173,83 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId, verif
               ${branch.legs.map(({ leg, eval: ev }, idx) => {
                 const lCls = verdictClass(ev.verdict);
                 const prevLeg = idx > 0 ? branch.legs[idx - 1].leg : null;
-                const isBottleneck = leg.id === activeBottleneckId;
-                const marginSign = ev.netMargin === null ? '—' : (ev.netMargin >= 0 ? `+${ev.netMargin}` : `${ev.netMargin}`);
-                const ratioDisplay = ev.ratio !== null ? `Ratio ${ev.ratio.toFixed(2)}x (${marginSign})` : 'Ratio —';
+                const isBottleneck = leg.id === activeBottleneckId && branch.legs.length > 1;
+                const orig = (leg.origin || '').toUpperCase();
+                const dest = (leg.dest || '').toUpperCase();
+                const depDate = normalizeDateISO(leg.depDate);
+                const arrDate = normalizeDateISO(leg.arrDate);
+                const overnightTag = depDate && arrDate && arrDate !== depDate ? '<span class="tbl-day-tag">+1</span>' : '';
+                const isReturnLeg = ev.connCheck.status === 'RETURN';
+                const isEditingLoads = editingLoadsLegId === leg.id;
+                const isScoreOpen = expandedScoreLegId === leg.id && ev.score !== null && ev.score !== undefined;
+
                 return `
                   ${renderConnectionConnector(prevLeg, leg, ev, airportStates)}
-                  <div class="leg-card leg-card--calc leg-card--${lCls} ${isBottleneck ? 'leg-card--bottleneck' : ''}">
-                    <div class="leg-calc__header">
-                      <div class="leg-card__top">
-                        ${ev.score !== null && ev.score !== undefined
-                          ? `<button type="button" class="badge badge--${lCls} score-pill-btn ${expandedScoreLegId === leg.id ? 'is-open' : ''}" data-action="toggle-score-breakdown" data-leg-id="${escapeHtml(leg.id)}" title="${escapeHtml(formatScoreTooltip(ev))}" aria-expanded="${expandedScoreLegId === leg.id}">${formatVerdictBadgeText(ev.verdict, ev.score)} <span class="score-pill-btn__i" aria-hidden="true">ⓘ</span></button>`
-                          : `<span class="badge badge--${lCls}">${formatVerdictBadgeText(ev.verdict, ev.score)}</span>`
-                        }
-                        ${renderLegRoleBadge(leg, idx, trip.tripType)}
-                        <span class="leg-route-pair">${escapeHtml(leg.origin)} → ${escapeHtml(leg.dest)}</span>
-                        ${formatLegDateChip(leg, trip.date)}
-                        <span class="leg-times">${escapeHtml(leg.dep)}–${escapeHtml(leg.arr)}</span>
-                        ${renderVerificationPill(leg, verifyingLegId)}
-                        ${renderZedPortalPills(leg.flight || leg.carrier, {
-                          savedCarriers: zedCtx.savedCarriers,
-                          portalUrls: zedCtx.portalUrls,
-                          copyText: buildZedCopyRef(leg.flight, leg.origin, leg.dest, leg.depDate || trip.date),
-                          origin: leg.origin,
-                          planSlot: branch.planSlot,
-                          ownMetalOnFallbackOnly: true
-                        })}
-                        ${renderStandbyPosPill(leg, ev, trip.partySize)}
-                        <span class="ratio-pill" title="Seat-to-standby demand ratio">${ratioDisplay}</span>
-                        ${isBottleneck ? '<span class="badge badge--caution">BOTTLENECK</span>' : ''}
-                        ${leg.isLastFlightOut ? '<span class="badge badge--nogo">LAST FLIGHT OUT</span>' : ''}
-                        ${(ev.opsFlags || []).slice(0, 3).map((fl) => `<span class="ops-flag-pill ops-flag-pill--${escapeHtml(fl.tone || 'neutral')}" title="${escapeHtml(fl.title || fl.label)}">${escapeHtml(fl.label)}</span>`).join('')}
-                        ${leg.status !== 'SCHEDULED' ? `<span class="badge badge--neutral">${formatStatusLabel(leg.status)}</span>` : ''}
+                  <div class="leg-card leg-card--clean leg-card--${lCls} ${isBottleneck ? 'leg-card--bottleneck' : ''}">
+                    <div class="tree-leg-grid">
+                      <!-- Col A: Verdict & Flight / Ticketing -->
+                      <div class="tree-leg-flight">
+                        <div class="tree-leg-flight__top">
+                          <strong class="tbl-flight-num mono">${escapeHtml(leg.flight)}</strong>
+                          ${renderFlightVerificationIcon(leg, verifyingLegId)}
+                          ${ev.score !== null && ev.score !== undefined
+                            ? `<button type="button" class="verdict-chip verdict-chip--${lCls} score-pill-btn mono ${isScoreOpen ? 'is-open' : ''}" data-action="toggle-score-breakdown" data-leg-id="${escapeHtml(leg.id)}" title="${escapeHtml(formatScoreTooltip(ev))}" aria-expanded="${isScoreOpen}">${escapeHtml(ev.verdict)} ${ev.score}% <span class="score-pill-btn__i" aria-hidden="true">ⓘ</span></button>`
+                            : `<span class="verdict-chip verdict-chip--neutral mono">Awaiting</span>`
+                          }
+                          ${isBottleneck ? '<span class="quiet mono" style="font-size:10.5px;">· Pacing leg</span>' : ''}
+                        </div>
+                        <div class="tree-leg-flight__sub">
+                          ${leg.aircraft ? `<span class="flight-aircraft-plain">${escapeHtml(leg.aircraft)}</span>` : ''}
+                          <span class="quiet" style="font-size:11.5px;">${escapeHtml(leg.passType || '')}</span>
+                          ${renderZedPortalPills(leg.flight || leg.carrier, {
+                            savedCarriers: zedCtx.savedCarriers,
+                            portalUrls: zedCtx.portalUrls,
+                            copyText: buildZedCopyRef(leg.flight, orig, dest, depDate || trip.date),
+                            origin: orig,
+                            planSlot: branch.planSlot,
+                            ownMetalOnFallbackOnly: true,
+                            compact: true
+                          })}
+                        </div>
                       </div>
 
-                      <div class="btn-row">
+                      <!-- Col B: Route, Times & WX/FAA Threats -->
+                      <div class="tree-leg-route">
+                        <div class="tbl-route-pair mono">${escapeHtml(orig)} <span class="tbl-route-arrow">→</span> ${escapeHtml(dest)}</div>
+                        <div class="tbl-times mono">${escapeHtml(leg.dep)} – ${escapeHtml(leg.arr)}${overnightTag}</div>
+                        <div style="margin-top:4px;">
+                          ${renderQuietThreatCell(leg, ev, airportStates, { isReturnRow: isReturnLeg })}
+                        </div>
+                      </div>
+
+                      <!-- Col C: Visual Seat Safety & Quick Edit -->
+                      <div class="tree-leg-seats">
+                        ${renderSeatSafetyModule(leg, ev, trip.partySize, isEditingLoads)}
+                      </div>
+
+                      <!-- Col D: Quiet Row Actions -->
+                      <div class="tree-leg-actions">
                         <button
                           type="button"
-                          class="lfo-toggle ${leg.isLastFlightOut ? 'is-active' : ''}"
+                          class="btn btn--ghost btn--xs ${leg.isLastFlightOut ? 'is-lfo-on' : ''}"
                           data-action="toggle-lfo"
-                          data-leg-id="${leg.id}"
-                          title="Flag if this is the last flight of the day (stranding risk)"
-                        >
-                          ${leg.isLastFlightOut ? '⚠ Last Out: ON' : 'Last Out'}
-                        </button>
-                        <button type="button" class="btn btn--subtle btn--sm" data-action="edit-leg" data-leg-id="${leg.id}">
-                          Full Edit
+                          data-leg-id="${escapeHtml(leg.id)}"
+                          title="Toggle Last Flight Out stranding risk"
+                        >${leg.isLastFlightOut ? 'LFO On' : 'LFO'}</button>
+                        <button type="button" class="btn btn--subtle btn--xs" data-action="edit-leg" data-leg-id="${escapeHtml(leg.id)}">
+                          Edit
                         </button>
                       </div>
                     </div>
 
-                    <!-- EXPANDABLE CONFIDENCE SCORE BREAKDOWN -->
-                    ${expandedScoreLegId === leg.id ? renderLegScoreBreakdownCard(leg, ev, { branchFormula: branch.branchFormula }) : ''}
+                    ${isScoreOpen ? renderLegScoreBreakdownCard(leg, ev, { branchFormula: branch.branchFormula }) : ''}
 
-                    <!-- DEP / ARR WINDOW HUB DISRUPTION RISK -->
-                    ${renderWindowRiskStrip(leg, airportStates)}
-
-                    <!-- FAST INLINE STANDBY & ZED LOAD CALCULATOR -->
-                    <div class="inline-calc-grid" aria-label="Inline standby load calculator">
-                      <label class="calc-field">
-                        <span class="calc-field__lbl">Flight #</span>
-                        <input
-                          type="text"
-                          class="inline-input mono"
-                          value="${escapeHtml(leg.flight)}"
-                          data-inline-leg="${leg.id}"
-                          data-inline-field="flight"
-                          aria-label="Flight number"
-                        />
-                      </label>
-
-                      <label class="calc-field">
-                        <span class="calc-field__lbl">Aircraft</span>
-                        <input
-                          type="text"
-                          class="inline-input mono"
-                          value="${escapeHtml(leg.aircraft || '')}"
-                          placeholder="B789"
-                          data-inline-leg="${leg.id}"
-                          data-inline-field="aircraft"
-                          aria-label="Aircraft type"
-                        />
-                      </label>
-
-                      <label class="calc-field calc-field--num">
-                        <span class="calc-field__lbl">F/J Open</span>
-                        <input
-                          type="number"
-                          min="0"
-                          max="100"
-                          class="inline-num"
-                          value="${leg.openJ ?? ''}"
-                          placeholder="J"
-                          data-inline-leg="${leg.id}"
-                          data-inline-field="openJ"
-                          aria-label="First or Business open seats"
-                        />
-                      </label>
-
-                      <label class="calc-field calc-field--num">
-                        <span class="calc-field__lbl">Prem W</span>
-                        <input
-                          type="number"
-                          min="0"
-                          max="100"
-                          class="inline-num"
-                          value="${leg.openW ?? ''}"
-                          placeholder="W"
-                          data-inline-leg="${leg.id}"
-                          data-inline-field="openW"
-                          aria-label="Premium cabin open seats"
-                        />
-                      </label>
-
-                      <label class="calc-field calc-field--num">
-                        <span class="calc-field__lbl">Main Y</span>
-                        <input
-                          type="number"
-                          min="0"
-                          max="400"
-                          class="inline-num inline-num--main"
-                          value="${leg.openY ?? ''}"
-                          placeholder="Y"
-                          data-inline-leg="${leg.id}"
-                          data-inline-field="openY"
-                          aria-label="Main cabin open seats"
-                        />
-                      </label>
-
-                      <label class="calc-field calc-field--num">
-                        <span class="calc-field__lbl">Standbys</span>
-                        <input
-                          type="number"
-                          min="0"
-                          max="200"
-                          class="inline-num inline-num--sb"
-                          value="${leg.standby ?? ''}"
-                          placeholder="SB"
-                          data-inline-leg="${leg.id}"
-                          data-inline-field="standby"
-                          aria-label="Non-rev standbys listed"
-                        />
-                      </label>
-
-                      ${(Math.max(1, Number(trip.partySize) || 1) > 1) ? `
-                        <div class="calc-field calc-field--group-pos">
-                          <span class="calc-field__lbl">Group Stby Pos (${Math.max(1, Number(trip.partySize) || 1)})</span>
-                          <div class="inline-pos-slots">
-                            ${Array.from({ length: Math.max(1, Number(trip.partySize) || 1) }, (_, pIdx) => {
-                              const posArr = normalizeStandbyPositions(leg.standbyPositions, leg.standbyPosition);
-                              return `
-                                <label class="inline-pos-slot" title="Passenger ${pIdx + 1} standby list position">
-                                  <span class="inline-pos-slot__lbl">P${pIdx + 1}</span>
-                                  <input
-                                    type="number"
-                                    min="1"
-                                    step="1"
-                                    class="inline-num inline-num--pos inline-num--pos-slot"
-                                    value="${posArr[pIdx] ?? ''}"
-                                    placeholder="—"
-                                    data-inline-leg="${leg.id}"
-                                    data-inline-field="standbyPositions"
-                                    data-pos-index="${pIdx}"
-                                    aria-label="Passenger ${pIdx + 1} standby list position"
-                                  />
-                                </label>
-                              `;
-                            }).join('')}
-                          </div>
-                        </div>
-                      ` : `
-                        <label class="calc-field calc-field--num">
-                          <span class="calc-field__lbl">My Stby Pos</span>
-                          <input
-                            type="number"
-                            min="1"
-                            step="1"
-                            class="inline-num inline-num--pos"
-                            value="${leg.standbyPosition ?? ''}"
-                            placeholder="Optional"
-                            data-inline-leg="${leg.id}"
-                            data-inline-field="standbyPosition"
-                            aria-label="Current standby list position"
-                          />
-                        </label>
-                      `}
-
-                      <label class="calc-field calc-field--prio">
-                        <span class="calc-field__lbl">Priority / Boarding Code</span>
-                        <select
-                          class="inline-select"
-                          data-inline-leg="${leg.id}"
-                          data-inline-field="priorityCode"
-                          aria-label="Priority or boarding code"
-                        >
-                          ${PRIORITY_OPTIONS.map((opt) => `
-                            <option value="${opt.value}" ${leg.priorityCode === opt.value ? 'selected' : ''}>
-                              ${escapeHtml(opt.label)}
-                            </option>
-                          `).join('')}
-                        </select>
-                      </label>
-                    </div>
-
-                    <div class="leg-calc__footer">
-                      ${idx === 0 && leg.terminalNote ? `
-                        <div class="leg-terminal-tag">
-                          <strong>Terminal:</strong> ${escapeHtml(leg.terminalNote)}
-                        </div>
-                      ` : ''}
-                      ${ev.reasons.length ? `<div class="leg-reasons">${escapeHtml(ev.reasons.join(' • '))}</div>` : ''}
-                      ${leg.notes ? `<div class="leg-note">${escapeHtml(leg.notes)}</div>` : ''}
-                    </div>
+                    ${(idx === 0 && leg.terminalNote) || leg.notes ? `
+                      <div class="leg-calc__footer">
+                        ${idx === 0 && leg.terminalNote ? `<div class="leg-terminal-tag"><strong>Terminal:</strong> ${escapeHtml(leg.terminalNote)}</div>` : ''}
+                        ${leg.notes ? `<div class="leg-note">${escapeHtml(leg.notes)}</div>` : ''}
+                      </div>
+                    ` : ''}
                   </div>
                 `;
               }).join('')}
@@ -835,7 +1261,7 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId, verif
   `;
 }
 
-function renderTableView(branches, trip, airportStates, verifyingLegId = null, expandedScoreLegId = null, bestGoBranchName = null, zedCtx = {}) {
+function renderTableView(branches, trip, airportStates, verifyingLegId = null, expandedScoreLegId = null, bestGoBranchName = null, zedCtx = {}, editingLoadsLegId = null) {
   const rows = [];
   for (const branch of branches) {
     branch.legs.forEach((item, idx) => {
@@ -854,27 +1280,24 @@ function renderTableView(branches, trip, airportStates, verifyingLegId = null, e
 
   return `
     <div class="table-wrap table-wrap--strips">
-      <table class="load-table load-table--strips">
+      <table class="load-table load-table--strips load-table--scan">
         <thead>
           <tr>
-            <th>Plan / Verdict</th>
-            <th>Flight &amp; Type</th>
+            <th>Plan &amp; Verdict</th>
+            <th>Flight &amp; Ticketing</th>
             <th>Route &amp; Times</th>
-            <th>WX / FAA</th>
-            <th>Open (J / W / Y)</th>
             <th>
-              Stby / Pos /
+              Seat Safety
               <button
                 type="button"
                 class="th-ratio-trigger"
                 data-action="toggle-ratio-key"
-                title="Click to expand Ratio & Load Scoring Key"
+                title="Open Ratio &amp; Load Scoring Reference Key"
               >
-                <span>Ratio</span>
                 <span class="th-info-dot" aria-hidden="true">?</span>
               </button>
             </th>
-            <th>Flags</th>
+            <th>WX / FAA Threat</th>
             <th style="text-align:right;">Edit</th>
           </tr>
         </thead>
@@ -883,192 +1306,88 @@ function renderTableView(branches, trip, airportStates, verifyingLegId = null, e
             const vCls = verdictClass(ev.verdict);
             const orig = (leg.origin || '').toUpperCase();
             const dest = (leg.dest || '').toUpperCase();
-            const depWin = evaluateWindowDisruption(orig, leg.dep, airportStates?.[orig], { depDate: leg.depDate });
-            const arrWin = evaluateWindowDisruption(dest, leg.arr, airportStates?.[dest], { depDate: leg.arrDate || leg.depDate });
-            const ratioText = ev.ratio !== null ? `${ev.ratio.toFixed(2)}x` : '—';
             const depDate = normalizeDateISO(leg.depDate);
             const arrDate = normalizeDateISO(leg.arrDate);
-            const overnightTag = depDate && arrDate && arrDate !== depDate ? '<span class="tbl-day-tag">+1d</span>' : '';
-            const wxCls = (r) => (r === 'HIGH' ? 'nogo' : r === 'MOD' ? 'caution' : 'go');
-            const roleBadge = renderLegRoleBadge(leg, legIndexInBranch, trip?.tripType);
-            const isReturnRow = ev.connCheck.status === 'RETURN';
+            const overnightTag = depDate && arrDate && arrDate !== depDate ? '<span class="tbl-day-tag">+1</span>' : '';
+            const isReturnRow = ev.connCheck.status === 'RETURN' ||
+              leg?.legRole === 'return' ||
+              (trip?.tripType === 'roundtrip' && (legIndexInBranch > 0 || Number(leg?.seq) > 1));
             const isScoreExpanded = expandedScoreLegId === leg.id && ev.score !== null && ev.score !== undefined;
             const isBestPath = Boolean(bestGoBranchName && branch.name === bestGoBranchName);
+            const isEditingLoads = editingLoadsLegId === leg.id;
+
             return `
-              <tr class="flight-strip flight-strip--plan-${escapeHtml(branch.planSlot)} flight-strip--${vCls} ${isBestPath ? 'flight-strip--best-path' : ''}" data-leg-row="${leg.id}">
-                <td data-label="Plan / Verdict" class="flight-strip__plan-cell">
-                  <div class="tbl-verdict-cell">
-                    <div class="tbl-plan-row">
-                      <span class="plan-tag plan-tag--${branch.planSlot}">PLAN ${branch.planSlot}</span>
-                      ${isBestPath ? '<span class="best-path-pill" title="Highest-scoring GO route branch">★ BEST PATH</span>' : ''}
-                      ${roleBadge}
-                    </div>
+              <tr class="flight-strip flight-strip--plan-${escapeHtml(branch.planSlot)} flight-strip--${vCls} ${isBestPath ? 'flight-strip--best-path' : ''} ${isEditingLoads ? 'is-editing-loads' : ''}" data-leg-row="${escapeHtml(leg.id)}">
+                <!-- Col 1: Plan & Verdict -->
+                <td data-label="Plan & Verdict" class="flight-strip__plan-cell">
+                  <div class="scan-plan-col">
+                    <span class="plan-label-clean ${branch.planSlot === 'A' ? 'plan-label-clean--hero' : `plan-label-clean--${escapeHtml(branch.planSlot)}`}">
+                      Plan ${escapeHtml(branch.planSlot)}${isBestPath ? ' <span class="plan-best-star" title="Strongest GO route">★</span>' : ''}${isReturnRow ? ' <span class="plan-role-sub">· Return</span>' : ''}
+                    </span>
                     ${ev.score !== null && ev.score !== undefined
-                      ? `<button type="button" class="badge badge--${vCls} badge--glow-${vCls} score-pill-btn ${isScoreExpanded ? 'is-open' : ''}" data-action="toggle-score-breakdown" data-leg-id="${escapeHtml(leg.id)}" title="${escapeHtml(formatScoreTooltip(ev))}" aria-expanded="${isScoreExpanded}">${formatVerdictBadgeText(ev.verdict, ev.score)} <span class="score-pill-btn__i" aria-hidden="true">ⓘ</span></button>`
-                      : `<span class="badge badge--${vCls} badge--glow-${vCls}">${formatVerdictBadgeText(ev.verdict, ev.score)}</span>`
+                      ? `<button type="button" class="verdict-chip verdict-chip--${vCls} score-pill-btn mono ${isScoreExpanded ? 'is-open' : ''}" data-action="toggle-score-breakdown" data-leg-id="${escapeHtml(leg.id)}" title="${escapeHtml(formatScoreTooltip(ev))}" aria-expanded="${isScoreExpanded}">${escapeHtml(ev.verdict)} ${ev.score}% <span class="score-pill-btn__i" aria-hidden="true">ⓘ</span></button>`
+                      : `<span class="verdict-chip verdict-chip--neutral mono">Awaiting</span>`
                     }
                   </div>
                 </td>
-                <td data-label="Flight & Type" class="mono">
-                  <div class="tbl-flight-head">
-                    <strong class="tbl-flight-num">${escapeHtml(leg.flight)}</strong>
-                    ${leg.aircraft ? `<span class="tbl-aircraft-tag">${escapeHtml(leg.aircraft)}</span>` : ''}
-                  </div>
-                  <div class="tbl-verif-row">
-                    ${renderVerificationPill(leg, verifyingLegId)}
-                    ${renderZedPortalPills(leg.flight || leg.carrier, {
-                      savedCarriers: zedCtx.savedCarriers,
-                      portalUrls: zedCtx.portalUrls,
-                      copyText: buildZedCopyRef(leg.flight, orig, dest, depDate || trip?.date),
-                      origin: orig,
-                      planSlot: branch.planSlot,
-                      ownMetalOnFallbackOnly: true
-                    })}
+
+                <!-- Col 2: Flight & Ticketing -->
+                <td data-label="Flight & Ticketing">
+                  <div class="scan-flight-col">
+                    <div class="scan-flight-head">
+                      <strong class="tbl-flight-num mono">${escapeHtml(leg.flight)}</strong>
+                      ${renderFlightVerificationIcon(leg, verifyingLegId)}
+                    </div>
+                    ${leg.aircraft ? `<div class="flight-aircraft-plain">${escapeHtml(leg.aircraft)}</div>` : ''}
+                    <div class="scan-ticket-row">
+                      ${renderZedPortalPills(leg.flight || leg.carrier, {
+                        savedCarriers: zedCtx.savedCarriers,
+                        portalUrls: zedCtx.portalUrls,
+                        copyText: buildZedCopyRef(leg.flight, orig, dest, depDate || trip?.date),
+                        origin: orig,
+                        planSlot: branch.planSlot,
+                        ownMetalOnFallbackOnly: true,
+                        compact: true
+                      })}
+                    </div>
                   </div>
                 </td>
+
+                <!-- Col 3: Route & Times -->
                 <td data-label="Route & Times" class="mono">
                   <div class="tbl-route-pair">${escapeHtml(orig)} <span class="tbl-route-arrow">→</span> ${escapeHtml(dest)}</div>
-                  <div class="tbl-times">${escapeHtml(leg.dep)}–${escapeHtml(leg.arr)}${overnightTag}</div>
+                  <div class="tbl-times">${escapeHtml(leg.dep)} – ${escapeHtml(leg.arr)}${overnightTag}</div>
                 </td>
-                <td data-label="WX / FAA" class="mono">
-                  <div class="tbl-wx-chips">
-                    ${depWin.horizon === 'strategic' ? `
-                      <span class="tbl-wx-chip tbl-wx-chip--neutral" title="${escapeHtml(depWin.summary)}">Deferred (&gt;14d)</span>
-                    ` : depWin.horizon === 'extended' && depWin.risk === 'LOW' && arrWin.risk === 'LOW' ? `
-                      <span class="tbl-wx-chip tbl-wx-chip--go" title="${escapeHtml(depWin.summary)}">Forecast OK</span>
-                    ` : `
-                      <span class="tbl-wx-chip tbl-wx-chip--${wxCls(depWin.risk)}" title="${escapeHtml(depWin.summary)}">${escapeHtml(orig)} ${escapeHtml(depWin.shortTag)}</span>
-                      <span class="tbl-wx-chip tbl-wx-chip--${wxCls(arrWin.risk)}" title="${escapeHtml(arrWin.summary)}">${escapeHtml(dest)} ${escapeHtml(arrWin.shortTag)}</span>
-                    `}
-                  </div>
+
+                <!-- Col 4: Seat Safety (Visual Margin Bar + 1-Tap Inline Quick-Edit) -->
+                <td data-label="Seat Safety" class="flight-strip__seat-cell">
+                  ${renderSeatSafetyModule(leg, ev, trip?.partySize, isEditingLoads)}
                 </td>
-                <td data-label="Open (J / W / Y)">
-                  <div class="tbl-cabin-group" role="group" aria-label="Open seats J, W, Y for ${escapeHtml(leg.flight)}">
-                    <label class="tbl-pill-field" title="Open First / Business (J)">
-                      <span class="tbl-pill-field__lbl">J</span>
-                      <input
-                        type="number"
-                        min="0"
-                        max="100"
-                        class="tbl-num"
-                        placeholder="—"
-                        value="${leg.openJ ?? ''}"
-                        data-inline-leg="${leg.id}"
-                        data-inline-field="openJ"
-                        aria-label="Open J seats for ${escapeHtml(leg.flight)}"
-                      />
-                    </label>
-                    <label class="tbl-pill-field" title="Open Premium Economy (W)">
-                      <span class="tbl-pill-field__lbl">W</span>
-                      <input
-                        type="number"
-                        min="0"
-                        max="100"
-                        class="tbl-num"
-                        placeholder="—"
-                        value="${leg.openW ?? ''}"
-                        data-inline-leg="${leg.id}"
-                        data-inline-field="openW"
-                        aria-label="Open W seats for ${escapeHtml(leg.flight)}"
-                      />
-                    </label>
-                    <label class="tbl-pill-field tbl-pill-field--y" title="Open Main Cabin (Y)">
-                      <span class="tbl-pill-field__lbl">Y</span>
-                      <input
-                        type="number"
-                        min="0"
-                        max="400"
-                        class="tbl-num tbl-num--y"
-                        placeholder="—"
-                        value="${leg.openY ?? ''}"
-                        data-inline-leg="${leg.id}"
-                        data-inline-field="openY"
-                        aria-label="Open Y seats for ${escapeHtml(leg.flight)}"
-                      />
-                    </label>
-                  </div>
+
+                <!-- Col 5: WX / FAA Threat (Quiet when benign) -->
+                <td data-label="WX / FAA Threat">
+                  ${renderQuietThreatCell(leg, ev, airportStates, { isReturnRow })}
                 </td>
-                <td data-label="Stby / Pos / Ratio">
-                  <div class="tbl-stby-group">
-                    <label class="tbl-pill-field tbl-pill-field--sb" title="Total standbys listed (SB)">
-                      <span class="tbl-pill-field__lbl">SB</span>
-                      <input
-                        type="number"
-                        min="0"
-                        max="200"
-                        class="tbl-num tbl-num--sb"
-                        placeholder="—"
-                        value="${leg.standby ?? ''}"
-                        data-inline-leg="${leg.id}"
-                        data-inline-field="standby"
-                        aria-label="Standbys listed for ${escapeHtml(leg.flight)}"
-                      />
-                    </label>
-                    ${(() => {
-                      const party = Math.max(1, Number(trip?.partySize) || 1);
-                      if (party <= 1) {
-                        return `
-                          <label class="tbl-pill-field tbl-pill-field--pos" title="Optional current standby list position (Pos)">
-                            <span class="tbl-pill-field__lbl">Pos</span>
-                            <input
-                              type="number"
-                              min="1"
-                              step="1"
-                              class="tbl-num tbl-num--pos"
-                              placeholder="—"
-                              value="${leg.standbyPosition ?? ''}"
-                              data-inline-leg="${leg.id}"
-                              data-inline-field="standbyPosition"
-                              aria-label="My standby position for ${escapeHtml(leg.flight)}"
-                            />
-                          </label>
-                        `;
-                      }
-                      const legPositions = normalizeStandbyPositions(leg.standbyPositions, leg.standbyPosition);
-                      return `
-                        <div class="tbl-pos-group" role="group" aria-label="Group standby positions (Party of ${party}) for ${escapeHtml(leg.flight)}">
-                          ${Array.from({ length: party }, (_, pIdx) => `
-                            <label class="tbl-pill-field tbl-pill-field--pos tbl-pill-field--pos-slot" title="Passenger ${pIdx + 1} standby list position">
-                              <span class="tbl-pill-field__lbl">P${pIdx + 1}</span>
-                              <input
-                                type="number"
-                                min="1"
-                                step="1"
-                                class="tbl-num tbl-num--pos tbl-num--pos-slot"
-                                placeholder="—"
-                                value="${legPositions[pIdx] ?? ''}"
-                                data-inline-leg="${leg.id}"
-                                data-inline-field="standbyPositions"
-                                data-pos-index="${pIdx}"
-                                aria-label="P${pIdx + 1} standby position for ${escapeHtml(leg.flight)}"
-                              />
-                            </label>
-                          `).join('')}
-                        </div>
-                      `;
-                    })()}
-                    <span class="tbl-ratio-pill tbl-ratio-pill--${ratioColorClass(ev)}" title="Seat-to-standby demand ratio (colored strictly by ratio / gate position)">${ratioText}</span>
-                    ${renderStandbyPosPill(leg, ev, trip?.partySize)}
-                  </div>
-                </td>
-                <td data-label="Flags">
-                  <div class="tbl-flags-cell">
-                    ${isReturnRow && ev.connCheck.stayLabel ? `<span class="stay-chip" title="Destination stay before return leg">${escapeHtml(ev.connCheck.stayLabel)}</span>` : ''}
-                    ${leg.isLastFlightOut ? '<span class="badge badge--nogo">LFO</span>' : ''}
-                    ${!isReturnRow && (ev.connCheck.status === 'WARN' || ev.connCheck.status === 'CRITICAL') ? `<span class="badge badge--caution" title="${escapeHtml(ev.connCheck.warning || 'Tight connection buffer')}">TIGHT LAYOVER</span>` : ''}
-                    ${(ev.opsFlags || []).slice(0, 3).map((fl) => `<span class="ops-flag-pill ops-flag-pill--${escapeHtml(fl.tone || 'neutral')}" title="${escapeHtml(fl.title || fl.label)}">${escapeHtml(fl.label)}</span>`).join('')}
-                    ${!isReturnRow && !leg.isLastFlightOut && ev.connCheck.status !== 'WARN' && ev.connCheck.status !== 'CRITICAL' && !(ev.opsFlags && ev.opsFlags.length) ? '<span class="muted">—</span>' : ''}
-                  </div>
-                </td>
-                <td data-label="Actions" class="flight-strip__actions-cell">
-                  <div class="btn-row" style="justify-content:flex-end;">
-                    <button type="button" class="btn btn--subtle btn--xs" data-action="edit-leg" data-leg-id="${leg.id}">Edit</button>
+
+                <!-- Col 6: Actions -->
+                <td data-label="Edit" class="flight-strip__actions-cell">
+                  <div class="scan-actions">
+                    <button
+                      type="button"
+                      class="btn btn--ghost btn--xs btn--icon-compact"
+                      data-action="open-load-editor"
+                      data-leg-id="${escapeHtml(leg.id)}"
+                      data-load-editor-zone
+                      title="Update gate seat &amp; standby loads"
+                      aria-label="Update loads for ${escapeHtml(leg.flight)}"
+                    >✎</button>
+                    <button type="button" class="btn btn--subtle btn--xs" data-action="edit-leg" data-leg-id="${escapeHtml(leg.id)}">Edit</button>
                   </div>
                 </td>
               </tr>
               ${isScoreExpanded ? `
                 <tr class="score-breakdown-row">
-                  <td colspan="8">${renderLegScoreBreakdownCard(leg, ev, { branchFormula: branch.branchFormula })}</td>
+                  <td colspan="6">${renderLegScoreBreakdownCard(leg, ev, { branchFormula: branch.branchFormula })}</td>
                 </tr>
               ` : ''}
             `;
@@ -1080,32 +1399,30 @@ function renderTableView(branches, trip, airportStates, verifyingLegId = null, e
 }
 
 export function renderRouteBoard(container, state, activeTrip, uiState, handlers) {
-  const subtitleEl = document.getElementById('board-trip-subtitle');
   if (!activeTrip) {
     container.innerHTML = `<div class="empty-state">Select or create a trip plan to begin.</div>`;
     return;
-  }
-
-  if (subtitleEl) {
-    const stLabel = activeTrip.status === 'loose' ? 'LOOSE / WATCHLIST' : 'FIRM / LISTED';
-    const dLabel = normalizeDateISO(activeTrip.startDate || activeTrip.date) || 'Flexible Date';
-    const winPart = activeTrip.targetWindow ? ` (${activeTrip.targetWindow})` : '';
-    subtitleEl.textContent = `${stLabel} • ${dLabel}${winPart} • Party of ${activeTrip.partySize || 1}`;
   }
 
   const evaluation = evaluateTripBranches(activeTrip, state.airportStates, {
     savedCarriers: state.zedCarriers || []
   });
   const overallCls = verdictClass(evaluation.overallVerdict);
-  const bn = evaluation.bottleneck;
   const isLoose = activeTrip.status === 'loose';
   const typeMeta = getTripTypeMeta(activeTrip.tripType);
+  const depDateLabel = normalizeDateISO(activeTrip.startDate || activeTrip.date) || 'Flex Date';
+  const partyCount = Math.max(1, Number(activeTrip.partySize) || 1);
 
   let filteredBranches = evaluation.branches;
   if (uiState.boardFilter === 'GO') {
     filteredBranches = evaluation.branches.filter((b) => b.verdict === 'GO');
-  } else if (uiState.boardFilter === 'PRIMARY') {
+  } else if (uiState.boardFilter === 'PRIMARY' || uiState.boardFilter === 'PLAN_A') {
     filteredBranches = evaluation.branches.filter((b) => b.planSlot === 'A');
+  } else if (typeof uiState.boardFilter === 'string' && uiState.boardFilter.startsWith('PLAN_')) {
+    const targetSlot = uiState.boardFilter.slice(5);
+    if (evaluation.branches.some((b) => b.planSlot === targetSlot)) {
+      filteredBranches = evaluation.branches.filter((b) => b.planSlot === targetSlot);
+    }
   }
 
   const hasHeroScore = evaluation.overallScore !== null && evaluation.overallScore !== undefined;
@@ -1114,151 +1431,160 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
     ? evaluation.bestBranch.name
     : null;
 
+  const heroMeta = buildHeroDisplayMeta(activeTrip, evaluation);
+  const takeawayText = buildHeroOperationalTakeaway(activeTrip, evaluation);
+  const topThreat = evaluateHeroTopThreat(activeTrip, evaluation, state.airportStates);
+
+  const totalLegs = Array.isArray(activeTrip.legs) ? activeTrip.legs.length : 0;
+  const unverifiedCount = (activeTrip.legs || []).filter(
+    (l) => l.scheduleSource !== 'aerodatabox' && l.scheduleSource !== 'cached'
+  ).length;
+
   container.innerHTML = `
-    <div class="decision-banner decision-banner--${overallCls}" role="status" aria-live="polite">
-      ${hasHeroScore ? `
-        <button
-          type="button"
-          class="decision-lamp decision-lamp--${overallCls} decision-lamp--interactive ${uiState.heroBreakdownOpen ? 'is-open' : ''}"
-          data-action="toggle-hero-breakdown"
-          aria-expanded="${Boolean(uiState.heroBreakdownOpen)}"
-          title="Click to see exactly how this confidence percentage was calculated"
-        >
-          <span class="decision-lamp__verdict">${evaluation.overallVerdict}</span>
-          <span class="decision-lamp__score">${evaluation.overallScore}% CONF</span>
-          <span class="decision-lamp__why">${uiState.heroBreakdownOpen ? 'Hide ▲' : 'Why? ⓘ'}</span>
-        </button>
-      ` : `
-        <div class="decision-lamp decision-lamp--${overallCls}">
-          <span class="decision-lamp__verdict">${evaluation.overallVerdict === 'AWAITING' ? 'AWAITING' : evaluation.overallVerdict}</span>
-          <span class="decision-lamp__score">— LOADS</span>
+    <section class="hero-verdict hero-verdict--${overallCls}" role="status" aria-live="polite">
+      <!-- LEFT: VERDICT + CONFIDENCE % + WHY? -->
+      <div class="hero-verdict__left">
+        ${hasHeroScore ? `
+          <button
+            type="button"
+            class="hero-lamp hero-lamp--${overallCls} ${uiState.heroBreakdownOpen ? 'is-open' : ''}"
+            data-action="toggle-hero-breakdown"
+            aria-expanded="${Boolean(uiState.heroBreakdownOpen)}"
+            title="Click to inspect itemized confidence math"
+          >
+            <span class="hero-lamp__verdict">${escapeHtml(evaluation.overallVerdict)}</span>
+            <div class="hero-lamp__sub">
+              <span class="hero-lamp__score mono">${evaluation.overallScore}%</span>
+              <span class="hero-lamp__why">${uiState.heroBreakdownOpen ? 'Hide ▲' : 'Why? ⓘ'}</span>
+            </div>
+          </button>
+        ` : `
+          <div class="hero-lamp hero-lamp--neutral">
+            <span class="hero-lamp__verdict">${evaluation.overallVerdict === 'AWAITING' ? 'AWAITING' : escapeHtml(evaluation.overallVerdict)}</span>
+            <div class="hero-lamp__sub">
+              <span class="hero-lamp__score mono">LOADS</span>
+            </div>
+          </div>
+        `}
+      </div>
+
+      <!-- CENTER: ROUTE & PRIMARY FLIGHT + PLAIN-ENGLISH TAKEAWAY -->
+      <div class="hero-verdict__center">
+        <div class="hero-kicker-row">
+          <span class="hero-plan-a-badge mono">${evaluation.primaryBranch ? 'PLAN A · PRIMARY' : 'ACTIVE TRIP'}</span>
+          ${heroMeta.showCustomTitle ? `<span class="hero-eyebrow">${escapeHtml(activeTrip.name)}</span>` : ''}
         </div>
-      `}
-      <div>
-        <div class="decision-title-row">
-          <h3 class="decision-summary__title">${escapeHtml(activeTrip.name)}</h3>
-          <button
-            type="button"
-            class="trip-status-pill ${isLoose ? 'trip-status-pill--loose' : 'trip-status-pill--firm'}"
-            data-action="toggle-trip-status"
-            title="Click to toggle between Firm / Listed and Loosely Planned / Watchlist"
-          >
-            ${isLoose ? 'LOOSE / WATCHLIST ⇄' : 'FIRM / LISTED ⇄'}
-          </button>
-          <button
-            type="button"
-            class="trip-type-pill ${typeMeta.cls}"
-            data-action="cycle-trip-type"
-            title="Click to cycle Trip Structure (Direct 1-Way / Multi-Leg / Round-Trip)"
-          >
-            ${escapeHtml(typeMeta.label)}
-          </button>
-          ${renderTripVerificationBadge(activeTrip)}
-          <div class="hero-trip-actions">
+        <div class="hero-headline-row">
+          <h2 class="hero-route-title">
+            <span>${escapeHtml(heroMeta.routeHeadline)}</span>
+            ${heroMeta.flightLabel ? `<span class="hero-flight-id mono">${escapeHtml(heroMeta.flightLabel)}</span>` : ''}
+          </h2>
+          <div class="hero-headline-actions">
             <button
               type="button"
-              class="btn btn--danger-ghost btn--xs"
+              class="hero-edit-btn"
+              data-action="edit-active-trip"
+              title="Edit trip title, dates, party size, or strategy notes"
+            >Edit Trip</button>
+            <button
+              type="button"
+              class="hero-delete-btn"
               data-action="delete-active-trip"
               data-trip-id="${escapeHtml(activeTrip.id)}"
-              title="Delete this trip (click twice to confirm)"
-            >
-              Delete
-            </button>
+              title="Delete this trip / Plan A (click twice to confirm)"
+            >Delete</button>
           </div>
         </div>
-        <p class="decision-summary__meta">${escapeHtml(evaluation.summary)}</p>
+        <p class="hero-takeaway">${escapeHtml(takeawayText)}</p>
+        <div class="hero-meta-line">
+          <span class="mono">${escapeHtml(depDateLabel)}</span>
+          <span class="hero-meta-sep" aria-hidden="true">·</span>
+          <span>Party ${partyCount}</span>
+          <span class="hero-meta-sep" aria-hidden="true">·</span>
+          <button
+            type="button"
+            class="hero-meta-toggle ${isLoose ? 'is-loose' : ''}"
+            data-action="toggle-trip-status"
+            title="Toggle between Firm / Listed and Watchlist"
+          >${isLoose ? 'Watchlist ⇄' : 'Firm ⇄'}</button>
+          <span class="hero-meta-sep" aria-hidden="true">·</span>
+          <button
+            type="button"
+            class="hero-meta-toggle"
+            data-action="cycle-trip-type"
+            title="Cycle trip structure (Direct 1-Way / Multi-Leg / Round-Trip)"
+          >${escapeHtml(typeMeta.shortLabel || typeMeta.label)}</button>
+          ${totalLegs > 0 && unverifiedCount > 0 ? `
+            <span class="hero-meta-sep" aria-hidden="true">·</span>
+            <span class="hero-unverified-tag" title="${unverifiedCount} manually entered flight(s) — click MANUAL ENTRY in table to verify">${unverifiedCount} unverified</span>
+          ` : ''}
+        </div>
         ${activeTrip.notes ? `<div class="hero-trip-notes">${escapeHtml(activeTrip.notes)}</div>` : ''}
-        ${bn ? `
-          <div class="bottleneck-strip">
-            <span class="bottleneck-strip__label">
-              BOTTLENECK: ${escapeHtml(bn.leg.flight)} (${bn.eval.score !== null ? `${bn.eval.score}%` : '—'})${evaluation.primaryBranch && evaluation.primaryBranch.legs.length > 1 && evaluation.primaryBranch.score !== null ? ` • BRANCH: ${evaluation.primaryBranch.score}%` : ''}
-            </span>
-            <span class="mono">
-              ${escapeHtml(bn.leg.origin)}→${escapeHtml(bn.leg.dest)}
-              • Ratio ${bn.eval.ratio !== null ? `${bn.eval.ratio.toFixed(2)}x` : '—'}
-              ${bn.leg.isLastFlightOut ? '• ⚠ LAST FLIGHT OUT' : ''}
-            </span>
+      </div>
+
+      <!-- RIGHT: TOP THREAT / BOTTLENECK CALLOUT + COMPACT BRANCH COUNTS -->
+      <div class="hero-verdict__right">
+        <div class="hero-threat hero-threat--${escapeHtml(topThreat.tone)}">
+          <div class="hero-threat__head">
+            <span class="hero-threat__dot" aria-hidden="true"></span>
+            <span class="hero-threat__title">${escapeHtml(topThreat.headline)}</span>
           </div>
-        ` : ''}
-      </div>
-      <div class="decision-kpis">
-        <div class="kpi-box kpi-box--go">
-          <span class="kpi-box__val" style="color:var(--go-bright);">${evaluation.goCount}</span>
-          <span class="kpi-box__lbl">GO</span>
+          <div class="hero-threat__detail">${escapeHtml(topThreat.detail)}</div>
         </div>
-        <div class="kpi-box kpi-box--caution">
-          <span class="kpi-box__val" style="color:var(--caution-bright);">${evaluation.marginalCount}</span>
-          <span class="kpi-box__lbl">MARG</span>
-        </div>
-        <div class="kpi-box kpi-box--nogo">
-          <span class="kpi-box__val" style="color:var(--nogo-bright);">${evaluation.nogoCount}</span>
-          <span class="kpi-box__lbl">NO-GO</span>
+        <div class="hero-branch-counts mono" aria-label="Evaluated plan branch counts">
+          <span class="hero-count hero-count--go"><strong>${evaluation.goCount}</strong> GO</span>
+          <span class="hero-count-sep" aria-hidden="true">/</span>
+          <span class="hero-count hero-count--caution"><strong>${evaluation.marginalCount}</strong> MARG</span>
+          <span class="hero-count-sep" aria-hidden="true">/</span>
+          <span class="hero-count hero-count--nogo"><strong>${evaluation.nogoCount}</strong> NO-GO</span>
         </div>
       </div>
-    </div>
+    </section>
 
     ${heroBreakdownHtml}
 
-    ${renderPlanSlotBar(evaluation.branches)}
+    <div class="ops-control-deck">
+      ${renderUnifiedPlanBar(evaluation.branches, uiState.boardFilter, bestGoBranchName)}
 
-    <div class="board-toolbar board-toolbar--unified">
-      <div class="board-toolbar__primary">
-        <div class="segmented" role="group" aria-label="Board view mode">
-          <button id="view-mode-table" class="segmented__btn ${uiState.boardView === 'table' ? 'is-active' : ''}" type="button" data-view="table">Load Table</button>
-          <button id="view-mode-tree" class="segmented__btn ${uiState.boardView === 'tree' ? 'is-active' : ''}" type="button" data-view="tree">Route Tree</button>
+      <div class="board-toolbar" aria-label="View, build and filter controls">
+        <!-- CLUSTER 1: VIEW -->
+        <div class="toolbar-cluster" role="group" aria-label="Board view">
+          <div class="segmented">
+            <button id="view-mode-table" class="segmented__btn ${uiState.boardView === 'table' ? 'is-active' : ''}" type="button" data-view="table">Table</button>
+            <button id="view-mode-tree" class="segmented__btn ${uiState.boardView === 'tree' ? 'is-active' : ''}" type="button" data-view="tree">Tree</button>
+          </div>
         </div>
-        <button id="btn-add-leg-top" class="btn btn--sm btn--primary" type="button" data-action="add-leg-top">+ Add Leg</button>
-        <button id="btn-open-auto-build" class="btn btn--sm btn--autobuild" type="button" data-action="open-auto-build" title="Scan AeroDataBox for nonstop & 1-stop connecting routes (Origin → Dest)">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="11" cy="11" r="7"/>
-            <path d="M21 21l-4.35-4.35"/>
-          </svg>
-          <span>Auto-Build Routes</span>
-          <span id="autobuild-key-pill" class="autobuild-pill-tag ${uiState.hasRapidApiKey ? '' : 'autobuild-pill-tag--missing'}">${uiState.hasRapidApiKey ? 'ADB' : 'KEY'}</span>
-        </button>
-        <button id="btn-schedule-api" class="btn btn--ghost btn--xs btn--icon-compact" type="button" data-action="open-schedule-api" title="Configure AeroDataBox RapidAPI or fallback Schedule API key" aria-label="Schedule API settings">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="3"/>
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-          </svg>
-        </button>
-      </div>
-      <div class="board-toolbar__secondary">
-        <div class="chip-row" role="group" aria-label="Filter route branches">
-          <button type="button" class="filter-chip ${uiState.boardFilter === 'ALL' ? 'is-active' : ''}" data-filter="ALL">
-            All Plans (${evaluation.branches.length})
+
+        <!-- CLUSTER 2: BUILD -->
+        <div class="toolbar-cluster toolbar-cluster--build" role="group" aria-label="Build routes">
+          <button id="btn-open-auto-build" class="btn btn--sm btn--autobuild" type="button" data-action="open-auto-build" title="Scan AeroDataBox for nonstop &amp; 1-stop connecting routes (Origin → Dest)">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7"/>
+              <path d="M21 21l-4.35-4.35"/>
+            </svg>
+            <span>Auto-Build Routes</span>
+            <span id="autobuild-key-pill" class="autobuild-pill-tag ${uiState.hasRapidApiKey ? '' : 'autobuild-pill-tag--missing'}">${uiState.hasRapidApiKey ? 'ADB' : 'KEY'}</span>
           </button>
-          <button type="button" class="filter-chip ${uiState.boardFilter === 'GO' ? 'is-active' : ''}" data-filter="GO">
-            GO Only (${evaluation.goCount})
-          </button>
-          <button type="button" class="filter-chip ${uiState.boardFilter === 'PRIMARY' ? 'is-active' : ''}" data-filter="PRIMARY">
-            Plan A Only
-          </button>
+          <button id="btn-add-leg-top" class="btn btn--sm btn--subtle" type="button" data-action="add-leg-top">+ Add Leg</button>
         </div>
-        <div class="board-toolbar__right">
-          <button
-            type="button"
-            class="btn btn--subtle btn--sm ratio-key-trigger ${uiState.ratioKeyOpen ? 'is-active' : ''}"
-            data-action="toggle-ratio-key"
-            aria-expanded="${Boolean(uiState.ratioKeyOpen)}"
-            aria-controls="ratio-key-drawer"
-            title="Toggle Ratio & Load Scoring Key"
-          >
-            <span class="ratio-key-trigger__q" aria-hidden="true">?</span>
-            <span>Ratio Key</span>
-          </button>
-          <button type="button" class="btn btn--subtle btn--sm" data-action="open-zed-drawer">
-            ZED Partners
-          </button>
+
+        <!-- CLUSTER 3: FILTER -->
+        <div class="toolbar-cluster toolbar-cluster--filter" role="group" aria-label="Filter branches">
+          <div class="segmented">
+            <button type="button" class="segmented__btn ${uiState.boardFilter === 'ALL' ? 'is-active' : ''}" data-filter="ALL">
+              All (${evaluation.branches.length})
+            </button>
+            <button type="button" class="segmented__btn ${uiState.boardFilter === 'GO' ? 'is-active' : ''}" data-filter="GO">
+              GO Only (${evaluation.goCount})
+            </button>
+          </div>
         </div>
       </div>
     </div>
 
-    ${renderRatioKeyDrawer(Boolean(uiState.ratioKeyOpen))}
-
     ${uiState.boardView === 'table'
-      ? renderTableView(filteredBranches, activeTrip, state.airportStates, uiState.verifyingLegId || null, uiState.expandedScoreLegId || null, bestGoBranchName, { savedCarriers: state.zedCarriers || [], portalUrls: state.zedPortalUrls || null })
-      : renderTreeView(filteredBranches, activeTrip, state.airportStates, bn?.leg?.id || null, uiState.verifyingLegId || null, uiState.expandedScoreLegId || null, bestGoBranchName, { savedCarriers: state.zedCarriers || [], portalUrls: state.zedPortalUrls || null })
+      ? renderTableView(filteredBranches, activeTrip, state.airportStates, uiState.verifyingLegId || null, uiState.expandedScoreLegId || null, bestGoBranchName, { savedCarriers: state.zedCarriers || [], portalUrls: state.zedPortalUrls || null }, uiState.editingLoadsLegId || null)
+      : renderTreeView(filteredBranches, activeTrip, state.airportStates, evaluation.bottleneck?.leg?.id || null, uiState.verifyingLegId || null, uiState.expandedScoreLegId || null, bestGoBranchName, { savedCarriers: state.zedCarriers || [], portalUrls: state.zedPortalUrls || null }, uiState.editingLoadsLegId || null)
     }
   `;
 
@@ -1340,13 +1666,23 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
     btn.addEventListener('click', () => handlers.onChangeFilter(btn.dataset.filter));
   });
 
+  container.querySelectorAll('[data-plan-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetFilter = btn.dataset.planTab;
+      const isCurrentlyActive = uiState.boardFilter === targetFilter ||
+        (targetFilter === 'PLAN_A' && uiState.boardFilter === 'PRIMARY');
+      handlers.onChangeFilter(isCurrentlyActive ? 'ALL' : targetFilter);
+    });
+  });
+
   container.querySelectorAll('[data-action="add-plan-slot"]').forEach((btn) => {
     btn.addEventListener('click', () => handlers.onAddPlanSlot(btn.dataset.slot));
   });
 
   container.querySelectorAll('[data-action="delete-plan-slot"]').forEach((btn) => {
     const origLabel = btn.textContent;
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
       if (btn.dataset.confirmArmed === '1') {
         if (handlers.onDeletePlanSlot) {
           handlers.onDeletePlanSlot(btn.dataset.slot, btn.dataset.branch || '');
@@ -1354,7 +1690,9 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
         return;
       }
       btn.dataset.confirmArmed = '1';
-      btn.textContent = btn.classList.contains('plan-pill__delete') ? 'Del?' : `Confirm Del ${btn.dataset.slot}?`;
+      btn.textContent = (btn.classList.contains('plan-pill__delete') || btn.classList.contains('plan-tab__close'))
+        ? 'Del?'
+        : `Confirm Del ${btn.dataset.slot}?`;
       btn.classList.add('is-armed');
       setTimeout(() => {
         if (btn.dataset.confirmArmed === '1') {
@@ -1386,26 +1724,72 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
     btn.addEventListener('click', () => handlers.onToggleLastFlightOut(btn.dataset.legId));
   });
 
+  container.querySelectorAll('[data-action="open-load-editor"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (handlers.onOpenLoadEditor) handlers.onOpenLoadEditor(btn.dataset.legId);
+    });
+  });
+
+  container.querySelectorAll('[data-action="close-load-editor"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const pop = btn.closest('[data-load-popover]');
+      if (pop) {
+        pop.querySelectorAll('[data-inline-leg]').forEach((inp) => {
+          inp.dispatchEvent(new Event('change'));
+        });
+      }
+      if (handlers.onCloseLoadEditor) handlers.onCloseLoadEditor();
+    });
+  });
+
   container.querySelectorAll('[data-inline-leg]').forEach((input) => {
     const legId = input.dataset.inlineLeg;
     const field = input.dataset.inlineField;
-    const commitInline = () => {
+    const commitInline = (e) => {
+      const rel = e?.relatedTarget;
+      if (rel?.dataset?.inlineLeg && rel?.dataset?.inlineField && handlers.onQueueInlineFocus) {
+        handlers.onQueueInlineFocus({
+          legId: rel.dataset.inlineLeg,
+          field: rel.dataset.inlineField,
+          posIndex: rel.dataset.posIndex ?? null
+        });
+      }
       if (field === 'standbyPositions') {
         const slotInputs = [...container.querySelectorAll(
           `[data-inline-leg="${legId}"][data-inline-field="standbyPositions"]`
         )].sort((a, b) => (Number(a.dataset.posIndex) || 0) - (Number(b.dataset.posIndex) || 0));
-        handlers.onUpdateLegInline(legId, field, slotInputs.map((el) => el.value));
+        if (handlers.onUpdateLegInline) {
+          handlers.onUpdateLegInline(legId, field, slotInputs.map((el) => el.value));
+        }
         return;
       }
-      handlers.onUpdateLegInline(legId, field, input.value);
+      if (handlers.onUpdateLegInline) {
+        handlers.onUpdateLegInline(legId, field, input.value);
+      }
     };
     input.addEventListener('change', commitInline);
     input.addEventListener('blur', commitInline);
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        commitInline();
+        if (handlers.onCloseLoadEditor) handlers.onCloseLoadEditor();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        commitInline();
+        if (handlers.onCloseLoadEditor) handlers.onCloseLoadEditor();
+      }
+    });
   });
 
   container.querySelectorAll('[data-action="step-leg"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      handlers.onStepLegField(btn.dataset.legId, btn.dataset.field, Number(btn.dataset.delta) || 0);
+      const posIdx = btn.dataset.posIndex !== undefined && btn.dataset.posIndex !== ''
+        ? Number(btn.dataset.posIndex)
+        : null;
+      if (handlers.onStepLegField) {
+        handlers.onStepLegField(btn.dataset.legId, btn.dataset.field, Number(btn.dataset.delta) || 0, posIdx);
+      }
     });
   });
 }

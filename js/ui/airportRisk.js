@@ -27,10 +27,9 @@ export function getActiveTripAirports(state, activeTrip, focusedHub = null) {
     if (leg.dest) add(leg.dest);
   }
 
-  // 3. Home bases (primary first, alternate second)
+  // 3. Primary home base (only include alternate PAE/SEA when active in trip or selected as primary)
   const primaryBase = state?.homeBase === 'PAE' ? 'PAE' : 'SEA';
   add(primaryBase);
-  add(primaryBase === 'PAE' ? 'SEA' : 'PAE');
 
   // 4. Focused hub (e.g., clicked from Hub Ripple Monitor when not already shown)
   if (focusedHub) add(focusedHub);
@@ -69,22 +68,81 @@ export function getHubQuickStatus(code, state) {
   };
 }
 
+export function isNetworkHubDisrupted(hub) {
+  if (!hub || hub.risk === 'LOW') return false;
+  if (hub.hasFaa || hub.risk === 'HIGH') return true;
+  const tag = String(hub.tag || '').toUpperCase();
+  return /(IFR|LIFR|FOG|GUST|WIND|DE-ICE|ICING|TS|SNOW|FZ|GS|GDP|DLY|CLSD)/.test(tag);
+}
+
+function getOrderedTripRippleCodes(state, activeTrip) {
+  const ordered = [];
+  const add = (raw) => {
+    const clean = String(raw || '').trim().toUpperCase();
+    if (clean.length === 3 && !ordered.includes(clean)) ordered.push(clean);
+  };
+
+  const legs = Array.isArray(activeTrip?.legs) ? activeTrip.legs : [];
+  const primaryLegs = legs.filter((l) => (l.planSlot || 'A') === 'A');
+  const backupLegs = legs.filter((l) => (l.planSlot || 'A') !== 'A');
+
+  // 1. Primary Plan A origin, gateways, and destination
+  for (const leg of primaryLegs) {
+    add(leg.origin);
+    add(leg.dest);
+  }
+  // 2. Alternate gateways & backup co-terminals across Plans B–D
+  for (const leg of backupLegs) {
+    add(leg.origin);
+    add(leg.dest);
+  }
+
+  if (ordered.length === 0) {
+    add(state?.homeBase === 'PAE' ? 'PAE' : 'SEA');
+  }
+
+  return ordered;
+}
+
 /**
- * Render the at-a-glance Hub Ripple-Effect Status Strip covering:
- * SEA, PAE, SFO, LAX, ANC, PDX, YVR, DTW, HND, NRT
+ * Render the Trip-First Hub Ripple-Effect Status Strip:
+ * - Prioritizes active trip origin, destination, and alternate gateways first.
+ * - Surfaces non-trip network hubs ONLY when experiencing active disruption (IFR, FOG, GUST, GDP/GS, etc.).
+ * - Provides a clean "All Hubs (N) ▾" expander for the full network view.
  */
-export function renderHubRippleStrip(container, state, feedRuntime, handlers) {
-  const statuses = RIPPLE_HUBS.map((code) => getHubQuickStatus(code, state));
-  const meltdowns = statuses.filter((s) => s.risk === 'HIGH');
-  const elevated = statuses.filter((s) => s.risk === 'MOD');
+export function renderHubRippleStrip(container, state, feedRuntime, handlers = {}) {
+  const activeTrip = handlers.activeTrip ||
+    state?.trips?.find((t) => t.id === state.activeTripId) ||
+    state?.trips?.[0] ||
+    null;
+
+  const tripCodes = getOrderedTripRippleCodes(state, activeTrip);
+  const tripSet = new Set(tripCodes);
+
+  const tripStatuses = tripCodes.map((code) => ({
+    ...getHubQuickStatus(code, state),
+    isTripStation: true
+  }));
+
+  const nonTripCodes = RIPPLE_HUBS.filter((code) => !tripSet.has(code));
+  const nonTripStatuses = nonTripCodes.map((code) => ({
+    ...getHubQuickStatus(code, state),
+    isTripStation: false
+  }));
+
+  const disruptedNetwork = nonTripStatuses.filter((s) => isNetworkHubDisrupted(s));
+  const quietNetwork = nonTripStatuses.filter((s) => !isNetworkHubDisrupted(s));
+
+  const totalUniqueHubs = tripStatuses.length + nonTripStatuses.length;
+  const showAll = Boolean(feedRuntime.rippleShowAllHubs);
   const isMobileCollapsed = Boolean(feedRuntime.rippleMobileCollapsed);
 
-  let rippleBadge = `<span class="badge badge--go ripple-status-badge">NAS NOMINAL</span>`;
-  if (meltdowns.length > 0) {
-    rippleBadge = `<span class="badge badge--nogo ripple-status-badge">⚠ RIPPLE: ${meltdowns.map((m) => m.code).join(', ')}</span>`;
-  } else if (elevated.length > 0) {
-    rippleBadge = `<span class="badge badge--caution ripple-status-badge">WATCH: ${elevated.map((m) => m.code).join(', ')}</span>`;
-  }
+  const allRelevantAlerts = [
+    ...tripStatuses.filter((s) => s.risk !== 'LOW'),
+    ...disruptedNetwork
+  ];
+  const meltdowns = allRelevantAlerts.filter((s) => s.risk === 'HIGH');
+  const elevated = allRelevantAlerts.filter((s) => s.risk === 'MOD');
 
   const nasDot = typeof document !== 'undefined' ? document.getElementById('mobile-nav-nas-dot') : null;
   if (nasDot) {
@@ -94,32 +152,64 @@ export function renderHubRippleStrip(container, state, feedRuntime, handlers) {
 
   container.classList.toggle('is-mobile-collapsed', isMobileCollapsed);
 
+  const renderPill = (hub) => {
+    const isDisrupted = hub.risk === 'HIGH' || (hub.risk === 'MOD' && (hub.isTripStation || isNetworkHubDisrupted(hub)));
+    const toneCls = hub.risk === 'HIGH'
+      ? 'ripple-pill--HIGH'
+      : isDisrupted
+        ? 'ripple-pill--MOD'
+        : 'ripple-pill--LOW';
+    return `
+      <button
+        type="button"
+        class="ripple-pill ${toneCls} ${hub.isTripStation ? 'ripple-pill--trip' : 'ripple-pill--net'}"
+        data-ripple-hub="${escapeHtml(hub.code)}"
+        title="${escapeHtml(hub.tooltip)}"
+      >
+        <span class="ripple-dot ripple-dot--${isDisrupted ? hub.risk : 'LOW'}" aria-hidden="true"></span>
+        <span class="ripple-code">${escapeHtml(hub.code)}</span>
+        <span class="ripple-tag">${escapeHtml(hub.tag)}</span>
+      </button>
+    `;
+  };
+
+  const visibleNetwork = showAll ? [...disruptedNetwork, ...quietNetwork] : disruptedNetwork;
+  const mobileAlertSummary = meltdowns.length > 0
+    ? `<span class="ripple-mobile-summary ripple-mobile-summary--HIGH mono">${escapeHtml(meltdowns.slice(0, 2).map((m) => `${m.code} ${m.tag}`).join(' · '))}</span>`
+    : elevated.length > 0
+      ? `<span class="ripple-mobile-summary ripple-mobile-summary--MOD mono">${escapeHtml(elevated.slice(0, 2).map((m) => `${m.code} ${m.tag}`).join(' · '))}</span>`
+      : `<span class="ripple-mobile-summary ripple-mobile-summary--LOW mono">● Clear</span>`;
+
   container.innerHTML = `
     <div class="ripple-bar__meta">
-      <span class="ripple-bar__title">HUB RIPPLE MONITOR</span>
-      ${rippleBadge}
+      <span class="ripple-bar__title">TRIP &amp; NAS</span>
+      ${mobileAlertSummary}
     </div>
-    <div class="ripple-pills" role="list" aria-label="Major West Coast and partner hub statuses">
-      ${statuses.map((hub) => `
+    <div class="ripple-pills" role="list" aria-label="Trip stations and active network hub disruptions">
+      ${tripStatuses.map(renderPill).join('')}
+      ${visibleNetwork.length > 0 ? `
+        <span class="ripple-divider" aria-hidden="true"></span>
+        <span class="ripple-group-lbl mono">${showAll ? 'NETWORK' : 'NAS ALERTS'}</span>
+        ${visibleNetwork.map(renderPill).join('')}
+      ` : ''}
+      ${quietNetwork.length > 0 ? `
         <button
           type="button"
-          class="ripple-pill ripple-pill--${hub.risk}"
-          data-ripple-hub="${hub.code}"
-          title="${escapeHtml(hub.tooltip)}"
+          class="ripple-expand-btn mono ${showAll ? 'is-expanded' : ''}"
+          data-action="toggle-all-ripple-hubs"
+          aria-expanded="${String(showAll)}"
+          title="${showAll ? 'Hide nominal non-trip network hubs' : `Show all ${totalUniqueHubs} monitored hubs including nominal stations`}"
         >
-          <span class="ripple-dot ripple-dot--${hub.risk}" aria-hidden="true"></span>
-          <span class="ripple-code">${hub.code}</span>
-          <span class="ripple-tag">${escapeHtml(hub.tag)}</span>
+          ${showAll ? `Hide Nominal ▴` : `All Hubs (${totalUniqueHubs}) ▾`}
         </button>
-      `).join('')}
+      ` : ''}
     </div>
     <div class="ripple-bar__right">
       <span class="ripple-bar__ts muted mono">
-        ${feedRuntime.loading ? 'Updating...' : feedRuntime.lastFetchedAt ? `WX ${formatSyncTimestamp(feedRuntime.lastFetchedAt)}` : 'Tap Refresh'}
+        ${feedRuntime.loading ? 'Updating…' : feedRuntime.lastFetchedAt ? `WX ${formatSyncTimestamp(feedRuntime.lastFetchedAt)}` : 'Live WX'}
       </span>
-      <button type="button" class="btn btn--ghost btn--xs ripple-refresh-btn" data-action="ripple-refresh" ${feedRuntime.loading ? 'disabled' : ''} title="Refresh live FAA NAS & aviation weather">
+      <button type="button" class="btn btn--ghost btn--xs ripple-refresh-btn" data-action="ripple-refresh" ${feedRuntime.loading ? 'disabled' : ''} title="Refresh live FAA NAS &amp; aviation weather">
         <span aria-hidden="true">↻</span>
-        <span class="ripple-refresh-btn__lbl">Refresh</span>
       </button>
       <button
         type="button"
@@ -134,9 +224,15 @@ export function renderHubRippleStrip(container, state, feedRuntime, handlers) {
   `;
 
   container.querySelectorAll('[data-ripple-hub]').forEach((btn) => {
-    btn.addEventListener('click', () => handlers.onSelectRippleHub(btn.dataset.rippleHub));
+    btn.addEventListener('click', () => handlers.onSelectRippleHub?.(btn.dataset.rippleHub));
   });
-  container.querySelector('[data-action="ripple-refresh"]')?.addEventListener('click', handlers.onRefreshFeeds);
+  container.querySelector('[data-action="toggle-all-ripple-hubs"]')?.addEventListener('click', () => {
+    feedRuntime.rippleShowAllHubs = !feedRuntime.rippleShowAllHubs;
+    renderHubRippleStrip(container, state, feedRuntime, handlers);
+  });
+  container.querySelector('[data-action="ripple-refresh"]')?.addEventListener('click', () => {
+    if (handlers.onRefreshFeeds) handlers.onRefreshFeeds();
+  });
   container.querySelector('[data-action="toggle-ripple-mobile"]')?.addEventListener('click', () => {
     feedRuntime.rippleMobileCollapsed = !feedRuntime.rippleMobileCollapsed;
     renderHubRippleStrip(container, state, feedRuntime, handlers);
@@ -148,16 +244,50 @@ function formatMetric(val, unit = '') {
   return `${val}${unit}`;
 }
 
+function buildStationThreatHeadline({ wx, wxCat, commercialFaa, faa, risk, manualOverride }) {
+  if (commercialFaa.length > 0) {
+    return `FAA ${faa?.shortTag || 'Alert'} • ${commercialFaa[0].detail}`;
+  }
+  if (Array.isArray(wx?.flags) && wx.flags.length > 0) {
+    return wx.flags.slice(0, 2).join(' • ');
+  }
+  if (manualOverride && risk !== 'LOW') {
+    return `Manual ${riskLabelPlain(risk)} disruption watch active`;
+  }
+  if (wx) {
+    const cat = wxCat || 'VFR';
+    const wind = wx.gustKt >= 18
+      ? ` • Gusts ${Math.round(wx.gustKt)} kt`
+      : '';
+    return `${cat} • No active FAA delays${wind}`;
+  }
+  return 'No active FAA or weather alerts loaded';
+}
+
+function renderRiskSignalMeter(risk, isManual = false) {
+  const levelNum = risk === 'HIGH' ? 3 : risk === 'MOD' ? 2 : 1;
+  const label = risk === 'HIGH' ? 'HIGH' : risk === 'MOD' ? 'MOD' : 'LOW';
+  const tip = `${riskLabelPlain(risk)} disruption risk${isManual ? ' (manual override)' : ''}`;
+  return `
+    <span class="risk-meter risk-meter--${escapeHtml(risk)}" title="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">
+      <span class="risk-meter__bars" aria-hidden="true">
+        <span class="risk-meter__bar ${levelNum >= 1 ? 'is-lit' : ''}"></span>
+        <span class="risk-meter__bar ${levelNum >= 2 ? 'is-lit' : ''}"></span>
+        <span class="risk-meter__bar ${levelNum >= 3 ? 'is-lit' : ''}"></span>
+      </span>
+      <span class="risk-meter__lbl mono">${label}${isManual ? '*' : ''}</span>
+    </span>
+  `;
+}
+
 export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime, handlers) {
   const codes = getActiveTripAirports(state, activeTrip, feedRuntime.focusedHub);
   const customSet = new Set(
     (state.customWxAirports || []).map((c) => String(c || '').trim().toUpperCase()).filter(Boolean)
   );
 
-  // If user clicked a ripple hub that isn't already pinned/trip/base, surface it near the top
-  // while keeping pinned custom airports strictly at the top of the station list.
   if (feedRuntime.focusedHub && !customSet.has(feedRuntime.focusedHub)) {
-    const baseAndTrip = new Set([state.homeBase || 'SEA', state.homeBase === 'PAE' ? 'SEA' : 'PAE']);
+    const baseAndTrip = new Set([state.homeBase === 'PAE' ? 'PAE' : 'SEA']);
     for (const leg of activeTrip?.legs || []) {
       if (leg.origin) baseAndTrip.add(leg.origin.trim().toUpperCase());
       if (leg.dest) baseAndTrip.add(leg.dest.trim().toUpperCase());
@@ -170,34 +300,11 @@ export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime
     }
   }
 
-  const homeBaseToggleBar = `
-    <div class="home-base-bar" role="group" aria-label="Home Base Origin">
-      <div class="home-base-bar__header">
-        <span class="home-base-bar__label">HOME BASE ORIGIN</span>
-        <span class="mono muted" style="font-size:10px;">PNW OPS</span>
-      </div>
-      <div class="home-base-bar__pills">
-        ${HOME_BASES.map((base) => `
-          <button
-            type="button"
-            class="home-base-pill ${state.homeBase === base.code ? 'is-active' : ''}"
-            data-action="select-base"
-            data-base="${base.code}"
-            title="${escapeHtml(base.name)}"
-          >
-            <span class="home-base-pill__code">${base.code}</span>
-            <span class="home-base-pill__tag">${base.code === 'SEA' ? 'PRIMARY' : 'ALT'}</span>
-          </button>
-        `).join('')}
-      </div>
-    </div>
-  `;
-
   const manualLookupBar = `
     <form id="manual-wx-form" class="manual-wx-bar" autocomplete="off">
       <div class="manual-wx-bar__header">
-        <label class="manual-wx-bar__label" for="manual-wx-airport-input">MANUAL AIRPORT CHECK</label>
-        <span class="mono muted" style="font-size:10px;">IATA / ICAO</span>
+        <span class="manual-wx-bar__label">MANUAL AIRPORT CHECK</span>
+        <span class="muted mono" style="font-size:10px;">IATA / ICAO</span>
       </div>
       <div class="manual-wx-bar__row">
         <input
@@ -210,7 +317,7 @@ export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime
           autocomplete="off"
           autocapitalize="characters"
           spellcheck="false"
-          aria-label="Airport code (IATA or ICAO)"
+          aria-label="Check any airport code (IATA or ICAO)"
           ${feedRuntime.manualLookupLoading ? 'disabled' : ''}
         />
         <button
@@ -228,18 +335,13 @@ export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime
     </form>
   `;
 
-  const statusBanner = `
+  const noticeBanner = feedRuntime.faaNotice ? `
     <div class="feed-status-card">
-      <div class="feed-status-card__row">
-        <span class="mono"><strong>LIVE FEEDS:</strong> ${feedRuntime.loading ? 'Fetching FAA NAS + METAR/TAF + Open-Meteo...' : (feedRuntime.sources.length ? feedRuntime.sources.join(' • ') : 'Ready')}</span>
+      <div class="feed-notice">
+        ${escapeHtml(feedRuntime.faaNotice)}
       </div>
-      ${feedRuntime.faaNotice ? `
-        <div class="feed-notice">
-          ${escapeHtml(feedRuntime.faaNotice)}
-        </div>
-      ` : ''}
     </div>
-  `;
+  ` : '';
 
   const cardsHtml = codes.map((code) => {
     const profile = getAirportProfile(code);
@@ -251,16 +353,23 @@ export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime
     const risk = (hadOnlyGaFaa && !saved.manualRiskOverride)
       ? (wx?.risk || profile.defaultRisk || 'LOW')
       : (saved.risk || profile.defaultRisk || 'LOW');
-    const wxCat = wx?.fltCat || saved.wxCat || '';
+    const wxCat = (wx?.fltCat || saved.wxCat || '').toUpperCase();
     const metar = wx?.rawOb || saved.metar || '';
     const taf = wx?.rawTaf || '';
     const userNote = saved.note || '';
     const isFocused = feedRuntime.focusedHub === code;
     const isCustom = customSet.has(code);
+    const hasManualOverride = Boolean(saved.manualRiskOverride);
+    const autoOpenDetails = risk === 'MOD' || risk === 'HIGH' || isFocused;
 
-    const plainRiskText = wx?.plainSummary || (commercialFaa[0]?.detail
-      ? `${riskLabelPlain(risk)} — FAA ${commercialFaa[0].detail}`
-      : `${riskLabelPlain(risk)} — No active weather or FAA disruptions loaded`);
+    const threatHeadline = buildStationThreatHeadline({
+      wx,
+      wxCat,
+      commercialFaa,
+      faa,
+      risk,
+      manualOverride: saved.manualRiskOverride
+    });
 
     const spreadVal = wx?.spreadC ?? (wx?.tempC !== null && wx?.tempC !== undefined && wx?.dewpointC !== null && wx?.dewpointC !== undefined
       ? Number((wx.tempC - wx.dewpointC).toFixed(1))
@@ -270,127 +379,154 @@ export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime
       ? `${Math.round(wx.windKt)}${wx.gustKt ? `G${Math.round(wx.gustKt)}` : ''} kt`
       : '—';
 
-    return `
-      <article id="airport-card-${escapeHtml(code)}" class="airport-card airport-card--${risk} ${isFocused ? 'airport-card--focused' : ''} ${isCustom ? 'airport-card--custom' : ''}">
-        <div class="airport-card__header">
-          <div>
-            <div class="airport-code">
-              <span>${escapeHtml(code)}</span>
-              ${isCustom ? `<span class="badge badge--custom">CUSTOM</span>` : ''}
-              ${(!isCustom || (profile.role && profile.role !== 'CUSTOM STATION')) ? `<span class="airport-role">${escapeHtml(profile.role)}</span>` : ''}
-              ${profile.commuter && ['EXTREME', 'HIGH'].includes(profile.commuter.commuterTier) ? `<span class="badge badge--commuter" title="${escapeHtml(profile.commuter.note || 'High employee/crew commuter airport')}">${profile.commuter.commuterTier === 'EXTREME' ? 'HEAVY COMMUTER' : 'COMMUTER HUB'}</span>` : ''}
-              ${wxCat ? `<span class="badge badge--${wxCat === 'VFR' ? 'go' : wxCat === 'MVFR' ? 'caution' : 'nogo'}">${escapeHtml(wxCat)}</span>` : ''}
-            </div>
-            <div class="airport-name">${escapeHtml(profile.name)} • ${escapeHtml(profile.icao)}</div>
-          </div>
+    const catClass = !wxCat
+      ? 'flt-cat--none'
+      : wxCat === 'VFR'
+        ? 'flt-cat--vfr'
+        : wxCat === 'MVFR'
+          ? 'flt-cat--mvfr'
+          : 'flt-cat--ifr';
 
-          <div class="airport-card__actions">
-            <div class="risk-toggle" role="group" aria-label="Operational risk for ${escapeHtml(code)}">
-              ${['LOW', 'MOD', 'HIGH'].map((lvl) => `
-                <button
-                  type="button"
-                  class="risk-toggle__btn ${risk === lvl ? 'is-active' : ''}"
-                  data-action="set-risk"
-                  data-code="${escapeHtml(code)}"
-                  data-risk="${lvl}"
-                >${lvl}</button>
-              `).join('')}
-            </div>
+    return `
+      <article id="airport-card-${escapeHtml(code)}" class="airport-card airport-card--clean airport-card--${risk} ${isFocused ? 'airport-card--focused' : ''} ${isCustom ? 'airport-card--custom' : ''}">
+        <div class="station-head">
+          <div class="station-head__left">
+            <span class="station-code mono">${escapeHtml(code)}</span>
+            ${wxCat ? `<span class="flt-cat ${catClass} mono">${escapeHtml(wxCat)}</span>` : ''}
+            ${profile.commuter && ['EXTREME', 'HIGH'].includes(profile.commuter.commuterTier)
+              ? `<span class="station-commuter-tag" title="${escapeHtml(profile.commuter.note || 'High employee/crew commuter hub')}">Commuter</span>`
+              : ''
+            }
+          </div>
+          <div class="station-head__right">
+            ${renderRiskSignalMeter(risk, hasManualOverride)}
             ${isCustom ? `
               <button
                 type="button"
                 class="airport-remove-btn"
                 data-action="remove-custom-wx"
                 data-code="${escapeHtml(code)}"
-                title="Remove ${escapeHtml(code)} from custom checked airports"
+                title="Remove ${escapeHtml(code)} from pinned stations"
                 aria-label="Remove ${escapeHtml(code)}"
               >&times;</button>
             ` : ''}
           </div>
         </div>
 
-        <!-- PLAIN-ENGLISH HUB DISRUPTION RISK -->
-        <div class="disruption-banner disruption-banner--${risk}">
-          <strong>Hub Disruption Risk:</strong> ${escapeHtml(plainRiskText)}
+        <div class="station-subname">${escapeHtml(profile.name)} · <span class="mono">${escapeHtml(profile.icao)}</span></div>
+
+        <div class="station-threat-line station-threat-line--${risk}">
+          ${escapeHtml(threatHeadline)}
         </div>
 
-        <!-- FAA NAS STATUS BANNER -->
-        ${commercialFaa.length ? `
-          <div class="faa-alert-box faa-alert-box--${faa.severity || 'MOD'}">
-            <div class="faa-alert-box__title">FAA NAS ACTIVE (${escapeHtml(faa.shortTag)})</div>
-            ${commercialFaa.map((ev) => `<div>• ${escapeHtml(ev.detail)}</div>`).join('')}
-          </div>
-        ` : `
-          <div class="faa-normal-row">
-            <span class="mono muted">FAA NAS:</span>
-            <span>${feedRuntime.faaOk ? 'No active Ground Stops, GDPs, or closures' : 'Not loaded (enable proxy if CORS blocked)'}</span>
-          </div>
-        `}
-
-        <!-- AVIATION WEATHER METRICS GRID -->
-        ${wx ? `
-          <div class="wx-metrics-grid" aria-label="Current aviation weather metrics">
-            <div class="wx-metric">
-              <span class="wx-metric__lbl">CEILING</span>
-              <span class="wx-metric__val">${wx.ceilingFt !== null && wx.ceilingFt !== undefined ? `${wx.ceilingFt} ft` : 'Unl / CLR'}</span>
-            </div>
-            <div class="wx-metric">
-              <span class="wx-metric__lbl">VISIBILITY</span>
-              <span class="wx-metric__val">${formatMetric(wx.visSm, ' SM')}</span>
-            </div>
-            <div class="wx-metric">
-              <span class="wx-metric__lbl">WIND / GUST</span>
-              <span class="wx-metric__val">${escapeHtml(windText)}</span>
-            </div>
-            <div class="wx-metric">
-              <span class="wx-metric__lbl">T / DP (SPRD)</span>
-              <span class="wx-metric__val">${wx.tempC !== null && wx.tempC !== undefined ? `${Math.round(wx.tempC)}°/${wx.dewpointC !== null && wx.dewpointC !== undefined ? `${Math.round(wx.dewpointC)}°` : '—'}${spreadVal !== null ? ` (${spreadVal}°)` : ''}` : '—'}</span>
-            </div>
-            <div class="wx-metric">
-              <span class="wx-metric__lbl">PRECIP / WX</span>
-              <span class="wx-metric__val">${wx.snowCm > 0 ? `Snow ${wx.snowCm}cm` : wx.precipMm > 0 ? `Rain ${wx.precipMm}mm` : escapeHtml(wx.wmoDesc || 'Dry')}</span>
-            </div>
-            <div class="wx-metric">
-              <span class="wx-metric__lbl">SOURCE</span>
-              <span class="wx-metric__val">${escapeHtml((wx.sources || []).join('+') || 'Live')}</span>
-            </div>
-          </div>
+        ${userNote && !autoOpenDetails ? `
+          <div class="station-note-preview" title="${escapeHtml(userNote)}">✎ ${escapeHtml(userNote)}</div>
         ` : ''}
 
-        <!-- RAW METAR / TAF -->
-        ${metar || taf ? `
-          <details class="metar-details" ${metar ? 'open' : ''}>
-            <summary class="metar-summary">Raw METAR ${taf ? '& TAF' : ''}</summary>
-            ${metar ? `<div class="metar-box">${escapeHtml(metar)}</div>` : ''}
-            ${taf ? `<div class="metar-box metar-box--taf">${escapeHtml(taf)}</div>` : ''}
-          </details>
-        ` : ''}
+        <details class="station-details" ${autoOpenDetails ? 'open' : ''}>
+          <summary class="station-details__summary">
+            <span>Raw METAR &amp; Details</span>
+            <span class="station-details__chev" aria-hidden="true">▾</span>
+          </summary>
 
-        <div class="airport-intel">
-          <div><strong>Ops / Bottlenecks:</strong> ${escapeHtml(profile.bottlenecks)}</div>
-          ${profile.commuter ? `
-            <div class="airport-commuter-intel">
-              <strong>Commuter Intel${profile.commuter.crewBases?.length ? ` (Crew Bases: ${escapeHtml(profile.commuter.crewBases.join(', '))})` : ''}:</strong> ${escapeHtml(profile.commuter.note)}
+          <div class="station-details__body">
+            ${commercialFaa.length ? `
+              <div class="faa-alert-box faa-alert-box--${faa.severity || 'MOD'}">
+                <div class="faa-alert-box__title">FAA NAS ACTIVE (${escapeHtml(faa.shortTag)})</div>
+                ${commercialFaa.map((ev) => `<div>• ${escapeHtml(ev.detail)}</div>`).join('')}
+              </div>
+            ` : `
+              <div class="faa-normal-row">
+                <span class="mono quiet">FAA NAS:</span>
+                <span>${feedRuntime.faaOk ? 'No active Ground Stops, GDPs, or closures' : 'Pending live refresh'}</span>
+              </div>
+            `}
+
+            ${wx ? `
+              <div class="wx-metrics-grid" aria-label="Current aviation weather metrics">
+                <div class="wx-metric">
+                  <span class="wx-metric__lbl">CEILING</span>
+                  <span class="wx-metric__val">${wx.ceilingFt !== null && wx.ceilingFt !== undefined ? `${wx.ceilingFt} ft` : 'Unl / CLR'}</span>
+                </div>
+                <div class="wx-metric">
+                  <span class="wx-metric__lbl">VISIBILITY</span>
+                  <span class="wx-metric__val">${formatMetric(wx.visSm, ' SM')}</span>
+                </div>
+                <div class="wx-metric">
+                  <span class="wx-metric__lbl">WIND / GUST</span>
+                  <span class="wx-metric__val">${escapeHtml(windText)}</span>
+                </div>
+                <div class="wx-metric">
+                  <span class="wx-metric__lbl">T / DP (SPRD)</span>
+                  <span class="wx-metric__val">${wx.tempC !== null && wx.tempC !== undefined ? `${Math.round(wx.tempC)}°/${wx.dewpointC !== null && wx.dewpointC !== undefined ? `${Math.round(wx.dewpointC)}°` : '—'}${spreadVal !== null ? ` (${spreadVal}°)` : ''}` : '—'}</span>
+                </div>
+                <div class="wx-metric">
+                  <span class="wx-metric__lbl">PRECIP / WX</span>
+                  <span class="wx-metric__val">${wx.snowCm > 0 ? `Snow ${wx.snowCm}cm` : wx.precipMm > 0 ? `Rain ${wx.precipMm}mm` : escapeHtml(wx.wmoDesc || 'Dry')}</span>
+                </div>
+                <div class="wx-metric">
+                  <span class="wx-metric__lbl">SOURCE</span>
+                  <span class="wx-metric__val">${escapeHtml((wx.sources || []).join('+') || 'Live')}</span>
+                </div>
+              </div>
+            ` : ''}
+
+            ${metar || taf ? `
+              <div class="metar-stack">
+                ${metar ? `<div class="metar-box">${escapeHtml(metar)}</div>` : ''}
+                ${taf ? `<div class="metar-box metar-box--taf">${escapeHtml(taf)}</div>` : ''}
+              </div>
+            ` : ''}
+
+            <div class="airport-intel">
+              <div><strong>Ops:</strong> ${escapeHtml(profile.bottlenecks)}</div>
+              ${profile.commuter ? `
+                <div class="airport-commuter-intel">
+                  <strong>Commuter${profile.commuter.crewBases?.length ? ` (${escapeHtml(profile.commuter.crewBases.join(', '))})` : ''}:</strong> ${escapeHtml(profile.commuter.note)}
+                </div>
+              ` : ''}
+              <div><strong>Non-Rev Tip:</strong> ${escapeHtml(profile.nonRevTip)}</div>
             </div>
-          ` : ''}
-          <div style="margin-top:4px;"><strong>Non-Rev Intel:</strong> ${escapeHtml(profile.nonRevTip)}</div>
-        </div>
 
-        <div class="field">
-          <label class="field__label" for="note-${escapeHtml(code)}">Station / Gate / Lounge Notes (Synced)</label>
-          <textarea
-            id="note-${escapeHtml(code)}"
-            class="input textarea airport-note-input"
-            rows="2"
-            data-airport-note="${escapeHtml(code)}"
-            placeholder="Add gate agent notes, GDP delays, parking or hotel backup..."
-          >${escapeHtml(userNote)}</textarea>
-        </div>
+            <div class="station-override-row">
+              <span class="station-override-lbl mono">Risk Override</span>
+              <div class="segmented segmented--xs" role="group" aria-label="Manual risk override for ${escapeHtml(code)}">
+                <button
+                  type="button"
+                  class="segmented__btn ${!hasManualOverride ? 'is-active' : ''}"
+                  data-action="set-risk"
+                  data-code="${escapeHtml(code)}"
+                  data-risk="AUTO"
+                >Auto</button>
+                ${['LOW', 'MOD', 'HIGH'].map((lvl) => `
+                  <button
+                    type="button"
+                    class="segmented__btn ${hasManualOverride && risk === lvl ? 'is-active' : ''}"
+                    data-action="set-risk"
+                    data-code="${escapeHtml(code)}"
+                    data-risk="${lvl}"
+                  >${lvl}</button>
+                `).join('')}
+              </div>
+            </div>
+
+            <div class="field">
+              <label class="field__label" for="note-${escapeHtml(code)}">Station / Gate Notes (Synced)</label>
+              <textarea
+                id="note-${escapeHtml(code)}"
+                class="input textarea airport-note-input"
+                rows="2"
+                data-airport-note="${escapeHtml(code)}"
+                placeholder="Gate agent notes, lounge, parking or hotel backup..."
+              >${escapeHtml(userNote)}</textarea>
+            </div>
+          </div>
+        </details>
       </article>
     `;
   }).join('');
 
-  container.innerHTML = homeBaseToggleBar + manualLookupBar + statusBanner + cardsHtml;
+  container.innerHTML = manualLookupBar + noticeBanner + cardsHtml;
 
   const manualInput = container.querySelector('#manual-wx-airport-input');
   manualInput?.addEventListener('input', (e) => {

@@ -274,17 +274,14 @@ function renderZedCardsHtml(cards, selectedAirport) {
           <strong>${escapeHtml(c.name)}</strong>
           ${c.planTags.map((t) => `<span class="badge badge--cyan">${escapeHtml(t)}</span>`).join('')}
           ${c.alliance === 'oneworld' ? '<span class="zed-alliance-pill">oneworld</span>' : ''}
-          <span class="badge ${agreementBadgeClass(c.agreement)}">${escapeHtml(c.agreement)}</span>
-          ${c.jZed && c.portal !== 'OWN_METAL' && c.portal !== 'NONE' ? '<span class="zed-j-tag" title="Business/First (J-Class) ZED eligible">J-ZED</span>' : ''}
-          ${c.r1Eligible ? '<span class="zed-r1-tag" title="R1 boarding priority eligible">R1</span>' : ''}
-          ${c.partnerEligible === false && c.portal !== 'OWN_METAL' && c.portal !== 'NONE' ? '<span class="zed-nopartner-tag" title="Employee/eligible dependents only — no companion/buddy pass ZED">No Companion</span>' : ''}
+          ${c.agreement ? `<span class="badge ${agreementBadgeClass(c.agreement)}">${escapeHtml(c.agreement)}</span>` : ''}
           ${c.flightCount !== null ? `<span class="zed-deps-pill mono" title="Live non-codeshare departures in 12h window">${c.flightCount} dep${c.flightCount === 1 ? '' : 's'}</span>` : ''}
-          ${c.isCustom ? '<span class="badge badge--custom">CUSTOM</span>' : ''}
+          ${c.isCustom ? '<span class="badge badge--neutral">CUSTOM</span>' : ''}
         </div>
         <div class="btn-row">
           <button
             type="button"
-            class="btn btn--ghost btn--xs"
+            class="btn btn--subtle btn--xs"
             data-action="edit-zed-code"
             data-code="${escapeHtml(c.code)}"
             data-name="${escapeHtml(c.name)}"
@@ -293,7 +290,14 @@ function renderZedCardsHtml(cards, selectedAirport) {
         </div>
       </div>
 
-      ${renderDrawerPortalActions(c)}
+      <div class="zed-card__portal-bar">
+        ${renderDrawerPortalActions(c)}
+        <div class="zed-card__caps">
+          ${c.jZed && c.portal !== 'OWN_METAL' && c.portal !== 'NONE' ? '<span class="zed-j-tag" title="Business/First (J-Class) ZED eligible">J-ZED</span>' : ''}
+          ${c.r1Eligible ? '<span class="zed-r1-tag" title="R1 boarding priority eligible">R1</span>' : ''}
+          ${c.partnerEligible === false && c.portal !== 'OWN_METAL' && c.portal !== 'NONE' ? '<span class="zed-nopartner-tag" title="Employee/eligible dependents only — no companion/buddy pass ZED">No Companion</span>' : ''}
+        </div>
+      </div>
 
       ${c.warning ? `
         <div class="zed-card__warning">

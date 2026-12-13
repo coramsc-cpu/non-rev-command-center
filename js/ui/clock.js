@@ -1,5 +1,6 @@
 /**
- * Dual UTC (Zulu) / Local Aviation Clock
+ * Compact Dual UTC (Zulu) / Local Aviation Clock
+ * Minute-precision readout avoids peripheral seconds-ticking jitter while staying accurate.
  */
 
 function pad(n) {
@@ -25,8 +26,8 @@ export function startAviationClock() {
 
   function tick() {
     const now = new Date();
-    const utcStr = `${pad(now.getUTCHours())}:${pad(now.getUTCMinutes())}:${pad(now.getUTCSeconds())}Z`;
-    const localStr = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+    const utcStr = `${pad(now.getUTCHours())}:${pad(now.getUTCMinutes())}Z`;
+    const localStr = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
 
     if (utcEl) utcEl.textContent = utcStr;
     if (localEl) localEl.textContent = localStr;
@@ -38,5 +39,5 @@ export function startAviationClock() {
   }
 
   tick();
-  return setInterval(tick, 1000);
+  return setInterval(tick, 10000);
 }
