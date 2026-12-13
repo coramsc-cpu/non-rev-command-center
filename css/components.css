@@ -7206,8 +7206,17 @@ button.hero-lamp.is-open {
 }
 
 /* 4. All Trips & Bulk Flight Load Editor Modal */
+.modal--xl {
+  max-width: min(1040px, calc(100vw - 24px));
+}
+
 .modal--xl .modal__card {
-  width: min(1040px, 96vw);
+  width: 100%;
+  max-width: 100%;
+}
+
+.modal--xl .modal__body {
+  overflow-x: hidden;
 }
 
 .portfolio-mode-cluster {
@@ -7221,6 +7230,7 @@ button.hero-lamp.is-open {
   margin-top: 10px;
   padding-top: 10px;
   border-top: 1px solid var(--hairline-subtle);
+  max-width: 100%;
   overflow-x: auto;
 }
 
