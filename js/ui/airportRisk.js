@@ -5,7 +5,13 @@
 
 import { getAirportProfile, HOME_BASES, RIPPLE_HUBS } from '../data/airports.js';
 import { getCommercialFaaEvents } from '../services/faaNas.js';
-import { riskLabelPlain } from '../services/weather.js';
+import {
+  riskLabelPlain,
+  celsiusToFahrenheit,
+  celsiusDeltaToFahrenheit,
+  cmToInches,
+  mmToInches
+} from '../services/weather.js';
 import { formatSyncTimestamp } from '../services/gistSync.js';
 import { escapeHtml } from './builder.js';
 
@@ -386,9 +392,13 @@ export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime
       manualOverride: saved.manualRiskOverride
     });
 
-    const spreadVal = wx?.spreadC ?? (wx?.tempC !== null && wx?.tempC !== undefined && wx?.dewpointC !== null && wx?.dewpointC !== undefined
-      ? Number((wx.tempC - wx.dewpointC).toFixed(1))
-      : null);
+    const tempF = celsiusToFahrenheit(wx?.tempC);
+    const dewpointF = celsiusToFahrenheit(wx?.dewpointC);
+    const spreadF = tempF !== null && dewpointF !== null
+      ? tempF - dewpointF
+      : celsiusDeltaToFahrenheit(wx?.spreadC);
+    const snowIn = wx?.snowCm > 0 ? cmToInches(wx.snowCm) : 0;
+    const precipIn = wx?.precipMm > 0 ? mmToInches(wx.precipMm) : 0;
 
     const windText = wx?.windKt !== null && wx?.windKt !== undefined
       ? `${Math.round(wx.windKt)}${wx.gustKt ? `G${Math.round(wx.gustKt)}` : ''} kt`
@@ -469,7 +479,7 @@ export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime
                 </div>
                 <div class="wx-metric">
                   <span class="wx-metric__lbl">VISIBILITY</span>
-                  <span class="wx-metric__val">${formatMetric(wx.visSm, ' SM')}</span>
+                  <span class="wx-metric__val">${formatMetric(wx.visSm, ' mi')}</span>
                 </div>
                 <div class="wx-metric">
                   <span class="wx-metric__lbl">WIND / GUST</span>
@@ -477,11 +487,11 @@ export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime
                 </div>
                 <div class="wx-metric">
                   <span class="wx-metric__lbl">T / DP (SPRD)</span>
-                  <span class="wx-metric__val">${wx.tempC !== null && wx.tempC !== undefined ? `${Math.round(wx.tempC)}°/${wx.dewpointC !== null && wx.dewpointC !== undefined ? `${Math.round(wx.dewpointC)}°` : '—'}${spreadVal !== null ? ` (${spreadVal}°)` : ''}` : '—'}</span>
+                  <span class="wx-metric__val">${tempF !== null ? `${tempF}°F/${dewpointF !== null ? `${dewpointF}°F` : '—'}${spreadF !== null ? ` (${spreadF}°F)` : ''}` : '—'}</span>
                 </div>
                 <div class="wx-metric">
                   <span class="wx-metric__lbl">PRECIP / WX</span>
-                  <span class="wx-metric__val">${wx.snowCm > 0 ? `Snow ${wx.snowCm}cm` : wx.precipMm > 0 ? `Rain ${wx.precipMm}mm` : escapeHtml(wx.wmoDesc || 'Dry')}</span>
+                  <span class="wx-metric__val">${snowIn > 0 ? `Snow ${snowIn} in` : precipIn > 0 ? `Rain ${precipIn} in` : escapeHtml(wx.wmoDesc || 'Dry')}</span>
                 </div>
                 <div class="wx-metric">
                   <span class="wx-metric__lbl">SOURCE</span>

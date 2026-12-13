@@ -29,6 +29,26 @@ export function riskLabelPlain(level) {
   return 'Low';
 }
 
+export function celsiusToFahrenheit(c) {
+  if (c === null || c === undefined || c === '' || Number.isNaN(Number(c))) return null;
+  return Math.round((Number(c) * 9) / 5 + 32);
+}
+
+export function celsiusDeltaToFahrenheit(deltaC) {
+  if (deltaC === null || deltaC === undefined || deltaC === '' || Number.isNaN(Number(deltaC))) return null;
+  return Math.round(Number(deltaC) * 1.8);
+}
+
+export function cmToInches(cm) {
+  if (cm === null || cm === undefined || cm === '' || Number.isNaN(Number(cm))) return null;
+  return Number((Number(cm) / 2.54).toFixed(1));
+}
+
+export function mmToInches(mm) {
+  if (mm === null || mm === undefined || mm === '' || Number.isNaN(Number(mm))) return null;
+  return Number((Number(mm) / 25.4).toFixed(2));
+}
+
 function maxRisk(a, b) {
   return (RISK_RANK[b] || 0) > (RISK_RANK[a] || 0) ? b : a;
 }
@@ -108,6 +128,12 @@ export function assessDisruptionRisk({
     ? Number((Number(tempC) - Number(dewpointC)).toFixed(1))
     : null;
 
+  const tempF = celsiusToFahrenheit(tempC);
+  const dewpointF = celsiusToFahrenheit(dewpointC);
+  const spreadF = tempF !== null && dewpointF !== null
+    ? tempF - dewpointF
+    : celsiusDeltaToFahrenheit(spreadC);
+
   // 1. FAA NAS Ground Stops / GDPs / Closures / Delays (commercial airline impacting only)
   const commercialFaa = getCommercialFaaEvents(faa);
   if (commercialFaa.length > 0) {
@@ -124,15 +150,15 @@ export function assessDisruptionRisk({
   if (cat === 'LIFR' || (ceilingFt !== null && ceilingFt < 500) || (visSm !== null && visSm < 1)) {
     risk = maxRisk(risk, 'HIGH');
     highTags.push('LIFR');
-    flags.push(`Low IFR ceiling/vis (${ceilingFt !== null ? `${ceilingFt} ft` : 'low'}, vis ${visSm !== null ? `${visSm} SM` : '<1 SM'})`);
+    flags.push(`Low IFR ceiling/vis (${ceilingFt !== null ? `${ceilingFt} ft` : 'low'}, vis ${visSm !== null ? `${visSm} mi` : '<1 mi'})`);
   } else if (cat === 'IFR' || (ceilingFt !== null && ceilingFt < 1000) || (visSm !== null && visSm < 3)) {
     risk = maxRisk(risk, 'HIGH');
     highTags.push('IFR');
-    flags.push(`IFR conditions (${ceilingFt !== null ? `ceil ${ceilingFt} ft` : ''}${visSm !== null ? ` vis ${visSm} SM` : ''})`.trim());
+    flags.push(`IFR conditions (${ceilingFt !== null ? `ceil ${ceilingFt} ft` : ''}${visSm !== null ? `${ceilingFt !== null ? ', ' : ''}vis ${visSm} mi` : ''})`.trim());
   } else if (cat === 'MVFR' || (ceilingFt !== null && ceilingFt < 3000) || (visSm !== null && visSm < 5)) {
     risk = maxRisk(risk, 'MOD');
     modTags.push('MVFR');
-    flags.push(`Marginal VFR ceilings/vis (${ceilingFt !== null ? `${ceilingFt} ft` : `${visSm} SM`})`);
+    flags.push(`Marginal VFR ceilings/vis (${ceilingFt !== null ? `${ceilingFt} ft` : `${visSm} mi`})`);
   }
 
   // 3. Wind Gusts / Crosswind Risk
@@ -155,18 +181,18 @@ export function assessDisruptionRisk({
   if (freezingWx || (tempC !== null && tempC <= 0 && hasPrecip)) {
     risk = maxRisk(risk, 'HIGH');
     highTags.push('DE-ICE');
-    flags.push(`Winter de-icing / freezing precip (${tempC !== null ? `${tempC}°C` : 'freezing'})`);
+    flags.push(`Winter de-icing / freezing precip (${tempF !== null ? `${tempF}°F` : 'freezing'})`);
   } else if (coldWithMoisture) {
     risk = maxRisk(risk, 'MOD');
     modTags.push('ICING');
-    flags.push(`Frost / de-icing queue watch (${tempC}°C, spread ${spreadC ?? '?'}°C)`);
+    flags.push(`Frost / de-icing queue watch (${tempF !== null ? `${tempF}°F` : 'near freezing'}, spread ${spreadF !== null ? `${spreadF}°F` : '?'})`);
   }
 
   // 5. Fog / Stratus Spread Risk
   if (spreadC !== null && spreadC <= 2 && !freezingWx) {
     risk = maxRisk(risk, 'MOD');
     modTags.push('FOG');
-    flags.push(`Fog / marine stratus risk (temp/dewpoint spread ${spreadC}°C)`);
+    flags.push(`Fog / marine stratus risk (temp/dewpoint spread ${spreadF !== null ? `${spreadF}°F` : '?'})`);
   }
 
   // 6. Convective / Thunderstorms
@@ -264,11 +290,12 @@ export function evaluateExtendedDateForecast(airportCode, depDate, airportState 
     };
   }
   if (snowCm >= 5 || [75, 86].includes(wmo)) {
+    const snowIn = cmToInches(snowCm);
     return {
       risk: 'HIGH',
       severe: true,
       shortTag: 'FCST HVY SN',
-      summary: `${code} heavy snow forecast for ${depDate}${snowCm > 0 ? ` (${snowCm.toFixed(1)}cm)` : ''}`
+      summary: `${code} heavy snow forecast for ${depDate}${snowIn > 0 ? ` (${snowIn.toFixed(1)} in)` : ''}`
     };
   }
   if (gustKt !== null && gustKt >= 42) {
@@ -288,11 +315,12 @@ export function evaluateExtendedDateForecast(airportCode, depDate, airportState 
     };
   }
   if (snowCm >= 2 || [73, 85].includes(wmo)) {
+    const snowIn = cmToInches(snowCm);
     return {
       risk: 'MOD',
       severe: true,
       shortTag: 'FCST SNOW',
-      summary: `${code} snow forecast for ${depDate}${snowCm > 0 ? ` (${snowCm.toFixed(1)}cm)` : ''}`
+      summary: `${code} snow forecast for ${depDate}${snowIn > 0 ? ` (${snowIn.toFixed(1)} in)` : ''}`
     };
   }
 
