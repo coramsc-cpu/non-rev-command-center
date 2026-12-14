@@ -310,7 +310,13 @@ export function renderLegScoreBreakdownCard(
             : (f.delta === 0 ? '0 pts' : f.delta > 0 ? `+${f.delta}` : `${f.delta}`);
           const deltaCls = f.isBase
             ? `score-delta--base score-delta--${f.tone}`
-            : (f.delta === 0 ? 'score-delta--neutral' : f.delta > 0 ? 'score-delta--go' : f.delta <= -12 ? 'score-delta--nogo' : 'score-delta--caution');
+            : (f.delta === 0
+              ? 'score-delta--neutral'
+              : f.delta > 0
+                ? 'score-delta--go'
+                : (f.delta <= -12 || (f.tone === 'nogo' && f.delta <= -9))
+                  ? 'score-delta--nogo'
+                  : 'score-delta--caution');
           return `
             <div class="score-ledger__row">
               <span class="score-delta mono ${deltaCls}">${escapeHtml(deltaTxt)}</span>

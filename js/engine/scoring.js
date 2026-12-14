@@ -51,7 +51,7 @@ export const RATIO_SCORING_KEY = {
     }
   ],
   gatePositionNote: 'Once checked in, entering your actual waitlist spot (Pos #1, Pos #4, etc.) compares your exact place in line against open seats (J + W + Y) regardless of how many lower-priority standbys are behind you.',
-  modifiersNote: 'Confidence also adjusts automatically for Commuter Hubs & Crew Bases (late T-2h employee listings), Business-Hour / Sunday Return waves vs. Off-Peak mid-week banks, Regional Jet W&B vs. Widebody no-show churn, Economy-only ZED vs. J-ZED cabin eligibility, US Holiday / Seasonal surges, and Cross-Carrier terminal transfers (capped so soft heuristics never override wide-open loads).'
+  modifiersNote: 'Confidence also adjusts automatically for Role-Aware Airport WX/FAA Risk (full weight at Origin & Connecting Hubs; attenuated at Final Terminal Destinations unless cancellation/closure severity occurs), Commuter Hubs & Crew Bases (late T-2h employee listings), Business-Hour / Sunday Return waves vs. Off-Peak mid-week banks, Regional Jet W&B vs. Widebody no-show churn, Economy-only ZED vs. J-ZED cabin eligibility, US Holiday / Seasonal surges, and Cross-Carrier terminal transfers.'
 };
 
 const KNOWN_DOMESTIC_US = new Set([
@@ -656,7 +656,117 @@ export function isReturnSegment(leg, prevLeg, tripType = 'direct') {
   return false;
 }
 
-export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = null, tripType = 'direct', savedCarriers = [], nowMs = Date.now() } = {}) {
+/**
+ * Detect cancellation/diversion-grade severity at a terminal destination:
+ * - Active FAA Ground Stop (GS) or commercial Airport/Runway Closure (CLSD / RWY)
+ * - LIFR ceilings (< 500 ft) or visibility < 0.5 mi
+ * - Thunderstorm / convective squall
+ * - Severe freezing precipitation / blizzard conditions
+ * Standard HIGH risk (gusty winds, standard IFR, routine GDP arrival metering) returns false.
+ */
+export function isSevereTerminalDisruption(stationState = {}) {
+  const st = stationState || {};
+  const commercialFaa = getCommercialFaaEvents(st.faa);
+  if (commercialFaa.some((e) => e.type === 'GS' || e.type === 'CLSD' || e.type === 'RWY')) {
+    return true;
+  }
+
+  const wx = st.wx || {};
+  const cat = String(wx.fltCat || st.wxCat || '').toUpperCase();
+  const wxStr = String(wx.wxString || '').toUpperCase();
+  const summaryHay = [
+    wx.plainSummary,
+    ...(Array.isArray(wx.flags) ? wx.flags : []),
+    wx.wmoDesc
+  ].filter(Boolean).join(' ');
+  const wmo = Number(wx.wmoCode);
+
+  // LIFR or extreme low visibility (< 0.5 mi)
+  if (
+    cat === 'LIFR' ||
+    (wx.ceilingFt !== null && wx.ceilingFt !== undefined && Number(wx.ceilingFt) < 500) ||
+    (wx.visSm !== null && wx.visSm !== undefined && Number(wx.visSm) < 0.5)
+  ) {
+    return true;
+  }
+
+  // Thunderstorm / convective squall
+  if (
+    /\b(?:\+?TS(?:RA|SN|GR|GS|PL)?|VCTS|SQ|FC)\b/.test(wxStr) ||
+    (!Number.isNaN(wmo) && wmo >= 95) ||
+    /\b(?:thunderstorm|t-?storm|squall|tornado|microburst)\b/i.test(summaryHay)
+  ) {
+    return true;
+  }
+
+  // Severe freezing precipitation / blizzard
+  if (
+    /\b(?:FZRA|FZDZ|FZFG|BLSN|\+SN|PL|GR|IC)\b/.test(wxStr) ||
+    [56, 57, 66, 67, 75, 86].includes(wmo) ||
+    (wx.snowCm !== null && wx.snowCm !== undefined && Number(wx.snowCm) >= 5) ||
+    /\b(?:blizzard|freezing\s+(?:rain|drizzle|precip|fog)|heavy\s+snow|ice\s+storm|severe\s+freezing)\b/i.test(summaryHay)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Detect severe origin winter de-icing / freezing precipitation cancellation risk.
+ */
+export function isSevereOriginDeiceRisk(stationState = {}) {
+  const wx = stationState?.wx || {};
+  const wxStr = String(wx.wxString || '').toUpperCase();
+  const summaryHay = [
+    wx.plainSummary,
+    ...(Array.isArray(wx.flags) ? wx.flags : []),
+    wx.wmoDesc
+  ].filter(Boolean).join(' ');
+  const wmo = Number(wx.wmoCode);
+  const tempC = wx.tempC !== null && wx.tempC !== undefined ? Number(wx.tempC) : null;
+  const snowCm = wx.snowCm !== null && wx.snowCm !== undefined ? Number(wx.snowCm) : 0;
+
+  if (/\b(?:FZRA|FZDZ|BLSN|\+SN|PL|IC)\b/.test(wxStr)) return true;
+  if ([56, 57, 66, 67, 75, 86].includes(wmo)) return true;
+  if (snowCm >= 4 && tempC !== null && tempC <= 0) return true;
+  if (/\b(?:blizzard|freezing\s+(?:rain|drizzle|precip)|heavy\s+snow|winter\s+de-?icing\s*\/\s*freezing\s+precip)\b/i.test(summaryHay)) {
+    return true;
+  }
+  return false;
+}
+
+export function evaluateLeg(
+  leg,
+  {
+    partySize = 1,
+    airportStates = {},
+    prevLeg = null,
+    nextLeg = null,
+    legIndex = null,
+    branchLegCount = null,
+    isFinalLeg = null,
+    hasOnwardConnection = null,
+    tripType = 'direct',
+    savedCarriers = [],
+    nowMs = Date.now()
+  } = {}
+) {
+  const isNextReturn = Boolean(nextLeg && isReturnSegment(nextLeg, leg, tripType));
+  const resolvedIsFinalLeg = typeof isFinalLeg === 'boolean'
+    ? isFinalLeg
+    : (typeof hasOnwardConnection === 'boolean'
+      ? !hasOnwardConnection
+      : (legIndex !== null && branchLegCount !== null
+        ? (legIndex >= branchLegCount - 1 || isNextReturn)
+        : (nextLeg ? isNextReturn : true)));
+  const resolvedHasOnwardConnection = !resolvedIsFinalLeg;
+  const onwardLayoverMin = resolvedHasOnwardConnection && nextLeg
+    ? resolveLayoverMinutes(leg, nextLeg)
+    : null;
+  const onwardDestCode = resolvedHasOnwardConnection && nextLeg?.dest
+    ? String(nextLeg.dest).trim().toUpperCase()
+    : '';
   const openJ = normalizeNullableCount(leg.openJ);
   const openY = normalizeNullableCount(leg.openY);
   const totalOpen = getLegTotalOpen(leg);
@@ -1124,7 +1234,7 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
     pushFactor('Checked in / Listed', 3, { category: 'ops', tone: 'go', detail: 'Active standby listing confirmed' });
   }
 
-  // Date-Aware Airport, Weather & Active FAA NAS Impact
+  // Date-Aware & Role-Aware Airport, Weather & Active FAA NAS Impact
   const origCode = (leg.origin || '').toUpperCase();
   const destCode = (leg.dest || '').toUpperCase();
   const origState = airportStates[origCode] || {};
@@ -1132,6 +1242,23 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
   const origRisk = origState.risk || getAirportProfile(origCode).defaultRisk;
   const destRisk = destState.risk || getAirportProfile(destCode).defaultRisk;
   const horizon = computeWeatherHorizon(leg.depDate, leg.dep || leg.depTime, nowMs);
+
+  const destRoleLabel = resolvedHasOnwardConnection
+    ? 'Connecting Hub'
+    : 'Final Dest — No Onward Leg';
+
+  const buildDestRoleSubtext = (isSevere = false) => {
+    if (resolvedHasOnwardConnection) {
+      const tightSuffix = onwardLayoverMin !== null && onwardLayoverMin < 75
+        ? ` (${formatDuration(onwardLayoverMin)} tight onward layover)`
+        : '';
+      return `Full hub weight protects onward connection${onwardDestCode ? ` to ${onwardDestCode}` : ''}${tightSuffix}`;
+    }
+    if (isSevere) {
+      return 'Severe terminal disruption (cancellation / diversion / closure risk)';
+    }
+    return 'Attenuated weight: terminal arrival weather/delays rarely prevent boarding unless cancellations/closures occur';
+  };
 
   let activeGroundStop = false;
 
@@ -1147,17 +1274,28 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
     let anySevereForecast = false;
     for (const [code, st, isOrig] of [[origCode, origState, true], [destCode, destState, false]]) {
       if (!code) continue;
-      const roleTxt = isOrig ? 'Origin' : 'Dest';
+      const roleTxt = isOrig ? 'Origin' : destRoleLabel;
       const fcst = evaluateExtendedDateForecast(code, horizon.depDate, st);
       if (fcst.severe) {
         anySevereForecast = true;
-        const pen = fcst.risk === 'HIGH' ? (isOrig ? -12 : -10) : (isOrig ? -5 : -4);
+        const isSevereFcst = fcst.risk === 'HIGH' && /TS|FZRA|HVY SN/i.test(fcst.shortTag || '');
+        let pen;
+        if (isOrig) {
+          pen = fcst.risk === 'HIGH' ? -12 : -5;
+        } else if (resolvedHasOnwardConnection) {
+          pen = fcst.risk === 'HIGH' ? -10 : -5;
+        } else {
+          pen = fcst.risk === 'HIGH' ? (isSevereFcst ? -6 : -4) : -2;
+        }
         score += pen;
         reasons.push(fcst.summary);
+        const detailTxt = isOrig
+          ? fcst.summary
+          : `${fcst.summary} • ${buildDestRoleSubtext(isSevereFcst)}`;
         pushFactor(`${code} (${roleTxt}) Severe Forecast (${fcst.shortTag})`, pen, {
           category: 'weather',
-          tone: fcst.risk === 'HIGH' ? 'nogo' : 'caution',
-          detail: fcst.summary,
+          tone: (fcst.risk === 'HIGH' && (isOrig || resolvedHasOnwardConnection || isSevereFcst)) ? 'nogo' : 'caution',
+          detail: detailTxt,
           windowTag: formatFlightWindowTag(isOrig)
         });
       }
@@ -1170,23 +1308,52 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
       });
     }
   } else {
-    // Tactical Window (<= 36h out): apply full live METAR/TAF weather & active commercial FAA NAS rules
+    // Tactical Window (<= 36h out): apply role-aware live METAR/TAF weather & active commercial FAA NAS rules
     for (const [code, st, isOrig] of [[origCode, origState, true], [destCode, destState, false]]) {
       if (!code) continue;
-      const roleTxt = isOrig ? 'Origin' : 'Dest';
+      const roleTxt = isOrig ? 'Origin' : destRoleLabel;
       const winTag = formatFlightWindowTag(isOrig);
       const commercialFaa = getCommercialFaaEvents(st.faa);
       if (commercialFaa.length > 0) {
         const gs = commercialFaa.find((e) => e.type === 'GS' || (e.type === 'CLSD' && !e.gaOnly));
+        const rwyClosure = commercialFaa.find((e) => e.type === 'RWY');
         if (gs) {
           activeGroundStop = true;
-          score -= 22;
+          const pen = isOrig ? -22 : (resolvedHasOnwardConnection ? -20 : -9);
+          score += pen;
           reasons.push(`${code} FAA ${gs.detail}`);
-          pushFactor(`${code} (${roleTxt}) FAA Ground Stop / Closure`, -22, { category: 'faa', tone: 'nogo', detail: gs.detail, windowTag: winTag });
+          const detailTxt = isOrig
+            ? gs.detail
+            : `${gs.detail} • ${buildDestRoleSubtext(true)}`;
+          pushFactor(`${code} (${roleTxt}) FAA Ground Stop / Closure`, pen, {
+            category: 'faa',
+            tone: 'nogo',
+            detail: detailTxt,
+            windowTag: winTag
+          });
         } else {
-          score -= 9;
+          const isHighFaa = st.faa?.severity === 'HIGH';
+          const isSevereDestRwy = !isOrig && resolvedIsFinalLeg && Boolean(rwyClosure);
+          let pen;
+          if (isOrig) {
+            pen = isHighFaa ? -16 : -8;
+          } else if (resolvedHasOnwardConnection) {
+            pen = isHighFaa ? -14 : -7;
+          } else {
+            pen = isSevereDestRwy ? -9 : (isHighFaa ? -4 : -2);
+          }
+          score += pen;
           reasons.push(`${code} FAA ${st.faa.shortTag}`);
-          pushFactor(`${code} (${roleTxt}) FAA ${st.faa.shortTag}`, -9, { category: 'faa', tone: 'caution', detail: commercialFaa[0]?.detail || 'Active FAA NAS delay program', windowTag: winTag });
+          const baseDetail = commercialFaa[0]?.detail || 'Active FAA NAS delay program';
+          const detailTxt = isOrig
+            ? baseDetail
+            : `${baseDetail} • ${buildDestRoleSubtext(isSevereDestRwy)}`;
+          pushFactor(`${code} (${roleTxt}) FAA ${st.faa.shortTag}`, pen, {
+            category: 'faa',
+            tone: (isSevereDestRwy || (isHighFaa && (isOrig || resolvedHasOnwardConnection))) ? 'nogo' : 'caution',
+            detail: detailTxt,
+            windowTag: winTag
+          });
         }
       } else {
         // If cached st.faa only had GA/PPR closures and no manual override, rely on weather risk rather than stale GA-elevated risk
@@ -1197,16 +1364,54 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
         const wxSummary = st.manualRiskOverride && st.manualRiskOverride !== st.wx?.risk
           ? `Manual ${st.manualRiskOverride} watch active${st.wx?.plainSummary ? ` (current station: ${st.wx.plainSummary})` : ''}`
           : (st.wx?.plainSummary || (st.manualRiskOverride ? `Manual ${st.manualRiskOverride} risk override active` : 'Elevated station disruption risk'));
+
         if (risk === 'HIGH') {
-          const pen = isOrig ? -16 : -14;
+          let pen;
+          let tone = 'nogo';
+          let detailTxt = wxSummary;
+          if (isOrig) {
+            const severeDeice = isSevereOriginDeiceRisk(st);
+            pen = severeDeice ? -22 : -16;
+            if (severeDeice) {
+              detailTxt = `${wxSummary} • Severe winter de-icing / cancellation risk`;
+            }
+          } else if (resolvedHasOnwardConnection) {
+            pen = -14;
+            detailTxt = `${wxSummary} • ${buildDestRoleSubtext(false)}`;
+          } else {
+            const severeTerm = isSevereTerminalDisruption(st);
+            pen = severeTerm ? -9 : -4;
+            tone = severeTerm ? 'nogo' : 'caution';
+            detailTxt = `${wxSummary} • ${buildDestRoleSubtext(severeTerm)}`;
+          }
           score += pen;
           reasons.push(`${code} HIGH disruption risk`);
-          pushFactor(`${code} (${roleTxt}) HIGH WX / Ops Risk`, pen, { category: 'weather', tone: 'nogo', detail: wxSummary, windowTag: winTag });
+          pushFactor(`${code} (${roleTxt}) HIGH WX / Ops Risk`, pen, {
+            category: 'weather',
+            tone,
+            detail: detailTxt,
+            windowTag: winTag
+          });
         } else if (risk === 'MOD') {
-          const pen = isOrig ? -6 : -5;
+          let pen;
+          let detailTxt = wxSummary;
+          if (isOrig) {
+            pen = -8;
+          } else if (resolvedHasOnwardConnection) {
+            pen = -7;
+            detailTxt = `${wxSummary} • ${buildDestRoleSubtext(false)}`;
+          } else {
+            pen = -2;
+            detailTxt = `${wxSummary} • ${buildDestRoleSubtext(false)}`;
+          }
           score += pen;
           reasons.push(`${code} MOD WX/ops watch`);
-          pushFactor(`${code} (${roleTxt}) MOD WX / Ops Watch`, pen, { category: 'weather', tone: 'caution', detail: wxSummary, windowTag: winTag });
+          pushFactor(`${code} (${roleTxt}) MOD WX / Ops Risk`, pen, {
+            category: 'weather',
+            tone: 'caution',
+            detail: detailTxt,
+            windowTag: winTag
+          });
         }
       }
     }
@@ -1250,7 +1455,7 @@ export function evaluateLeg(leg, { partySize = 1, airportStates = {}, prevLeg = 
   };
 }
 
-export function evaluateTripBranches(trip, airportStates = {}, { savedCarriers = [] } = {}) {
+export function evaluateTripBranches(trip, airportStates = {}, { savedCarriers = [], nowMs = Date.now() } = {}) {
   const branchMap = new Map();
   const legs = trip?.legs || [];
 
@@ -1270,16 +1475,28 @@ export function evaluateTripBranches(trip, airportStates = {}, { savedCarriers =
     );
 
     const tripType = trip?.tripType || 'direct';
-    const scoredLegs = sortedLegs.map((leg, idx) => ({
-      leg,
-      eval: evaluateLeg(leg, {
-        partySize: trip.partySize,
-        airportStates,
-        prevLeg: idx > 0 ? sortedLegs[idx - 1] : null,
-        tripType,
-        savedCarriers
-      })
-    }));
+    const scoredLegs = sortedLegs.map((leg, idx) => {
+      const nextLeg = idx < sortedLegs.length - 1 ? sortedLegs[idx + 1] : null;
+      const isNextReturn = Boolean(nextLeg && isReturnSegment(nextLeg, leg, tripType));
+      const isFinalLeg = (idx === sortedLegs.length - 1) || isNextReturn;
+      const hasOnwardConnection = !isFinalLeg;
+      return {
+        leg,
+        eval: evaluateLeg(leg, {
+          partySize: trip.partySize,
+          airportStates,
+          prevLeg: idx > 0 ? sortedLegs[idx - 1] : null,
+          nextLeg,
+          legIndex: idx,
+          branchLegCount: sortedLegs.length,
+          isFinalLeg,
+          hasOnwardConnection,
+          tripType,
+          savedCarriers,
+          nowMs
+        })
+      };
+    });
 
     const evaluatedLegs = scoredLegs.filter((s) => !s.eval.awaitingLoads && s.eval.score !== null);
     const bottleneckItem = evaluatedLegs.length
