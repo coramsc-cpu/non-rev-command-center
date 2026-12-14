@@ -466,7 +466,14 @@ export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime
             ` : `
               <div class="faa-normal-row">
                 <span class="mono quiet">FAA NAS:</span>
-                <span>${feedRuntime.faaOk ? 'No active Ground Stops, GDPs, or closures' : 'Pending live refresh'}</span>
+                <span class="muted">${feedRuntime.faaOk
+                  ? 'Normal ops — no active Ground Stops or GDPs'
+                  : feedRuntime.loading
+                    ? 'Checking live FAA NAS…'
+                    : feedRuntime.faaNotice
+                      ? 'Unavailable (offline or upstream FAA timeout)'
+                      : 'Pending live refresh'
+                }</span>
               </div>
             `}
 

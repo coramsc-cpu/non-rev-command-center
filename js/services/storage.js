@@ -251,6 +251,7 @@ export function createDefaultState() {
     zedPortalUrls: normalizeZedPortalUrls(),
     learnedSchedules: {},
     rapidApiKey: '',
+    customProxyUrl: '',
     customWxAirports: [],
     airportStates: {},
     updatedAt: new Date().toISOString()
@@ -285,6 +286,7 @@ export function loadState() {
       zedPortalUrls: normalizeZedPortalUrls(parsed.zedPortalUrls),
       learnedSchedules: cleanSchedules,
       rapidApiKey: typeof parsed.rapidApiKey === 'string' ? parsed.rapidApiKey.trim() : '',
+      customProxyUrl: typeof parsed.customProxyUrl === 'string' ? parsed.customProxyUrl.trim() : '',
       customWxAirports: normalizeCustomWxAirports(parsed.customWxAirports),
       airportStates: parsed.airportStates && typeof parsed.airportStates === 'object' ? parsed.airportStates : {},
       updatedAt: parsed.updatedAt || new Date().toISOString()
@@ -413,6 +415,7 @@ export function saveState(state) {
     zedPortalUrls: normalizeZedPortalUrls(state.zedPortalUrls),
     learnedSchedules: prunedSchedules,
     rapidApiKey: typeof state.rapidApiKey === 'string' ? state.rapidApiKey.trim() : '',
+    customProxyUrl: typeof state.customProxyUrl === 'string' ? state.customProxyUrl.trim() : '',
     customWxAirports: normalizeCustomWxAirports(state.customWxAirports),
     airportStates: cleanAirportStates,
     updatedAt: state.updatedAt || new Date().toISOString()
@@ -514,6 +517,7 @@ export function validateImportedPayload(data) {
     zedPortalUrls: normalizeZedPortalUrls(data.zedPortalUrls),
     learnedSchedules: cleanSchedules,
     rapidApiKey: typeof data.rapidApiKey === 'string' ? data.rapidApiKey.trim() : '',
+    customProxyUrl: typeof data.customProxyUrl === 'string' ? data.customProxyUrl.trim() : '',
     customWxAirports: normalizeCustomWxAirports(data.customWxAirports),
     airportStates: data.airportStates && typeof data.airportStates === 'object' ? data.airportStates : {},
     updatedAt: data.updatedAt || new Date().toISOString()

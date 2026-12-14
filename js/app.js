@@ -35,7 +35,12 @@ import {
   pullFromGist,
   formatSyncTimestamp
 } from './services/gistSync.js';
-import { fetchFaaNasStatus, lookupFaaForAirport } from './services/faaNas.js';
+import {
+  fetchFaaNasStatus,
+  lookupFaaForAirport,
+  hasCustomProxyOverride,
+  DEFAULT_LOCAL_PROXY_URL
+} from './services/faaNas.js';
 import {
   lookupFlightSchedule,
   recordLearnedSchedule,
@@ -108,6 +113,15 @@ if (state.rapidApiKey && !scheduleApiConfig.rapidApiKey) {
   saveScheduleApiConfig(scheduleApiConfig);
 } else if (scheduleApiConfig.rapidApiKey && !state.rapidApiKey) {
   state.rapidApiKey = scheduleApiConfig.rapidApiKey;
+}
+
+// Keep optional custom proxy URL synchronized between Gist-synced state and local feedConfig
+if (state.customProxyUrl && !hasCustomProxyOverride(feedConfig)) {
+  feedConfig.useProxy = true;
+  feedConfig.proxyUrl = state.customProxyUrl;
+  saveFeedConfig(feedConfig);
+} else if (hasCustomProxyOverride(feedConfig) && !state.customProxyUrl) {
+  state.customProxyUrl = feedConfig.proxyUrl.trim();
 }
 
 const discoveryState = {
@@ -1649,7 +1663,9 @@ async function handleRefreshFeeds({ silent = false } = {}) {
   feedRuntime.faaNotice = faaRes.ok ? '' : (faaRes.error || '');
 
   const activeSources = [];
-  if (faaRes.ok) activeSources.push(faaRes.viaProxy ? 'FAA NAS (Proxy)' : 'FAA NAS');
+  if (faaRes.ok) {
+    activeSources.push(faaRes.via === 'custom-proxy' ? 'FAA NAS (Custom Proxy)' : 'FAA NAS (Live)');
+  }
   if (wxRes.sources?.length) activeSources.push(...wxRes.sources);
 
   feedRuntime.loading = false;
@@ -1763,7 +1779,9 @@ async function handleCheckManualAirport(rawInput) {
   else if (faaRes.ok) feedRuntime.faaNotice = '';
 
   const activeSources = [];
-  if (faaRes.ok) activeSources.push(faaRes.viaProxy ? 'FAA NAS (Proxy)' : 'FAA NAS');
+  if (faaRes.ok) {
+    activeSources.push(faaRes.via === 'custom-proxy' ? 'FAA NAS (Custom Proxy)' : 'FAA NAS (Live)');
+  }
   if (wxRes.sources?.length) activeSources.push(...wxRes.sources);
   if (activeSources.length) {
     feedRuntime.sources = [...new Set([...(feedRuntime.sources || []), ...activeSources])];
@@ -1907,6 +1925,11 @@ async function handlePullSync({ silent = false } = {}) {
     if (state.rapidApiKey) {
       scheduleApiConfig.rapidApiKey = state.rapidApiKey;
       saveScheduleApiConfig(scheduleApiConfig);
+    }
+    if (state.customProxyUrl) {
+      feedConfig.useProxy = true;
+      feedConfig.proxyUrl = state.customProxyUrl;
+      saveFeedConfig(feedConfig);
     }
     saveState(state);
     syncConfig.lastSyncedAt = result.syncedAt;
@@ -2227,10 +2250,17 @@ function wireEvents() {
     feedConfig = {
       ...feedConfig,
       useProxy: document.getElementById('feed-use-proxy').checked,
-      proxyUrl: document.getElementById('feed-proxy-url').value.trim() || '/api/proxy?url=',
+      proxyUrl: document.getElementById('feed-proxy-url').value.trim() || DEFAULT_LOCAL_PROXY_URL,
       autoFetchOnLoad: document.getElementById('feed-autofetch').checked
     };
     saveFeedConfig(feedConfig);
+
+    const nextCustomProxy = hasCustomProxyOverride(feedConfig) ? feedConfig.proxyUrl.trim() : '';
+    let stateUpdated = false;
+    if (nextCustomProxy !== (state.customProxyUrl || '')) {
+      state.customProxyUrl = nextCustomProxy;
+      stateUpdated = true;
+    }
 
     const rapidInput = document.getElementById('feed-rapidapi-key');
     if (rapidInput) {
@@ -2239,8 +2269,12 @@ function wireEvents() {
         scheduleApiConfig = { ...scheduleApiConfig, rapidApiKey: nextRapidKey };
         saveScheduleApiConfig(scheduleApiConfig);
         state.rapidApiKey = nextRapidKey;
-        commitState();
+        stateUpdated = true;
       }
+    }
+
+    if (stateUpdated) {
+      commitState();
     }
   };
 

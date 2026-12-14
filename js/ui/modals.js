@@ -568,7 +568,7 @@ export function openFeedSettingsModal(feedConfig, feedRuntime, rapidApiKey = '')
   const statusBox = document.getElementById('feed-modal-status');
   if (statusBox) {
     const srcText = feedRuntime?.sources?.length ? feedRuntime.sources.join(', ') : 'Not fetched yet';
-    const faaText = feedRuntime?.faaOk ? 'FAA NAS OK' : (feedRuntime?.faaNotice || 'FAA NAS pending');
+    const faaText = feedRuntime?.faaOk ? 'FAA NAS Live (/api/faa)' : (feedRuntime?.faaNotice || 'FAA NAS pending');
     const adbText = rapidApiKey?.trim() ? 'AeroDataBox RapidAPI READY' : 'AeroDataBox key not set';
     statusBox.textContent = `SOURCES: ${srcText} • ${faaText} • ${adbText}`;
   }

@@ -6,6 +6,93 @@
  */
 
 export const FAA_NAS_XML_URL = 'https://nasstatus.faa.gov/api/airport-status-information';
+export const SAME_ORIGIN_FAA_ENDPOINT = '/api/faa';
+export const DEFAULT_HOSTED_FAA_ENDPOINT = 'https://non-rev-command-center-5wq.pages.dev/api/faa';
+export const DEFAULT_LOCAL_PROXY_URL = '/api/proxy?url=';
+
+export function isLocalDevLocation(locationObj = (typeof window !== 'undefined' ? window.location : null)) {
+  if (!locationObj) return false;
+  const proto = String(locationObj.protocol || '').toLowerCase();
+  if (proto === 'file:') return true;
+  const host = String(locationObj.hostname || '').toLowerCase();
+  return !host ||
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '0.0.0.0' ||
+    host === '::1' ||
+    host === '[::1]' ||
+    host.endsWith('.local');
+}
+
+export function hasCustomProxyOverride(feedConfig = {}) {
+  if (!feedConfig?.useProxy) return false;
+  const raw = String(feedConfig.proxyUrl || '').trim();
+  if (!raw) return false;
+  // Built-in relative defaults should defer to the dedicated same-origin /api/faa endpoint
+  if (raw === DEFAULT_LOCAL_PROXY_URL || raw === '/api/proxy' || raw === SAME_ORIGIN_FAA_ENDPOINT) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Determine ordered FAA NAS fetch candidates so live FAA status works automatically
+ * on Cloudflare Pages (*.pages.dev / HTTPS) and localhost previews without manual config,
+ * while respecting an explicit custom proxy URL override in Feed Settings.
+ */
+export function resolveFaaEndpoints(
+  feedConfig = {},
+  locationObj = (typeof window !== 'undefined' ? window.location : null)
+) {
+  const candidates = [];
+  const pushUnique = (entry) => {
+    if (!entry?.url || candidates.some((c) => c.url === entry.url)) return;
+    candidates.push(entry);
+  };
+
+  const isLocal = isLocalDevLocation(locationObj);
+  const proto = String(locationObj?.protocol || '').toLowerCase();
+  const customOverride = hasCustomProxyOverride(feedConfig);
+
+  if (customOverride) {
+    pushUnique({
+      url: buildFeedUrl(FAA_NAS_XML_URL, feedConfig),
+      via: 'custom-proxy',
+      timeoutMs: 8500
+    });
+  }
+
+  if (!isLocal && (proto === 'https:' || proto === 'http:')) {
+    // Hosted on Cloudflare Pages (*.pages.dev) or non-localhost web origin: same-origin /api/faa first
+    pushUnique({
+      url: SAME_ORIGIN_FAA_ENDPOINT,
+      via: 'pages-faa',
+      timeoutMs: 8000
+    });
+    pushUnique({
+      url: `${DEFAULT_LOCAL_PROXY_URL}${encodeURIComponent(FAA_NAS_XML_URL)}`,
+      via: 'pages-proxy',
+      timeoutMs: 8000
+    });
+  } else {
+    // Local preview (localhost / 127.0.0.1 / file:): try local /api/faa if running wrangler pages dev,
+    // then automatically fall back to the deployed Cloudflare Pages /api/faa endpoint.
+    if (proto === 'http:' || proto === 'https:') {
+      pushUnique({
+        url: SAME_ORIGIN_FAA_ENDPOINT,
+        via: 'local-faa',
+        timeoutMs: 3000
+      });
+    }
+    pushUnique({
+      url: DEFAULT_HOSTED_FAA_ENDPOINT,
+      via: 'hosted-faa',
+      timeoutMs: 8000
+    });
+  }
+
+  return candidates;
+}
 
 export function buildFeedUrl(targetUrl, feedConfig = {}) {
   if (feedConfig?.useProxy && feedConfig?.proxyUrl?.trim()) {
@@ -284,72 +371,121 @@ export function parseFaaNasXml(xmlText) {
 }
 
 const FAA_CACHE_TTL_MS = 120000;
-let faaNasCache = { url: '', fetchedAt: 0, result: null };
+let faaNasCache = { key: '', fetchedAt: 0, result: null };
+
+function sanitizeByAirportMap(rawMap = {}) {
+  const out = {};
+  if (!rawMap || typeof rawMap !== 'object') return out;
+  for (const [code, entry] of Object.entries(rawMap)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const commercial = getCommercialFaaEvents(entry);
+    if (!commercial.length) continue;
+    const iata = String(entry.code || code || '').trim().toUpperCase();
+    if (!iata) continue;
+    out[iata] = {
+      ...entry,
+      code: iata,
+      events: commercial
+    };
+  }
+  return out;
+}
 
 /**
- * Fetch live FAA NAS Status with graceful fallback if CORS blocks direct browser request.
+ * Fetch live FAA NAS Status automatically via same-origin /api/faa on Cloudflare Pages
+ * (with hosted Pages fallback for localhost previews and optional custom proxy override).
  * Caches successful responses for 2 minutes unless forceRefresh is true.
  */
-export async function fetchFaaNasStatus(feedConfig = {}, { forceRefresh = false } = {}) {
-  const url = buildFeedUrl(FAA_NAS_XML_URL, feedConfig);
+export async function fetchFaaNasStatus(
+  feedConfig = {},
+  { forceRefresh = false, locationObj = (typeof window !== 'undefined' ? window.location : null) } = {}
+) {
+  const candidates = resolveFaaEndpoints(feedConfig, locationObj);
+  const cacheKey = candidates.map((c) => c.url).join('|');
   const now = Date.now();
   if (
     !forceRefresh &&
     faaNasCache.result &&
-    faaNasCache.url === url &&
+    faaNasCache.key === cacheKey &&
     now - faaNasCache.fetchedAt < FAA_CACHE_TTL_MS
   ) {
     return { ...faaNasCache.result, cached: true };
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
+  let lastError = '';
 
-  try {
-    const res = await fetch(url, {
-      method: 'GET',
-      signal: controller.signal,
-      cache: 'no-store'
-    });
-    clearTimeout(timer);
+  for (const candidate of candidates) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), candidate.timeoutMs || 8000);
 
-    if (!res.ok) {
-      throw new Error(`FAA feed returned HTTP ${res.status}`);
+    try {
+      const res = await fetch(candidate.url, {
+        method: 'GET',
+        signal: controller.signal,
+        cache: 'no-store'
+      });
+      clearTimeout(timer);
+
+      if (!res.ok) {
+        lastError = `HTTP ${res.status}`;
+        continue;
+      }
+
+      const text = await res.text();
+      const trimmed = text.trim();
+      if (!trimmed) {
+        lastError = 'empty response';
+        continue;
+      }
+
+      // Reject HTML 404/fallback pages (e.g., python3 -m http.server returning index/error HTML for /api/faa)
+      if (/^<!doctype\s+html\b|^<html\b/i.test(trimmed)) {
+        lastError = 'non-API HTML response';
+        continue;
+      }
+
+      let result;
+      if (trimmed.startsWith('<')) {
+        const parsed = parseFaaNasXml(trimmed);
+        result = {
+          ok: true,
+          via: candidate.via,
+          viaProxy: candidate.via === 'custom-proxy' || candidate.via === 'pages-proxy',
+          source: 'faa-xml',
+          updateTime: parsed.updateTime,
+          byAirport: parsed.byAirport
+        };
+      } else {
+        const json = JSON.parse(trimmed);
+        if (!json || typeof json !== 'object' || json.ok === false) {
+          lastError = json?.error || 'FAA endpoint reported error';
+          continue;
+        }
+        result = {
+          ok: true,
+          via: candidate.via,
+          viaProxy: candidate.via === 'custom-proxy' || candidate.via === 'pages-proxy',
+          source: json.source || 'faa-api',
+          updateTime: json.updateTime || new Date().toISOString(),
+          byAirport: sanitizeByAirportMap(json.byAirport || {})
+        };
+      }
+
+      faaNasCache = { key: cacheKey, fetchedAt: Date.now(), result };
+      return result;
+    } catch (err) {
+      clearTimeout(timer);
+      lastError = err?.name === 'AbortError' ? 'request timed out' : (err?.message || 'network error');
     }
-
-    const text = await res.text();
-    let result;
-    // Handle either XML or JSON responses gracefully
-    if (text.trim().startsWith('<')) {
-      const parsed = parseFaaNasXml(text);
-      result = {
-        ok: true,
-        viaProxy: Boolean(feedConfig?.useProxy && feedConfig?.proxyUrl),
-        updateTime: parsed.updateTime,
-        byAirport: parsed.byAirport
-      };
-    } else {
-      // Fallback JSON parse if a custom worker pre-parses JSON
-      const json = JSON.parse(text);
-      result = {
-        ok: true,
-        viaProxy: Boolean(feedConfig?.useProxy && feedConfig?.proxyUrl),
-        updateTime: json.updateTime || new Date().toISOString(),
-        byAirport: json.byAirport || {}
-      };
-    }
-
-    faaNasCache = { url, fetchedAt: Date.now(), result };
-    return result;
-  } catch (err) {
-    clearTimeout(timer);
-    return {
-      ok: false,
-      corsBlocked: true,
-      byAirport: {},
-      error: feedConfig?.useProxy
-        ? `FAA NAS proxy fetch failed (${err.message}). Verify Worker proxy URL.`
-        : 'Direct FAA NAS fetch blocked by browser CORS or offline. Enable Cloudflare Worker Proxy in Feed Settings for live FAA NAS status.'
-    };
   }
+
+  const customOverride = hasCustomProxyOverride(feedConfig);
+  return {
+    ok: false,
+    corsBlocked: false,
+    byAirport: {},
+    error: customOverride
+      ? `Live FAA NAS unavailable via custom proxy or /api/faa (${lastError || 'offline'}). Verify proxy URL or connection.`
+      : `Live FAA NAS unavailable (${lastError || 'offline or FAA timeout'}). Weather & manual risk overrides remain active.`
+  };
 }

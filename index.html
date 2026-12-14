@@ -701,15 +701,15 @@
       </div>
       <div class="modal__body">
         <div class="info-banner">
-          <strong>CORS &amp; Cloudflare Proxy:</strong> Open-Meteo works directly in browsers with no proxy. FAA NAS Status (<code>nasstatus.faa.gov</code>) and some AviationWeather endpoints may block direct browser CORS; enable the proxy below using the included Cloudflare Pages Function (<code>/api/proxy?url=</code>) or your own Cloudflare Worker URL.
+          <strong>Automatic Same-Origin FAA NAS (<code>/api/faa</code>):</strong> Live FAA Ground Stops, GDPs, delays, and closures load automatically on Cloudflare Pages with zero proxy configuration. Enable the optional override below only if you want to route through a custom Cloudflare Worker (synced via Gist).
         </div>
         <div class="form-grid">
           <div class="field field--full">
             <label class="toggle-row">
               <input id="feed-use-proxy" type="checkbox" />
               <span>
-                <strong>Route FAA NAS &amp; AviationWeather through Cloudflare Proxy</strong>
-                <small class="muted block">Recommended on Cloudflare Pages (uses <code>/api/proxy?url=</code>) or a custom Worker.</small>
+                <strong>Use Custom Cloudflare Worker Proxy Override</strong>
+                <small class="muted block">Optional override for FAA NAS &amp; AviationWeather (default <code>/api/faa</code> works automatically).</small>
               </span>
             </label>
           </div>

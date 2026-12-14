@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'nrfcc-v2.31.3';
+const CACHE_VERSION = 'nrfcc-v2.32.0';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -55,9 +55,9 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Never cache external APIs or the Cloudflare Pages aviation feed proxy
+  // Always bypass cache (NetworkOnly) for all /api/* Cloudflare Functions and external live feeds
   if (
-    url.pathname.startsWith('/api/proxy') ||
+    url.pathname.startsWith('/api/') ||
     url.hostname === 'api.github.com' ||
     url.hostname.includes('aviationweather.gov') ||
     url.hostname.includes('faa.gov') ||
@@ -68,9 +68,9 @@ self.addEventListener('fetch', (event) => {
     url.origin !== self.location.origin
   ) {
     event.respondWith(
-      fetch(request).catch(() => new Response(JSON.stringify({ error: 'Offline' }), {
+      fetch(request, { cache: 'no-store' }).catch(() => new Response(JSON.stringify({ ok: false, error: 'Offline' }), {
         status: 503,
-        headers: { 'Content-Type': 'application/json' }
+        headers: { 'Content-Type': 'application/json; charset=utf-8' }
       }))
     );
     return;
