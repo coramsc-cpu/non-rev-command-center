@@ -23,6 +23,262 @@ const OPEN_METEO_URL = 'https://api.open-meteo.com/v1/forecast';
 
 const RISK_RANK = { LOW: 0, MOD: 1, HIGH: 2 };
 
+export const METAR_STALE_MINUTES = 90;
+
+export function formatRelativeAge(ageMinutes) {
+  if (ageMinutes === null || ageMinutes === undefined || Number.isNaN(Number(ageMinutes))) return '';
+  const mins = Math.max(0, Math.round(Number(ageMinutes)));
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  const remM = mins % 60;
+  if (hrs < 24) return remM > 0 ? `${hrs}h ${remM}m ago` : `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  const remH = hrs % 24;
+  return days < 7 && remH > 0 ? `${days}d ${remH}h ago` : `${days}d ago`;
+}
+
+/**
+ * Parse 6-digit DDHHMMZ observation timestamp from a raw METAR string (e.g., "281653Z")
+ * and compare it against current UTC date/time.
+ * Flags as stale if day-of-month does not match today/yesterday UTC or age > 90 minutes.
+ */
+export function parseMetarTimestamp(rawMetar = '', nowMs = Date.now()) {
+  const m = /\b(\d{2})(\d{2})(\d{2})Z\b/.exec(String(rawMetar || ''));
+  if (!m) {
+    return {
+      valid: false,
+      rawToken: '',
+      day: null,
+      hour: null,
+      minute: null,
+      zuluLabel: '',
+      obsMs: null,
+      obsIso: null,
+      ageMinutes: null,
+      ageLabel: '',
+      sameOrYesterdayDay: false,
+      isStale: false
+    };
+  }
+
+  const day = parseInt(m[1], 10);
+  const hour = parseInt(m[2], 10);
+  const minute = parseInt(m[3], 10);
+  if (day < 1 || day > 31 || hour > 23 || minute > 59) {
+    return {
+      valid: false,
+      rawToken: m[0],
+      day: null,
+      hour: null,
+      minute: null,
+      zuluLabel: '',
+      obsMs: null,
+      obsIso: null,
+      ageMinutes: null,
+      ageLabel: '',
+      sameOrYesterdayDay: false,
+      isStale: false
+    };
+  }
+
+  const now = new Date(nowMs);
+  const y = now.getUTCFullYear();
+  const mo = now.getUTCMonth();
+
+  // Build valid UTC candidates across previous, current, and next month (handles month rollover)
+  const candidates = [];
+  for (const offset of [-1, 0, 1]) {
+    const dt = new Date(Date.UTC(y, mo + offset, day, hour, minute, 0, 0));
+    if (dt.getUTCDate() === day) {
+      candidates.push(dt.getTime());
+    }
+  }
+
+  // Prefer the most recent candidate not more than 15 minutes in the future
+  const pastCandidates = candidates.filter((ts) => ts <= nowMs + 15 * 60000);
+  let obsMs;
+  if (pastCandidates.length > 0) {
+    obsMs = Math.max(...pastCandidates);
+  } else if (candidates.length > 0) {
+    obsMs = candidates.reduce((best, ts) => (
+      Math.abs(ts - nowMs) < Math.abs(best - nowMs) ? ts : best
+    ), candidates[0]);
+  } else {
+    obsMs = Date.UTC(y, mo, day, hour, minute, 0, 0);
+  }
+
+  const todayUtcDay = now.getUTCDate();
+  const yesterdayUtcDay = new Date(nowMs - 86400000).getUTCDate();
+  const sameOrYesterdayDay = day === todayUtcDay || day === yesterdayUtcDay;
+  const ageMinutes = Math.round((nowMs - obsMs) / 60000);
+  const isStale = !sameOrYesterdayDay || ageMinutes > METAR_STALE_MINUTES || ageMinutes < -15;
+
+  return {
+    valid: true,
+    rawToken: m[0],
+    day,
+    hour,
+    minute,
+    zuluLabel: `${m[2]}:${m[3]}Z`,
+    obsMs,
+    obsIso: new Date(obsMs).toISOString(),
+    ageMinutes,
+    ageLabel: formatRelativeAge(ageMinutes),
+    sameOrYesterdayDay,
+    isStale
+  };
+}
+
+function formatOffsetLabel(offsetSec) {
+  const hrs = Math.round(Number(offsetSec) / 3600);
+  if (hrs === 0) return 'UTC';
+  return `UTC${hrs > 0 ? `+${hrs}` : hrs}`;
+}
+
+function formatTime12hParts(hour24, minute) {
+  const ampm = hour24 >= 12 ? 'PM' : 'AM';
+  const h12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+  const hh = String(h12).padStart(2, '0');
+  const mm = String(minute).padStart(2, '0');
+  return `${hh}:${mm} ${ampm}`;
+}
+
+/**
+ * Format a UTC timestamp into both airport-local 12h time (with tz abbreviation) and HH:MMZ.
+ * Uses IANA timezone first, then explicit utcOffsetSeconds, then longitude-derived offset.
+ */
+export function formatAirportLocalAndZulu(obsMs, { tz = '', utcOffsetSeconds = null, lon = null } = {}) {
+  if (obsMs === null || obsMs === undefined || Number.isNaN(Number(obsMs))) {
+    return { localLabel: '', zuluLabel: '' };
+  }
+  const dt = new Date(Number(obsMs));
+  if (Number.isNaN(dt.getTime())) return { localLabel: '', zuluLabel: '' };
+
+  const zuluLabel = `${String(dt.getUTCHours()).padStart(2, '0')}:${String(dt.getUTCMinutes()).padStart(2, '0')}Z`;
+
+  // 1. IANA timezone (e.g., "America/Detroit" -> "11:53 AM EST")
+  if (tz) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: tz,
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+        timeZoneName: 'short'
+      }).formatToParts(dt);
+      const hr = parts.find((p) => p.type === 'hour')?.value;
+      const min = parts.find((p) => p.type === 'minute')?.value;
+      const dp = parts.find((p) => p.type === 'dayPeriod')?.value;
+      const tzName = parts.find((p) => p.type === 'timeZoneName')?.value;
+      if (hr && min && dp) {
+        return {
+          localLabel: `${hr}:${min} ${dp}${tzName ? ` ${tzName}` : ''}`,
+          zuluLabel
+        };
+      }
+    } catch {
+      // fall through to numeric offset fallback
+    }
+  }
+
+  // 2. Explicit UTC offset seconds or longitude-derived offset
+  const effOffsetSec = typeof utcOffsetSeconds === 'number' && !Number.isNaN(utcOffsetSeconds)
+    ? utcOffsetSeconds
+    : (typeof lon === 'number' && !Number.isNaN(lon) ? Math.round(lon / 15) * 3600 : 0);
+
+  const shifted = new Date(dt.getTime() + effOffsetSec * 1000);
+  const localLabel = `${formatTime12hParts(shifted.getUTCHours(), shifted.getUTCMinutes())} ${formatOffsetLabel(effOffsetSec)}`;
+  return { localLabel, zuluLabel };
+}
+
+/**
+ * Format the right-rail header timestamp: "Page Updated • 01:37 PM PST (21:37Z)"
+ */
+export function formatPageUpdatedTimestamp(isoOrMs) {
+  if (!isoOrMs) return '';
+  const dt = new Date(isoOrMs);
+  if (Number.isNaN(dt.getTime())) return '';
+  const zulu = `${String(dt.getUTCHours()).padStart(2, '0')}:${String(dt.getUTCMinutes()).padStart(2, '0')}Z`;
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+      timeZoneName: 'short'
+    }).formatToParts(dt);
+    const hr = parts.find((p) => p.type === 'hour')?.value;
+    const min = parts.find((p) => p.type === 'minute')?.value;
+    const dp = parts.find((p) => p.type === 'dayPeriod')?.value;
+    const tzName = parts.find((p) => p.type === 'timeZoneName')?.value;
+    if (hr && min && dp) {
+      return `Page Updated • ${hr}:${min} ${dp}${tzName ? ` ${tzName}` : ''} (${zulu})`;
+    }
+  } catch {
+    // fallback below
+  }
+  return `Page Updated • ${formatTime12hParts(dt.getHours(), dt.getMinutes())} (${zulu})`;
+}
+
+/**
+ * Format a future-trip forecast timestamp: "Forecast • Dec 18 18:18 Local (23:18Z)"
+ */
+export function formatForecastTimestamp(isoDate = '', hhmm = '', { tz = '', utcOffsetSeconds = null, lon = null } = {}) {
+  const mDate = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(isoDate || '').trim());
+  if (!mDate) return '';
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const year = Number(mDate[1]);
+  const monthIdx = Number(mDate[2]) - 1;
+  const day = Number(mDate[3]);
+  const monLabel = months[monthIdx] || '';
+  const cleanTime = /^\d{2}:\d{2}$/.test(String(hhmm || '').trim()) ? String(hhmm).trim() : '';
+
+  if (!cleanTime) {
+    return `Forecast • ${monLabel} ${day} Local`;
+  }
+
+  const [hh, mm] = cleanTime.split(':').map(Number);
+
+  // Resolve airport's UTC offset on that future date so Zulu time respects DST
+  let offsetMin = null;
+  if (tz) {
+    try {
+      const approxUtc = new Date(Date.UTC(year, monthIdx, day, hh, mm, 0, 0));
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: tz,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+      }).formatToParts(approxUtc);
+      const getN = (type) => Number(parts.find((p) => p.type === type)?.value);
+      const locH = getN('hour') % 24;
+      const locAsUtc = Date.UTC(getN('year'), getN('month') - 1, getN('day'), locH, getN('minute'), 0, 0);
+      offsetMin = Math.round((locAsUtc - approxUtc.getTime()) / 60000);
+    } catch {
+      offsetMin = null;
+    }
+  }
+  if (offsetMin === null) {
+    if (typeof utcOffsetSeconds === 'number' && !Number.isNaN(utcOffsetSeconds)) {
+      offsetMin = Math.round(utcOffsetSeconds / 60);
+    } else if (typeof lon === 'number' && !Number.isNaN(lon)) {
+      offsetMin = Math.round(lon / 15) * 60;
+    }
+  }
+
+  if (offsetMin !== null) {
+    const utcMs = Date.UTC(year, monthIdx, day, hh, mm, 0, 0) - offsetMin * 60000;
+    const utcDt = new Date(utcMs);
+    const zulu = `${String(utcDt.getUTCHours()).padStart(2, '0')}:${String(utcDt.getUTCMinutes()).padStart(2, '0')}Z`;
+    return `Forecast • ${monLabel} ${day} ${cleanTime} Local (${zulu})`;
+  }
+
+  return `Forecast • ${monLabel} ${day} ${cleanTime} Local`;
+}
+
 export function riskLabelPlain(level) {
   if (level === 'HIGH') return 'High';
   if (level === 'MOD') return 'Moderate';
@@ -696,6 +952,8 @@ async function fetchOpenMeteoBatch(iataCodes) {
         gustKt: cur.wind_gusts_10m ?? null,
         windDir: cur.wind_direction_10m ?? null,
         visSm,
+        timezone: typeof entry.timezone === 'string' ? entry.timezone : '',
+        utcOffsetSeconds: typeof entry.utc_offset_seconds === 'number' ? entry.utc_offset_seconds : null,
         hourly,
         daily
       };
@@ -729,7 +987,8 @@ export async function fetchCombinedAviationWeather(iataCodes = [], { feedConfig 
   if (om.ok) sources.push('Open-Meteo');
 
   const results = {};
-  const nowIso = new Date().toISOString();
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
 
   for (const code of unique) {
     const prof = getAirportProfile(code);
@@ -740,29 +999,42 @@ export async function fetchCombinedAviationWeather(iataCodes = [], { feedConfig 
 
     if (!m && !t && !o && !faa) continue;
 
+    const metarInfo = parseMetarTimestamp(m?.rawOb || '', nowMs);
+    const metarIsStale = Boolean(m && metarInfo.valid && metarInfo.isStale);
+    const preferOpenMeteo = Boolean(metarIsStale && o);
+    const omFltCat = o?.visSm !== null && o?.visSm !== undefined
+      ? (o.visSm < 1 ? 'LIFR' : o.visSm < 3 ? 'IFR' : o.visSm < 5 ? 'MVFR' : 'VFR')
+      : 'VFR';
+
     const merged = {
       rawOb: m?.rawOb || '',
       rawTaf: t?.rawTaf || '',
-      fltCat: m?.fltCat || (o?.visSm !== null && o?.visSm < 1 ? 'LIFR' : o?.visSm !== null && o?.visSm < 3 ? 'IFR' : o?.visSm !== null && o?.visSm < 5 ? 'MVFR' : 'VFR'),
-      ceilingFt: m?.ceilingFt ?? null,
-      visSm: m?.visSm ?? o?.visSm ?? null,
-      windDir: m?.windDir ?? o?.windDir ?? null,
-      windKt: m?.windKt ?? o?.windKt ?? null,
-      gustKt: m?.gustKt ?? o?.gustKt ?? null,
-      tempC: m?.tempC ?? o?.tempC ?? null,
-      dewpointC: m?.dewpointC ?? o?.dewpointC ?? null,
+      fltCat: preferOpenMeteo ? omFltCat : (m?.fltCat || omFltCat),
+      ceilingFt: preferOpenMeteo ? null : (m?.ceilingFt ?? null),
+      visSm: preferOpenMeteo ? (o.visSm ?? m?.visSm ?? null) : (m?.visSm ?? o?.visSm ?? null),
+      windDir: preferOpenMeteo ? (o.windDir ?? m?.windDir ?? null) : (m?.windDir ?? o?.windDir ?? null),
+      windKt: preferOpenMeteo ? (o.windKt ?? m?.windKt ?? null) : (m?.windKt ?? o?.windKt ?? null),
+      gustKt: preferOpenMeteo ? (o.gustKt ?? m?.gustKt ?? null) : (m?.gustKt ?? o?.gustKt ?? null),
+      tempC: preferOpenMeteo ? (o.tempC ?? m?.tempC ?? null) : (m?.tempC ?? o?.tempC ?? null),
+      dewpointC: preferOpenMeteo ? (o.dewpointC ?? m?.dewpointC ?? null) : (m?.dewpointC ?? o?.dewpointC ?? null),
       precipMm: o?.precipMm ?? null,
       snowCm: o?.snowCm ?? null,
-      wxString: m?.wxString || '',
+      wxString: preferOpenMeteo ? '' : (m?.wxString || ''),
       wmoCode: o?.wmoCode ?? null,
       wmoDesc: o?.wmoDesc || '',
+      timezone: o?.timezone || prof?.tz || '',
+      utcOffsetSeconds: o?.utcOffsetSeconds ?? null,
+      metarStale: metarIsStale,
+      metarObsIso: metarInfo.valid ? metarInfo.obsIso : null,
+      primarySource: preferOpenMeteo ? 'Open-Meteo' : (m ? 'METAR' : (o ? 'Open-Meteo' : 'Live')),
       hourly: o?.hourly || [],
       daily: o?.daily || {},
       fetchedAt: nowIso,
       sources: [
-        ...(m ? ['METAR'] : []),
+        ...(preferOpenMeteo ? ['Open-Meteo'] : []),
+        ...(m ? [metarIsStale ? 'METAR (Stale)' : 'METAR'] : []),
         ...(t ? ['TAF'] : []),
-        ...(o ? ['Open-Meteo'] : [])
+        ...(!preferOpenMeteo && o ? ['Open-Meteo'] : [])
       ]
     };
 

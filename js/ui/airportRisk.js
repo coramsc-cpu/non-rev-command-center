@@ -10,7 +10,15 @@ import {
   celsiusToFahrenheit,
   celsiusDeltaToFahrenheit,
   cmToInches,
-  mmToInches
+  mmToInches,
+  METAR_STALE_MINUTES,
+  parseMetarTimestamp,
+  formatRelativeAge,
+  formatAirportLocalAndZulu,
+  formatPageUpdatedTimestamp,
+  formatForecastTimestamp,
+  computeWeatherHorizon,
+  evaluateExtendedDateForecast
 } from '../services/weather.js';
 import { formatSyncTimestamp } from '../services/gistSync.js';
 import { escapeHtml } from './builder.js';
@@ -286,19 +294,150 @@ function renderRiskSignalMeter(risk, isManual = false) {
   `;
 }
 
-function extractMetarObsTime(rawMetar = '') {
-  const m = /\b\d{2}(\d{2})(\d{2})Z\b/.exec(String(rawMetar || ''));
-  return m ? `${m[1]}:${m[2]}Z` : '';
+function findFutureForecastLegForAirport(code, activeTrip, nowMs) {
+  const legs = Array.isArray(activeTrip?.legs) ? activeTrip.legs : [];
+  if (!legs.length) return null;
+  const touching = [];
+  for (const leg of legs) {
+    const o = String(leg.origin || '').trim().toUpperCase();
+    const d = String(leg.dest || '').trim().toUpperCase();
+    if (o === code) {
+      touching.push({ date: leg.depDate || activeTrip.startDate || activeTrip.date || '', time: leg.dep || leg.depTime || '' });
+    }
+    if (d === code) {
+      touching.push({ date: leg.arrDate || leg.depDate || activeTrip.startDate || activeTrip.date || '', time: leg.arr || leg.arrTime || '' });
+    }
+  }
+  if (!touching.length) return null;
+
+  // Only switch the card into Forecast mode when ALL active-trip legs at this airport are in the >36h..14d extended forecast window
+  const horizons = touching.map((t) => ({ ...t, horizon: computeWeatherHorizon(t.date, t.time, nowMs) }));
+  if (!horizons.every((h) => h.horizon.window === 'extended')) return null;
+  horizons.sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.time).localeCompare(String(b.time)));
+  return horizons[0];
 }
 
-export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime, handlers) {
+function buildStationTimingBadgeHtml({ wx, metar, profile, futureLeg = null, nowMs = Date.now() }) {
+  const tzOpts = {
+    tz: wx?.timezone || profile?.tz || '',
+    utcOffsetSeconds: wx?.utcOffsetSeconds ?? null,
+    lon: typeof profile?.lon === 'number' ? profile.lon : null
+  };
+
+  const metarInfo = parseMetarTimestamp(metar, nowMs);
+  const fetchedMs = wx?.fetchedAt ? Date.parse(wx.fetchedAt) : NaN;
+  const fetchAgeMin = !Number.isNaN(fetchedMs) ? Math.max(0, Math.round((nowMs - fetchedMs) / 60000)) : null;
+  const hasFreshOpenMeteo = Boolean(
+    wx &&
+    (wx.primarySource === 'Open-Meteo' || (Array.isArray(wx.sources) && wx.sources.some((s) => /open-meteo/i.test(s)))) &&
+    fetchAgeMin !== null &&
+    fetchAgeMin <= METAR_STALE_MINUTES
+  );
+
+  // Future-trip forecast context (>36h to 14d with Open-Meteo daily forecast available)
+  if (futureLeg && wx?.daily?.[futureLeg.date]) {
+    const fcstLabel = formatForecastTimestamp(futureLeg.date, futureLeg.time, tzOpts);
+    return {
+      metarInfo,
+      isForecastMode: true,
+      hasFreshOpenMeteo,
+      html: `<div class="station-timing-row mono"><span class="station-timing-text station-timing-text--forecast">${escapeHtml(fcstLabel)}</span></div>`
+    };
+  }
+
+  if (!wx && !metarInfo.valid) {
+    return { metarInfo, isForecastMode: false, hasFreshOpenMeteo: false, html: '' };
+  }
+
+  // Stale METAR (>90 min old or day-of-month mismatch): flag explicitly with amber badge, never call "Current"
+  if (metarInfo.valid && metarInfo.isStale) {
+    const metarFmt = formatAirportLocalAndZulu(metarInfo.obsMs, tzOpts);
+    const staleBadge = `<span class="stale-metar-badge mono" title="Raw METAR ${escapeHtml(metarInfo.rawToken)} observed ${escapeHtml(metarFmt.localLabel)} (${escapeHtml(metarInfo.zuluLabel)}) — ${escapeHtml(metarInfo.ageLabel)}">Stale METAR (${escapeHtml(metarInfo.ageLabel)})</span>`;
+
+    if (hasFreshOpenMeteo) {
+      const omFmt = formatAirportLocalAndZulu(fetchedMs, tzOpts);
+      const omAge = formatRelativeAge(fetchAgeMin);
+      return {
+        metarInfo,
+        isForecastMode: false,
+        hasFreshOpenMeteo: true,
+        html: `
+          <div class="station-timing-row mono">
+            <span class="station-timing-text">Live Obs • ${escapeHtml(omFmt.localLabel)} (${escapeHtml(omFmt.zuluLabel)}) • ${escapeHtml(omAge)}</span>
+            ${staleBadge}
+          </div>
+        `
+      };
+    }
+
+    return {
+      metarInfo,
+      isForecastMode: false,
+      hasFreshOpenMeteo: false,
+      html: `
+        <div class="station-timing-row mono">
+          ${staleBadge}
+          <span class="station-timing-text">${escapeHtml(metarFmt.localLabel)} (${escapeHtml(metarInfo.zuluLabel)})</span>
+        </div>
+      `
+    };
+  }
+
+  // Fresh live METAR observation
+  if (metarInfo.valid) {
+    const metarFmt = formatAirportLocalAndZulu(metarInfo.obsMs, tzOpts);
+    return {
+      metarInfo,
+      isForecastMode: false,
+      hasFreshOpenMeteo,
+      html: `
+        <div class="station-timing-row mono">
+          <span class="station-timing-text">Live Obs • ${escapeHtml(metarFmt.localLabel)} (${escapeHtml(metarInfo.zuluLabel)}) • ${escapeHtml(metarInfo.ageLabel)}</span>
+        </div>
+      `
+    };
+  }
+
+  // Open-Meteo / live observation without METAR string
+  if (!Number.isNaN(fetchedMs)) {
+    const omFmt = formatAirportLocalAndZulu(fetchedMs, tzOpts);
+    const omAge = formatRelativeAge(fetchAgeMin);
+    if (fetchAgeMin > METAR_STALE_MINUTES) {
+      return {
+        metarInfo,
+        isForecastMode: false,
+        hasFreshOpenMeteo: false,
+        html: `
+          <div class="station-timing-row mono">
+            <span class="stale-metar-badge mono">Stale Obs (${escapeHtml(omAge)})</span>
+            <span class="station-timing-text">${escapeHtml(omFmt.localLabel)} (${escapeHtml(omFmt.zuluLabel)})</span>
+          </div>
+        `
+      };
+    }
+    return {
+      metarInfo,
+      isForecastMode: false,
+      hasFreshOpenMeteo: true,
+      html: `
+        <div class="station-timing-row mono">
+          <span class="station-timing-text">Live Obs • ${escapeHtml(omFmt.localLabel)} (${escapeHtml(omFmt.zuluLabel)}) • ${escapeHtml(omAge)}</span>
+        </div>
+      `
+    };
+  }
+
+  return { metarInfo, isForecastMode: false, hasFreshOpenMeteo: false, html: '' };
+}
+
+export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime, handlers, { nowMs = Date.now() } = {}) {
   const riskSubEl = typeof document !== 'undefined' ? document.getElementById('risk-conditions-sub') : null;
   if (riskSubEl) {
     const subLabel = feedRuntime?.loading
-      ? 'Updating current conditions…'
+      ? 'Updating live conditions…'
       : feedRuntime?.lastFetchedAt
-        ? `Current conditions · ${formatSyncTimestamp(feedRuntime.lastFetchedAt)}`
-        : 'Current conditions · Live METAR & FAA';
+        ? (formatPageUpdatedTimestamp(feedRuntime.lastFetchedAt) || `Page Updated • ${formatSyncTimestamp(feedRuntime.lastFetchedAt)}`)
+        : 'Live Obs & FAA NAS';
     riskSubEl.innerHTML = `<span class="panel-conditions-dot ${feedRuntime?.loading ? 'is-busy' : ''}" aria-hidden="true"></span><span>${escapeHtml(subLabel)}</span>`;
   }
 
@@ -383,14 +522,22 @@ export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime
     const hasManualOverride = Boolean(saved.manualRiskOverride);
     const autoOpenDetails = risk === 'MOD' || risk === 'HIGH' || isFocused;
 
-    const threatHeadline = buildStationThreatHeadline({
-      wx,
-      wxCat,
-      commercialFaa,
-      faa,
-      risk,
-      manualOverride: saved.manualRiskOverride
-    });
+    const futureLeg = findFutureForecastLegForAirport(code, activeTrip, nowMs);
+    const timing = buildStationTimingBadgeHtml({ wx, metar, profile, futureLeg, nowMs });
+    const futureFcst = timing.isForecastMode && futureLeg
+      ? evaluateExtendedDateForecast(code, futureLeg.date, saved)
+      : null;
+
+    const threatHeadline = futureFcst && !hasManualOverride
+      ? futureFcst.summary
+      : buildStationThreatHeadline({
+        wx,
+        wxCat,
+        commercialFaa,
+        faa,
+        risk,
+        manualOverride: saved.manualRiskOverride
+      });
 
     const tempF = celsiusToFahrenheit(wx?.tempC);
     const dewpointF = celsiusToFahrenheit(wx?.dewpointC);
@@ -440,8 +587,8 @@ export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime
 
         <div class="station-subname">
           <span>${escapeHtml(profile.name)} · <span class="mono">${escapeHtml(profile.icao)}</span></span>
-          ${wx ? `<span class="station-now-tag mono" title="Current live airport observation">· ${extractMetarObsTime(metar) ? `Current ${escapeHtml(extractMetarObsTime(metar))}` : 'Current'}</span>` : ''}
         </div>
+        ${timing.html}
 
         <div class="station-threat-line station-threat-line--${risk}">
           ${escapeHtml(threatHeadline)}
@@ -478,7 +625,7 @@ export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime
             `}
 
             ${wx ? `
-              <div class="wx-block-eyebrow mono">CURRENT OBSERVATION</div>
+              <div class="wx-block-eyebrow mono">${timing.metarInfo?.isStale && timing.hasFreshOpenMeteo ? 'LIVE OBSERVATION (OPEN-METEO)' : 'LIVE OBSERVATION'}</div>
               <div class="wx-metrics-grid" aria-label="Current aviation weather metrics">
                 <div class="wx-metric">
                   <span class="wx-metric__lbl">CEILING</span>
@@ -509,7 +656,10 @@ export function renderAirportRiskPanel(container, state, activeTrip, feedRuntime
 
             ${metar || taf ? `
               <div class="metar-stack">
-                ${metar ? `<div class="metar-box">${escapeHtml(metar)}</div>` : ''}
+                ${metar ? `
+                  ${timing.metarInfo?.isStale ? `<div class="wx-block-eyebrow wx-block-eyebrow--warn mono">RAW METAR (STALE • ${escapeHtml(timing.metarInfo.ageLabel)})</div>` : ''}
+                  <div class="metar-box">${escapeHtml(metar)}</div>
+                ` : ''}
                 ${taf ? `
                   <div class="wx-block-eyebrow mono">TAF TERMINAL FORECAST</div>
                   <div class="metar-box metar-box--taf">${escapeHtml(taf)}</div>

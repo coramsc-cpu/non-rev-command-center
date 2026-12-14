@@ -7510,3 +7510,40 @@ button.hero-lamp.is-open {
   color: var(--text-muted);
   margin-top: 2px;
 }
+
+.wx-block-eyebrow--warn {
+  color: var(--caution-bright);
+}
+
+.station-timing-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: -1px;
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+
+.station-timing-text {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.station-timing-text--forecast {
+  color: #bae6fd;
+}
+
+.stale-metar-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--caution-dim);
+  border: 1px solid var(--caution-border);
+  color: #fde68a;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
