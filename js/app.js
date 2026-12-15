@@ -7,6 +7,7 @@ import { getAirportProfile, registerDynamicAirport, RIPPLE_HUBS } from './data/a
 import { createBlankTrip, normalizeTripType, makeId } from './data/presets.js';
 import { PLAN_SLOTS, getPriorityMeta, normalizeZedPortalUrls } from './data/zedCarriers.js';
 import {
+  evaluateTripBranches,
   normalizeStandbyPosition,
   normalizeStandbyPositions,
   syncLegacyStandbyPosition,
@@ -26,6 +27,9 @@ import {
   saveFeedConfig,
   loadScheduleApiConfig,
   saveScheduleApiConfig,
+  loadRecentlyDeparted,
+  addRecentlyDeparted,
+  removeRecentlyDeparted,
   validateImportedPayload
 } from './services/storage.js';
 import {
@@ -55,6 +59,14 @@ import {
   searchRouteFlights,
   fetchAirportCarriers
 } from './services/routeFinder.js';
+import {
+  checkLegDepartureStatus,
+  evaluateTripDepartureCleanup,
+  getLegsToCheckForTrip,
+  getTripActivePlanLegs,
+  BACKUP_GRACE_MINUTES,
+  STATUS_THROTTLE_MS
+} from './services/flightStatus.js';
 import { fetchCombinedAviationWeather, resolveAirportStation } from './services/weather.js';
 import { startAviationClock } from './ui/clock.js';
 import { initGlobalDatePickers, normalizeDateISO } from './ui/datePicker.js';
@@ -193,6 +205,8 @@ const uiState = {
 
 let autoSyncTimer = null;
 let deferredInstallPrompt = null;
+let departureCheckInFlight = false;
+let departureCheckIntervalId = null;
 
 function getActiveTrip() {
   return state.trips.find((t) => t.id === state.activeTripId) || state.trips[0] || null;
@@ -824,6 +838,9 @@ function renderBoardOnly() {
     },
     onDeleteTrip(tripId) {
       deleteTripById(tripId);
+    },
+    onArchiveBoardedTrip(tripId) {
+      archiveBoardedTrip(tripId);
     },
     onVerifyLeg(legId) {
       handleVerifyManualLeg(legId);
@@ -1639,6 +1656,359 @@ function openAddLeg(branchName = null, slotCode = 'A', seq = 1, originOverride =
   });
 }
 
+// ===== AUTOMATIC DEPARTURE DETECTION, BACKUP PRUNING & TRIP AUTO-CLEANUP =====
+function archiveBoardedTrip(tripId) {
+  const target = (state.trips || []).find((t) => t.id === tripId);
+  if (!target) return;
+
+  const planALegs = getTripActivePlanLegs(target);
+  const trig = planALegs[planALegs.length - 1] || target.legs?.[0] || null;
+  const triggerRoute = trig?.origin && trig?.dest ? `${trig.origin} → ${trig.dest}` : (target.name || '');
+  const triggerFlight = trig?.flight || '';
+
+  addRecentlyDeparted({
+    kind: 'trip',
+    removedAt: new Date().toISOString(),
+    triggerFlight,
+    triggerRoute,
+    source: 'manual-archive',
+    trip: target
+  });
+
+  state.trips = state.trips.filter((t) => t.id !== tripId);
+  if (state.trips.length === 0) {
+    const fresh = normalizeTrip(createBlankTrip(state.homeBase || 'SEA', {
+      name: `My Non-Rev Trip (${state.homeBase || 'SEA'})`,
+      status: 'firm'
+    }));
+    state.trips = [fresh];
+    state.activeTripId = fresh.id;
+  } else if (state.activeTripId === tripId) {
+    state.activeTripId = state.trips[0].id;
+  }
+  uiState.boardFilter = 'ALL';
+
+  commitState({ markDirty: true });
+  showToast(`Archived boarded trip: ${target.name}`, 'go', {
+    actionLabel: 'Undo',
+    onAction: () => restoreDepartedTrip(target.id),
+    durationMs: 8500
+  });
+  if (isSyncConfigured(syncConfig)) {
+    handlePushSync({ silent: true });
+  }
+}
+
+function restoreDepartedTrip(entryId) {
+  const { removed } = removeRecentlyDeparted(entryId);
+  if (!removed) {
+    showToast('Item is no longer in the 24-hour recovery bin.', 'caution');
+    return;
+  }
+
+  const suppressUntil = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+
+  // Restore a pruned backup plan (Plan B, C, or D) back into its parent trip
+  if (removed.kind === 'backup' && Array.isArray(removed.legs) && removed.legs.length > 0) {
+    const restoredLegs = removed.legs.map((l) => {
+      const nextLeg = {
+        ...l,
+        planSlot: l.planSlot || removed.planSlot || 'B',
+        branch: l.branch || removed.branchName || `Plan ${removed.planSlot || 'B'}`,
+        autoPruneSuppressedUntil: suppressUntil
+      };
+      if (nextLeg.status === 'DEPARTED') {
+        nextLeg.status = 'SCHEDULED';
+        delete nextLeg.departedAt;
+      }
+      return nextLeg;
+    });
+
+    const parentTrip = (state.trips || []).find((t) => t.id === removed.tripId);
+    if (parentTrip) {
+      const restoredIds = new Set(restoredLegs.map((l) => l.id));
+      parentTrip.legs = [
+        ...(parentTrip.legs || []).filter((l) => !restoredIds.has(l.id)),
+        ...restoredLegs
+      ];
+      parentTrip.updatedAt = new Date().toISOString();
+      state.activeTripId = parentTrip.id;
+      uiState.boardFilter = 'ALL';
+      commitState({ markDirty: true });
+      const lbl = removed.triggerFlight || removed.triggerRoute || 'backup';
+      showToast(`Restored Plan ${removed.planSlot} (${lbl}) to "${parentTrip.name}".`, 'go');
+    } else {
+      const recreated = normalizeTrip(createBlankTrip(state.homeBase || 'SEA', {
+        id: removed.tripId || makeId('trip'),
+        name: removed.tripName || removed.triggerRoute || `Restored Plan ${removed.planSlot}`,
+        status: 'firm',
+        legs: restoredLegs
+      }));
+      recreated.autoRemoveSuppressedUntil = suppressUntil;
+      const existing = state.trips || [];
+      const cleaned = existing.length === 1 && (!existing[0].legs || existing[0].legs.length === 0)
+        ? []
+        : existing;
+      state.trips = [recreated, ...cleaned];
+      state.activeTripId = recreated.id;
+      uiState.boardFilter = 'ALL';
+      commitState({ markDirty: true });
+      showToast(`Restored Plan ${removed.planSlot} backup into "${recreated.name}".`, 'go');
+    }
+
+    if (isSyncConfigured(syncConfig)) {
+      handlePushSync({ silent: true });
+    }
+    return;
+  }
+
+  if (!removed.trip) {
+    showToast('Trip is no longer in the 24-hour recovery bin.', 'caution');
+    return;
+  }
+
+  const restored = normalizeTrip(removed.trip);
+  // Reset any auto-marked DEPARTED leg status and suppress re-removal for 24h so user can pivot to Plan B/C
+  restored.legs = (restored.legs || []).map((l) => {
+    if (l.status !== 'DEPARTED') return l;
+    const copy = { ...l, status: 'SCHEDULED' };
+    delete copy.departedAt;
+    return copy;
+  });
+  restored.autoRemoveSuppressedUntil = suppressUntil;
+  restored.updatedAt = new Date().toISOString();
+
+  // Remove any duplicate with same ID and drop empty placeholder if it's the only trip
+  const existing = (state.trips || []).filter((t) => t.id !== restored.id);
+  const cleaned = existing.length === 1 && (!existing[0].legs || existing[0].legs.length === 0)
+    ? []
+    : existing;
+  state.trips = [restored, ...cleaned];
+  state.activeTripId = restored.id;
+  uiState.boardFilter = 'ALL';
+  commitState({ markDirty: true });
+  showToast(`Restored "${restored.name}" — Plan B/C ready.`, 'go');
+  if (isSyncConfigured(syncConfig)) {
+    handlePushSync({ silent: true });
+  }
+}
+
+async function runDepartureAutoCleanup({ reason = 'interval', force = false } = {}) {
+  if (departureCheckInFlight) return;
+  if (feedConfig.autoRemoveDeparted === false) return;
+  if (!Array.isArray(state.trips) || state.trips.length === 0) return;
+
+  departureCheckInFlight = true;
+  const nowMs = Date.now();
+  const graceMinutes = [30, 60, 90].includes(Number(feedConfig.departureGraceMinutes))
+    ? Number(feedConfig.departureGraceMinutes)
+    : 60;
+
+  try {
+    // Prune any expired (>24h) recovery entries opportunistically
+    loadRecentlyDeparted(nowMs);
+
+    const removedRecords = [];
+    const prunedBackupRecords = [];
+    let planATransitioned = false;
+    let stateMutated = false;
+
+    for (const trip of [...state.trips]) {
+      if (!trip || !Array.isArray(trip.legs) || trip.legs.length === 0) continue;
+
+      // Respect 24h suppression on user-restored trips so they aren't re-removed immediately
+      if (trip.autoRemoveSuppressedUntil) {
+        const supMs = Date.parse(trip.autoRemoveSuppressedUntil);
+        if (!Number.isNaN(supMs) && nowMs < supMs) continue;
+      }
+
+      const targets = getLegsToCheckForTrip(trip, {
+        primaryGraceMinutes: graceMinutes,
+        backupGraceMinutes: BACKUP_GRACE_MINUTES,
+        nowMs
+      });
+      if (!targets.length) continue;
+
+      const statusByLegId = new Map();
+      for (const target of targets) {
+        const st = await checkLegDepartureStatus(target.leg, {
+          tripDate: trip.startDate || trip.date || '',
+          airportStates: state.airportStates || {},
+          scheduleApiConfig,
+          feedConfig,
+          graceBufferMinutes: target.graceMinutes,
+          nowMs,
+          force
+        });
+        statusByLegId.set(target.leg.id, st);
+      }
+
+      const planALegsBefore = (trip.legs || []).filter((l) => !l.planSlot || l.planSlot === 'A');
+      const planAWasAlreadyDeparted = planALegsBefore.length > 0 && planALegsBefore.every((l) => l.status === 'DEPARTED');
+
+      const decision = evaluateTripDepartureCleanup(trip, statusByLegId, { nowMs });
+
+      // Apply in-place leg status updates (delayed revised times, canceled alerts)
+      for (const upd of decision.delayedUpdates || []) {
+        const targetLeg = trip.legs.find((l) => l.id === upd.legId);
+        if (!targetLeg) continue;
+        if (
+          targetLeg.revisedDepUtc !== upd.revisedDepUtc ||
+          (upd.revisedDepLocal && targetLeg.revisedDepLocal !== upd.revisedDepLocal) ||
+          (targetLeg.status !== 'DELAYED' && targetLeg.status !== 'CLEARED' && targetLeg.status !== 'LISTED')
+        ) {
+          targetLeg.revisedDepUtc = upd.revisedDepUtc;
+          if (upd.revisedDepLocal) targetLeg.revisedDepLocal = upd.revisedDepLocal;
+          if (targetLeg.status === 'SCHEDULED' || !targetLeg.status) {
+            targetLeg.status = 'DELAYED';
+          }
+          stateMutated = true;
+        }
+      }
+
+      for (const canc of decision.canceledLegIds || []) {
+        const targetLeg = trip.legs.find((l) => l.id === canc.legId);
+        if (targetLeg && targetLeg.status !== 'CANCELED') {
+          targetLeg.status = 'CANCELED';
+          stateMutated = true;
+          showToast(`⚠ ${targetLeg.flight || 'Flight'} (${targetLeg.origin} → ${targetLeg.dest}) CANCELED — pivot to Plan B/C.`, 'nogo', { durationMs: 7000 });
+        }
+      }
+
+      if (decision.action === 'REMOVE_TRIP') {
+        const activeLegs = getTripActivePlanLegs(trip);
+        const trig = decision.triggerLeg || activeLegs[activeLegs.length - 1] || trip.legs[0];
+        const routeStr = trig?.origin && trig?.dest ? `${trig.origin} → ${trig.dest}` : (trip.name || '');
+        const flightStr = trig?.flight || '';
+        const record = {
+          kind: 'trip',
+          removedAt: new Date(nowMs).toISOString(),
+          triggerFlight: flightStr,
+          triggerRoute: routeStr,
+          source: decision.source || 'schedule-fallback',
+          trip
+        };
+        addRecentlyDeparted(record, nowMs);
+        removedRecords.push(record);
+        state.trips = state.trips.filter((t) => t.id !== trip.id);
+        stateMutated = true;
+      } else if (decision.action === 'UPDATE_ONLY') {
+        for (const dep of decision.departedLegIds || []) {
+          const targetLeg = trip.legs.find((l) => l.id === dep.legId);
+          if (targetLeg && targetLeg.status !== 'DEPARTED') {
+            targetLeg.status = 'DEPARTED';
+            targetLeg.departedAt = dep.actualDep || new Date(nowMs).toISOString();
+            stateMutated = true;
+          }
+        }
+
+        // Auto-prune expired backup branches (Plan B, C, D) and stash them in 24h recovery bin
+        for (const bkp of decision.prunedBackups || []) {
+          const prunedIds = new Set((bkp.legs || []).map((l) => l.id));
+          if (!prunedIds.size) continue;
+          const beforeCount = trip.legs.length;
+          trip.legs = trip.legs.filter((l) => !prunedIds.has(l.id));
+          if (trip.legs.length === beforeCount) continue;
+
+          const firstLeg = bkp.legs[0];
+          const lastLeg = bkp.legs[bkp.legs.length - 1];
+          const routeStr = firstLeg?.origin && lastLeg?.dest
+            ? `${firstLeg.origin} → ${lastLeg.dest}`
+            : (bkp.branchName || `Plan ${bkp.slot}`);
+          const flightStr = bkp.triggerLeg?.flight || firstLeg?.flight || '';
+          const recordId = `bkp_${trip.id}_${bkp.slot}_${nowMs}`;
+          const bkpRecord = {
+            id: recordId,
+            kind: 'backup',
+            tripId: trip.id,
+            tripName: trip.name || '',
+            planSlot: bkp.slot,
+            branchName: bkp.branchName || `Plan ${bkp.slot}`,
+            removedAt: new Date(nowMs).toISOString(),
+            triggerFlight: flightStr,
+            triggerRoute: routeStr,
+            source: bkp.source || 'schedule-fallback',
+            legs: bkp.legs
+          };
+          addRecentlyDeparted(bkpRecord, nowMs);
+          prunedBackupRecords.push(bkpRecord);
+
+          if (trip.id === state.activeTripId && uiState.boardFilter === `PLAN_${bkp.slot}`) {
+            uiState.boardFilter = 'ALL';
+          }
+          trip.updatedAt = new Date(nowMs).toISOString();
+          stateMutated = true;
+        }
+
+        // Gate-Side Safeguard: Plan A just departed while backups remain — auto-focus strongest backup
+        if (decision.planADepartedWithBackups && !planAWasAlreadyDeparted) {
+          planATransitioned = true;
+          trip.updatedAt = new Date(nowMs).toISOString();
+          if (trip.id === state.activeTripId) {
+            const ev = evaluateTripBranches(trip, state.airportStates || {}, {
+              savedCarriers: state.zedCarriers || [],
+              nowMs
+            });
+            const focusTarget = ev.bestBranch || ev.strongestActiveBackup;
+            if (focusTarget?.planSlot) {
+              uiState.boardFilter = `PLAN_${focusTarget.planSlot}`;
+            }
+          }
+        }
+      }
+    }
+
+    const activeWasRemoved = !state.trips.some((t) => t.id === state.activeTripId);
+    if (removedRecords.length > 0) {
+      if (state.trips.length === 0) {
+        const fresh = normalizeTrip(createBlankTrip(state.homeBase || 'SEA', {
+          name: `My Non-Rev Trip (${state.homeBase || 'SEA'})`,
+          status: 'firm'
+        }));
+        state.trips = [fresh];
+        state.activeTripId = fresh.id;
+        uiState.boardFilter = 'ALL';
+      } else if (activeWasRemoved) {
+        state.activeTripId = state.trips[0].id;
+        uiState.boardFilter = 'ALL';
+      }
+    }
+
+    if (removedRecords.length > 0 || prunedBackupRecords.length > 0 || stateMutated) {
+      commitState({ markDirty: true });
+    }
+
+    for (const rec of removedRecords) {
+      const label = rec.triggerRoute && rec.triggerFlight
+        ? `${rec.triggerRoute} (${rec.triggerFlight})`
+        : (rec.trip.name || rec.triggerRoute || 'Departed flight');
+      showToast(`Auto-removed departed trip: ${label}`, 'caution', {
+        actionLabel: 'Undo',
+        onAction: () => restoreDepartedTrip(rec.trip.id),
+        durationMs: 8500
+      });
+    }
+
+    for (const bkp of prunedBackupRecords) {
+      const flightPart = bkp.triggerFlight ? ` (${bkp.triggerFlight})` : '';
+      showToast(`Pruned departed backup: Plan ${bkp.planSlot}${flightPart}`, 'caution', {
+        actionLabel: 'Undo',
+        onAction: () => restoreDepartedTrip(bkp.id),
+        durationMs: 8500
+      });
+    }
+
+    // Immediately push to GitHub Gist so removed trips & pruned backups sync across mobile & desktop
+    if ((removedRecords.length > 0 || prunedBackupRecords.length > 0 || planATransitioned) && isSyncConfigured(syncConfig)) {
+      handlePushSync({ silent: true });
+    }
+  } catch (err) {
+    console.warn(`[DepartureCleanup:${reason}] Check skipped:`, err);
+  } finally {
+    departureCheckInFlight = false;
+  }
+}
+
 // ===== LIVE FAA NAS + AVIATION WEATHER (METAR/TAF + OPEN-METEO) =====
 async function handleRefreshFeeds({ silent = false } = {}) {
   const btn = document.getElementById('btn-refresh-wx');
@@ -2247,11 +2617,16 @@ function wireEvents() {
   });
 
   const saveFeedFormInputs = () => {
+    const autoRemoveEl = document.getElementById('feed-auto-remove-departed');
+    const graceEl = document.getElementById('feed-departure-grace');
+    const parsedGrace = Number(graceEl?.value);
     feedConfig = {
       ...feedConfig,
       useProxy: document.getElementById('feed-use-proxy').checked,
       proxyUrl: document.getElementById('feed-proxy-url').value.trim() || DEFAULT_LOCAL_PROXY_URL,
-      autoFetchOnLoad: document.getElementById('feed-autofetch').checked
+      autoFetchOnLoad: document.getElementById('feed-autofetch').checked,
+      autoRemoveDeparted: autoRemoveEl ? Boolean(autoRemoveEl.checked) : feedConfig.autoRemoveDeparted !== false,
+      departureGraceMinutes: [30, 60, 90].includes(parsedGrace) ? parsedGrace : 60
     };
     saveFeedConfig(feedConfig);
 
@@ -2839,9 +3214,13 @@ function wireEvents() {
     document.getElementById('modal-new-trip')?.close();
   });
 
-  // Trip Portfolio Modal (delegated events handle + New Trip, Switch, Toggle, Cycle Type, Duplicate, Delete)
+  // Trip Portfolio Modal (delegated events handle + New Trip, Switch, Toggle, Cycle Type, Duplicate, Delete, Restore)
   const tripManagerHandlers = {
     getState: () => state,
+    getRecentlyDeparted: () => loadRecentlyDeparted(),
+    onRestoreDepartedTrip(id) {
+      restoreDepartedTrip(id);
+    },
     onOpenNewTripModal() {
       openNewTripModal(state.homeBase);
     },
@@ -3165,6 +3544,13 @@ function wireEvents() {
     document.getElementById('btn-install-pwa')?.classList.add('hidden');
     document.getElementById('ops-install-wrap')?.classList.add('hidden');
   });
+
+  // Re-check departed trips when returning to the tab / mobile PWA (throttled at 10m per flight)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      runDepartureAutoCleanup({ reason: 'visibilitychange' });
+    }
+  });
 }
 
 function saveSyncFormInputs() {
@@ -3202,8 +3588,19 @@ function init() {
   registerServiceWorker();
 
   if (syncConfig.autoSync && isSyncConfigured(syncConfig) && !syncConfig.dirty) {
-    handlePullSync({ silent: true });
+    handlePullSync({ silent: true }).finally(() => {
+      runDepartureAutoCleanup({ reason: 'startup-post-sync' });
+    });
+  } else {
+    runDepartureAutoCleanup({ reason: 'startup' });
   }
+
+  if (departureCheckIntervalId) clearInterval(departureCheckIntervalId);
+  departureCheckIntervalId = setInterval(() => {
+    if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+      runDepartureAutoCleanup({ reason: 'interval' });
+    }
+  }, STATUS_THROTTLE_MS);
 
   if (feedConfig.autoFetchOnLoad) {
     handleRefreshFeeds({ silent: true });

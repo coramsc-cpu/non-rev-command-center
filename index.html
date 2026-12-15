@@ -434,6 +434,7 @@
               <option value="WEIGHT_RESTR">Payload / Weight Restricted</option>
               <option value="LISTED">Listed (Checked In)</option>
               <option value="CLEARED">Seat Cleared</option>
+              <option value="DEPARTED">Departed ✓</option>
               <option value="CANCELED">Canceled / Scrubbed</option>
             </select>
           </div>
@@ -673,6 +674,7 @@
         <div id="portfolio-new-trip-panel" class="portfolio-create-card hidden"></div>
         <div id="trip-portfolio-summary" class="portfolio-summary"></div>
         <div id="trip-manager-list" class="trip-list"></div>
+        <div id="recently-departed-region" class="recently-departed-region"></div>
         <div class="divider"></div>
         <div class="backup-bar">
           <button id="btn-export-json" class="btn btn--subtle" type="button">Export JSON</button>
@@ -732,6 +734,24 @@
                 <small class="muted block">Updates active trip airports and the 10-hub Ripple Monitor automatically.</small>
               </span>
             </label>
+          </div>
+          <div class="divider field--full"></div>
+          <div class="field field--full">
+            <label class="toggle-row">
+              <input id="feed-auto-remove-departed" type="checkbox" checked />
+              <span>
+                <strong>Auto-Remove Departed Trips</strong>
+                <small class="muted block">Automatically archives departed flights into a 24-hour recovery bin using live AeroDataBox status (T-15m to T+6h) or schedule fallback.</small>
+              </span>
+            </label>
+          </div>
+          <div class="field field--full">
+            <label class="field__label" for="feed-departure-grace">Offline / Schedule Fallback Grace Period</label>
+            <select id="feed-departure-grace" class="input-select">
+              <option value="30">30 min after scheduled departure</option>
+              <option value="60" selected>60 min after scheduled departure (Default)</option>
+              <option value="90">90 min after scheduled departure</option>
+            </select>
           </div>
         </div>
         <div id="feed-modal-status" class="sync-diagnostic"></div>

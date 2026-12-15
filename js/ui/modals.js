@@ -18,6 +18,7 @@ import { normalizeTripType } from '../data/presets.js';
 import { normalizeZedPortalUrls } from '../data/zedCarriers.js';
 import { escapeHtml, buildZedCopyRef, renderZedPortalPills } from './builder.js';
 import { normalizeDateISO } from './datePicker.js';
+import { formatRelativeAge } from '../services/weather.js';
 
 export const TRIP_TYPE_META = {
   direct: { code: 'direct', label: 'DIRECT 1-WAY', shortLabel: 'Direct (1-Way)', cls: 'trip-type-pill--direct' },
@@ -471,16 +472,36 @@ export function renderRouteFlightPicker(
   }
 }
 
-export function showToast(message, variant = 'info') {
+export function showToast(message, variant = 'info', { actionLabel = '', onAction = null, durationMs = 0 } = {}) {
   const region = document.getElementById('toast-region');
   if (!region) return;
   const el = document.createElement('div');
   el.className = `toast ${variant === 'go' ? 'toast--go' : variant === 'caution' ? 'toast--caution' : variant === 'nogo' ? 'toast--nogo' : ''}`;
-  el.textContent = message;
+
+  const msgSpan = document.createElement('span');
+  msgSpan.className = 'toast__msg';
+  msgSpan.textContent = message;
+  el.appendChild(msgSpan);
+
+  let timer = null;
+  if (actionLabel && typeof onAction === 'function') {
+    const actBtn = document.createElement('button');
+    actBtn.type = 'button';
+    actBtn.className = 'toast__action';
+    actBtn.textContent = actionLabel;
+    actBtn.addEventListener('click', () => {
+      if (timer) clearTimeout(timer);
+      el.remove();
+      onAction();
+    });
+    el.appendChild(actBtn);
+  }
+
   region.appendChild(el);
-  setTimeout(() => {
+  const ttl = durationMs > 0 ? durationMs : (actionLabel ? 8000 : 3600);
+  timer = setTimeout(() => {
     el.remove();
-  }, 3600);
+  }, ttl);
 }
 
 export function wireModalClosers() {
@@ -556,6 +577,10 @@ export function openFeedSettingsModal(feedConfig, feedRuntime, rapidApiKey = '')
   document.getElementById('feed-use-proxy').checked = Boolean(feedConfig.useProxy);
   document.getElementById('feed-proxy-url').value = feedConfig.proxyUrl || '/api/proxy?url=';
   document.getElementById('feed-autofetch').checked = Boolean(feedConfig.autoFetchOnLoad);
+  const autoRemoveEl = document.getElementById('feed-auto-remove-departed');
+  if (autoRemoveEl) autoRemoveEl.checked = feedConfig.autoRemoveDeparted !== false;
+  const graceEl = document.getElementById('feed-departure-grace');
+  if (graceEl) graceEl.value = String([30, 60, 90].includes(Number(feedConfig.departureGraceMinutes)) ? Number(feedConfig.departureGraceMinutes) : 60);
 
   const rapidInput = document.getElementById('feed-rapidapi-key');
   if (rapidInput) {
@@ -1157,6 +1182,12 @@ function bindTripPortfolioDelegation(dialog) {
       } else if (pAction === 'cancel-new-trip') {
         portfolioShowNewForm = false;
         renderPortfolioNewTripForm(handlers.getState().homeBase);
+      } else if (pAction === 'restore-departed') {
+        const restoreId = actionBtn.dataset.tripId;
+        if (restoreId && handlers.onRestoreDepartedTrip) {
+          handlers.onRestoreDepartedTrip(restoreId);
+          renderTripPortfolioContents(handlers.getState(), portfolioFilterState);
+        }
       }
       return;
     }
@@ -1548,6 +1579,99 @@ function renderTripPortfolioContents(state, filterStatus = 'ALL') {
       </article>
     `;
   }).join('') || '<div class="empty-state">No trips match this status filter.</div>';
+
+  renderRecentlyDepartedSection();
+}
+
+function renderRecentlyDepartedSection() {
+  const region = document.getElementById('recently-departed-region');
+  if (!region) return;
+  const items = portfolioHandlersRef?.getRecentlyDeparted
+    ? portfolioHandlersRef.getRecentlyDeparted()
+    : [];
+  if (!Array.isArray(items) || items.length === 0) {
+    region.innerHTML = '';
+    return;
+  }
+
+  const nowMs = Date.now();
+  region.innerHTML = `
+    <details class="recently-departed-drawer">
+      <summary class="recently-departed-drawer__summary">
+        <span class="recently-departed-drawer__title">
+          <span>Recently Departed (24h)</span>
+          <span class="trips-count-badge">${items.length}</span>
+        </span>
+        <span class="muted mono" style="font-size:10.5px;">Missed flight? Restore to re-open Plan B/C ▾</span>
+      </summary>
+      <div class="recently-departed-list">
+        ${items.map((item) => {
+          const isBackup = item.kind === 'backup';
+          const removedMs = item.removedAt ? Date.parse(item.removedAt) : NaN;
+          const ageTxt = !Number.isNaN(removedMs)
+            ? formatRelativeAge(Math.max(0, Math.round((nowMs - removedMs) / 60000)))
+            : '';
+          if (isBackup) {
+            const firstLeg = item.legs?.[0] || {};
+            const lastLeg = item.legs?.[item.legs.length - 1] || firstLeg;
+            const routeTxt = item.triggerRoute || (firstLeg.origin && lastLeg.dest ? `${firstLeg.origin} → ${lastLeg.dest}` : '');
+            const flightTxt = item.triggerFlight || item.legs?.map((l) => l.flight).filter(Boolean).join(' · ') || '';
+            const legCount = item.legs?.length || 1;
+            return `
+              <div class="recently-departed-row">
+                <div class="recently-departed-row__info">
+                  <div class="recently-departed-row__head">
+                    <span class="zed-quiet-tag mono">Plan ${escapeHtml(item.planSlot || 'B')} Backup</span>
+                    <strong>${escapeHtml(flightTxt || item.branchName || 'Backup Plan')}</strong>
+                    ${routeTxt ? `<span class="muted mono" style="font-size:11px;">${escapeHtml(routeTxt)}</span>` : ''}
+                  </div>
+                  <div class="recently-departed-row__meta mono muted">
+                    ${item.tripName ? `<span>${escapeHtml(item.tripName)}</span> · ` : ''}
+                    ${legCount > 1 ? `<span>${legCount} legs</span> · ` : ''}
+                    <span>Pruned ${escapeHtml(ageTxt || 'recently')}</span>
+                    ${item.source === 'aerodatabox' ? ' · <span>AeroDataBox</span>' : ' · <span>Schedule</span>'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  class="btn btn--subtle btn--xs"
+                  data-portfolio-action="restore-departed"
+                  data-trip-id="${escapeHtml(item.id)}"
+                >Restore</button>
+              </div>
+            `;
+          }
+
+          const t = item.trip || {};
+          const routeTxt = item.triggerRoute || (t.legs?.[0] ? `${t.legs[0].origin} → ${t.legs[0].dest}` : '');
+          const flightTxt = item.triggerFlight || t.legs?.[0]?.flight || '';
+          const dt = normalizeDateISO(t.startDate || t.date);
+          return `
+            <div class="recently-departed-row">
+              <div class="recently-departed-row__info">
+                <div class="recently-departed-row__head">
+                  <strong>${escapeHtml(t.name || routeTxt || 'Departed Trip')}</strong>
+                  ${flightTxt ? `<span class="zed-quiet-tag mono">${escapeHtml(flightTxt)}</span>` : ''}
+                  ${routeTxt && (!t.name || !t.name.includes(routeTxt)) ? `<span class="muted mono" style="font-size:11px;">${escapeHtml(routeTxt)}</span>` : ''}
+                </div>
+                <div class="recently-departed-row__meta mono muted">
+                  ${dt ? `<span>${escapeHtml(dt)}</span> · ` : ''}
+                  <span>${item.source === 'manual-archive' ? 'Archived' : 'Auto-removed'} ${escapeHtml(ageTxt || 'recently')}</span>
+                  ${item.source === 'aerodatabox' ? ' · <span>AeroDataBox</span>' : item.source === 'manual-archive' ? '' : ' · <span>Schedule</span>'}
+                </div>
+              </div>
+              <button
+                type="button"
+                class="btn btn--subtle btn--xs"
+                data-portfolio-action="restore-departed"
+                data-trip-id="${escapeHtml(item.id || t.id)}"
+              >Restore</button>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </details>
+  `;
 }
 
 export function openAutoBuildModal() {

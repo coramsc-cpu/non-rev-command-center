@@ -203,6 +203,9 @@ function ratioColorClass(ev) {
 }
 
 function formatVerdictBadgeText(verdict, score) {
+  if (verdict === 'DEPARTED') {
+    return 'DEPARTED ✓';
+  }
   if (verdict === 'AWAITING' || score === null || score === undefined) {
     return 'AWAITING LOADS';
   }
@@ -513,24 +516,25 @@ function renderUnifiedPlanBar(branches, boardFilter = 'ALL', bestGoBranchName = 
 
           const vCls = verdictClass(branch.verdict);
           const isBest = Boolean(bestGoBranchName && branch.name === bestGoBranchName);
+          const isDeparted = Boolean(branch.allDeparted);
           const filterKey = `PLAN_${slot.code}`;
           const isSelected = boardFilter === filterKey || (slot.code === 'A' && boardFilter === 'PRIMARY');
-          const shortRole = PLAN_SHORT_ROLES[slot.code] || '';
-          const scoreTxt = branch.score !== null && branch.score !== undefined ? `${branch.score}%` : '';
+          const shortRole = isDeparted ? 'Departed' : (PLAN_SHORT_ROLES[slot.code] || '');
+          const scoreTxt = !isDeparted && branch.score !== null && branch.score !== undefined ? `${branch.score}%` : '';
 
           return `
-            <div class="plan-tab plan-tab--active plan-tab--slot-${escapeHtml(slot.code)} plan-tab--${vCls} ${isSelected ? 'is-selected' : ''}">
+            <div class="plan-tab plan-tab--active plan-tab--slot-${escapeHtml(slot.code)} plan-tab--${vCls} ${isDeparted ? 'plan-tab--departed' : ''} ${isSelected ? 'is-selected' : ''}">
               <button
                 type="button"
                 class="plan-tab__select"
                 data-plan-tab="${escapeHtml(filterKey)}"
                 aria-pressed="${String(isSelected)}"
-                title="${isSelected ? `Showing Plan ${slot.code} only — click to show all plans` : `Focus Plan ${slot.code}${branch.path ? ` (${branch.path})` : ''}`}"
+                title="${isSelected ? `Showing Plan ${slot.code} only — click to show all plans` : (isDeparted ? `Plan ${slot.code} departed — click to view` : `Focus Plan ${slot.code}${branch.path ? ` (${branch.path})` : ''}`)}"
               >
                 <span class="plan-tab__dot plan-tab__dot--${vCls}" aria-hidden="true"></span>
                 <span class="plan-tab__name">Plan ${escapeHtml(slot.code)}</span>
                 ${shortRole ? `<span class="plan-tab__role">· ${escapeHtml(shortRole)}</span>` : ''}
-                ${isBest ? '<span class="plan-tab__star" title="Strongest GO route" aria-label="Best path">★</span>' : ''}
+                ${isBest && !isDeparted ? '<span class="plan-tab__star" title="Strongest GO route" aria-label="Best path">★</span>' : ''}
                 ${scoreTxt ? `<span class="plan-tab__score mono">${escapeHtml(scoreTxt)}</span>` : ''}
               </button>
               <button
@@ -550,9 +554,15 @@ function renderUnifiedPlanBar(branches, boardFilter = 'ALL', bestGoBranchName = 
 }
 
 export function buildHeroDisplayMeta(activeTrip, evaluation) {
-  const focusBranch = evaluation?.bestBranch || evaluation?.primaryBranch || evaluation?.branches?.[0] || null;
+  const focusBranch = evaluation?.bestBranch || evaluation?.strongestActiveBackup || evaluation?.primaryBranch || evaluation?.branches?.[0] || null;
   const primaryBranch = evaluation?.primaryBranch || evaluation?.branches?.[0] || null;
-  const displayBranch = primaryBranch || focusBranch;
+  const displayBranch = evaluation?.planADepartedWithActiveBackups
+    ? (evaluation.bestBranch || evaluation.strongestActiveBackup || focusBranch)
+    : (primaryBranch || focusBranch);
+
+  const kickerText = evaluation?.planADepartedWithActiveBackups && displayBranch
+    ? `PLAN A DEPARTED · BACKUP PLAN ${displayBranch.planSlot}`
+    : (evaluation?.primaryBranch ? 'PLAN A · PRIMARY' : 'ACTIVE TRIP');
 
   let routeHeadline = activeTrip?.name || 'Untitled Non-Rev Trip';
   let flightLabel = '';
@@ -586,7 +596,7 @@ export function buildHeroDisplayMeta(activeTrip, evaluation) {
     }
   }
 
-  return { routeHeadline, flightLabel, showCustomTitle };
+  return { routeHeadline, flightLabel, showCustomTitle, kickerText };
 }
 
 export function buildHeroOperationalTakeaway(activeTrip, evaluation) {
@@ -594,11 +604,21 @@ export function buildHeroOperationalTakeaway(activeTrip, evaluation) {
     return 'No flights staged yet — run Auto-Build Routes or + Add Leg to build Plan A–D.';
   }
 
-  const target = evaluation.bestBranch || evaluation.primaryBranch || evaluation.branches[0];
+  const target = evaluation.planADepartedWithActiveBackups
+    ? (evaluation.bestBranch || evaluation.strongestActiveBackup)
+    : (evaluation.bestBranch || evaluation.primaryBranch || evaluation.branches[0]);
   const bn = target?.bottleneck || evaluation.bottleneck || null;
 
+  if (evaluation.overallVerdict === 'DEPARTED') {
+    return 'All staged flight legs have departed.';
+  }
+
   if (!bn || !bn.eval || bn.eval.awaitingLoads || evaluation.overallVerdict === 'AWAITING') {
-    const planCount = evaluation.branches.length;
+    if (evaluation.planADepartedWithActiveBackups) {
+      const remCount = (evaluation.activeBranches || []).length;
+      return `Plan A departed — enter open seats & standbys on ${remCount} remaining backup plan${remCount === 1 ? '' : 's'} to calculate boarding margin.`;
+    }
+    const planCount = (evaluation.activeBranches || evaluation.branches).length;
     return `Enter open seats & standbys below to calculate live boarding margin (${planCount} plan${planCount === 1 ? '' : 's'} staged).`;
   }
 
@@ -665,7 +685,9 @@ export function buildHeroOperationalTakeaway(activeTrip, evaluation) {
 }
 
 export function evaluateHeroTopThreat(activeTrip, evaluation, airportStates = {}) {
-  const focusBranch = evaluation?.primaryBranch || evaluation?.bestBranch || evaluation?.branches?.[0] || null;
+  const focusBranch = evaluation?.planADepartedWithActiveBackups
+    ? (evaluation.bestBranch || evaluation.strongestActiveBackup || null)
+    : (evaluation?.primaryBranch || evaluation?.bestBranch || evaluation?.branches?.[0] || null);
   if (!focusBranch || !focusBranch.legs.length) {
     return {
       tone: 'clear',
@@ -678,6 +700,7 @@ export function evaluateHeroTopThreat(activeTrip, evaluation, airportStates = {}
   const cautions = [];
 
   for (const { leg, eval: ev } of focusBranch.legs) {
+    if (leg.status === 'DEPARTED') continue;
     const orig = (leg.origin || '').toUpperCase();
     const dest = (leg.dest || '').toUpperCase();
     const depWin = evaluateWindowDisruption(orig, leg.dep, airportStates?.[orig], { depDate: leg.depDate });
@@ -825,6 +848,27 @@ export function renderQuietThreatCell(leg, ev, airportStates, { isReturnRow = fa
   const arrWin = evaluateWindowDisruption(dest, leg.arr, airportStates?.[dest], { depDate: leg.arrDate || leg.depDate });
 
   const threats = [];
+  if (leg.status === 'CANCELED') {
+    threats.push({
+      tone: 'canceled',
+      label: 'CANCELED',
+      title: 'Flight Canceled — pivot immediately to Plan B / Plan C backup'
+    });
+  } else if (leg.status === 'DEPARTED') {
+    return `
+      <div class="threat-cell">
+        ${isReturnRow && ev.connCheck.stayLabel ? `<span class="threat-quiet mono">${escapeHtml(ev.connCheck.stayLabel)}</span>` : ''}
+        <span class="departed-pill mono" title="Earlier leg has already departed">Departed ✓</span>
+      </div>
+    `;
+  } else if (leg.status === 'DELAYED' && leg.revisedDepLocal) {
+    threats.push({
+      tone: 'caution',
+      label: `Delayed → ${leg.revisedDepLocal}`,
+      title: `Revised departure ${leg.revisedDepLocal} local`
+    });
+  }
+
   if (depWin.horizon !== 'strategic') {
     if (depWin.risk === 'HIGH' || depWin.risk === 'MOD') {
       threats.push({
@@ -941,7 +985,11 @@ export function buildSeatSafetyModel(leg, ev, partySize = 1) {
   let fillPct = 0;
   let bufferText = 'Awaiting loads';
 
-  if (leg.status === 'CLEARED') {
+  if (leg.status === 'DEPARTED') {
+    barTone = 'neutral';
+    fillPct = 100;
+    bufferText = 'Departed ✓';
+  } else if (leg.status === 'CLEARED') {
     barTone = 'go';
     fillPct = 100;
     bufferText = 'Seat cleared';
@@ -1092,7 +1140,7 @@ export function renderSeatSafetyModule(leg, ev, partySize = 1, isEditing = false
 
   const model = buildSeatSafetyModel(leg, ev, partySize);
 
-  if (!model.hasAnyLoad && leg.status !== 'CLEARED' && leg.status !== 'CANCELED') {
+  if (!model.hasAnyLoad && leg.status !== 'CLEARED' && leg.status !== 'CANCELED' && leg.status !== 'DEPARTED') {
     return `
       <div class="seat-safety-wrap" data-load-editor-zone>
         <button
@@ -1154,7 +1202,7 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId, verif
         const isPlanA = branch.planSlot === 'A';
         const isBestPath = Boolean(bestGoBranchName && branch.name === bestGoBranchName);
         return `
-          <article class="tree-branch tree-branch--plan-${escapeHtml(branch.planSlot)} ${isPlanA ? 'tree-branch--primary' : ''} ${isBestPath ? 'tree-branch--best-path' : ''}">
+          <article class="tree-branch tree-branch--plan-${escapeHtml(branch.planSlot)} ${isPlanA ? 'tree-branch--primary' : ''} ${branch.allDeparted ? 'tree-branch--departed' : ''} ${isBestPath ? 'tree-branch--best-path' : ''}">
             <div class="tree-branch__header">
               <div class="tree-branch__left">
                 <span class="plan-label-clean ${isPlanA ? 'plan-label-clean--hero' : `plan-label-clean--${escapeHtml(branch.planSlot)}`}">Plan ${escapeHtml(branch.planSlot)}${isPlanA ? ' · Primary' : ''}${isBestPath ? ' <span class="plan-best-star" title="Strongest GO route">★</span>' : ''}</span>
@@ -1194,16 +1242,20 @@ function renderTreeView(branches, trip, airportStates, activeBottleneckId, verif
 
                 return `
                   ${renderConnectionConnector(prevLeg, leg, ev, airportStates)}
-                  <div class="leg-card leg-card--clean leg-card--${lCls} ${isBottleneck ? 'leg-card--bottleneck' : ''}">
+                  <div class="leg-card leg-card--clean leg-card--${lCls} ${leg.status === 'DEPARTED' ? 'leg-card--departed' : ''} ${isBottleneck ? 'leg-card--bottleneck' : ''}">
                     <div class="tree-leg-grid">
                       <!-- Col A: Verdict & Flight / Ticketing -->
                       <div class="tree-leg-flight">
                         <div class="tree-leg-flight__top">
                           <strong class="tbl-flight-num mono">${escapeHtml(leg.flight)}</strong>
                           ${renderFlightVerificationIcon(leg, verifyingLegId)}
-                          ${ev.score !== null && ev.score !== undefined
-                            ? `<button type="button" class="verdict-chip verdict-chip--${lCls} score-pill-btn mono ${isScoreOpen ? 'is-open' : ''}" data-action="toggle-score-breakdown" data-leg-id="${escapeHtml(leg.id)}" title="${escapeHtml(formatScoreTooltip(ev))}" aria-expanded="${isScoreOpen}">${escapeHtml(ev.verdict)} ${ev.score}% <span class="score-pill-btn__i" aria-hidden="true">ⓘ</span></button>`
-                            : `<span class="verdict-chip verdict-chip--neutral mono">Awaiting</span>`
+                          ${leg.status === 'DEPARTED'
+                            ? `<span class="departed-pill mono" title="Earlier leg already departed">Departed ✓</span>`
+                            : leg.status === 'CANCELED'
+                              ? `<span class="threat-pill threat-pill--canceled mono" title="Flight canceled — pivot to backup plan">CANCELED</span>`
+                              : ev.score !== null && ev.score !== undefined
+                                ? `<button type="button" class="verdict-chip verdict-chip--${lCls} score-pill-btn mono ${isScoreOpen ? 'is-open' : ''}" data-action="toggle-score-breakdown" data-leg-id="${escapeHtml(leg.id)}" title="${escapeHtml(formatScoreTooltip(ev))}" aria-expanded="${isScoreOpen}">${escapeHtml(ev.verdict)} ${ev.score}% <span class="score-pill-btn__i" aria-hidden="true">ⓘ</span></button>`
+                                : `<span class="verdict-chip verdict-chip--neutral mono">Awaiting</span>`
                           }
                           ${isBottleneck ? '<span class="quiet mono" style="font-size:10.5px;">· Pacing leg</span>' : ''}
                         </div>
@@ -1326,16 +1378,20 @@ function renderTableView(branches, trip, airportStates, verifyingLegId = null, e
             const isEditingLoads = editingLoadsLegId === leg.id;
 
             return `
-              <tr class="flight-strip flight-strip--plan-${escapeHtml(branch.planSlot)} flight-strip--${vCls} ${isBestPath ? 'flight-strip--best-path' : ''} ${isEditingLoads ? 'is-editing-loads' : ''}" data-leg-row="${escapeHtml(leg.id)}">
+              <tr class="flight-strip flight-strip--plan-${escapeHtml(branch.planSlot)} flight-strip--${vCls} ${leg.status === 'DEPARTED' ? 'flight-strip--departed' : ''} ${leg.status === 'CANCELED' ? 'flight-strip--canceled' : ''} ${isBestPath ? 'flight-strip--best-path' : ''} ${isEditingLoads ? 'is-editing-loads' : ''}" data-leg-row="${escapeHtml(leg.id)}">
                 <!-- Col 1: Plan & Verdict -->
                 <td data-label="Plan & Verdict" class="flight-strip__plan-cell">
                   <div class="scan-plan-col">
                     <span class="plan-label-clean ${branch.planSlot === 'A' ? 'plan-label-clean--hero' : `plan-label-clean--${escapeHtml(branch.planSlot)}`}">
                       Plan ${escapeHtml(branch.planSlot)}${isBestPath ? ' <span class="plan-best-star" title="Strongest GO route">★</span>' : ''}${isReturnRow ? ' <span class="plan-role-sub">· Return</span>' : ''}
                     </span>
-                    ${ev.score !== null && ev.score !== undefined
-                      ? `<button type="button" class="verdict-chip verdict-chip--${vCls} score-pill-btn mono ${isScoreExpanded ? 'is-open' : ''}" data-action="toggle-score-breakdown" data-leg-id="${escapeHtml(leg.id)}" title="${escapeHtml(formatScoreTooltip(ev))}" aria-expanded="${isScoreExpanded}">${escapeHtml(ev.verdict)} ${ev.score}% <span class="score-pill-btn__i" aria-hidden="true">ⓘ</span></button>`
-                      : `<span class="verdict-chip verdict-chip--neutral mono">Awaiting</span>`
+                    ${leg.status === 'DEPARTED'
+                      ? `<span class="departed-pill mono" title="Leg has departed">Departed ✓</span>`
+                      : leg.status === 'CANCELED'
+                        ? `<span class="threat-pill threat-pill--canceled mono" title="Flight canceled — pivot to backup plan">CANCELED</span>`
+                        : ev.score !== null && ev.score !== undefined
+                          ? `<button type="button" class="verdict-chip verdict-chip--${vCls} score-pill-btn mono ${isScoreExpanded ? 'is-open' : ''}" data-action="toggle-score-breakdown" data-leg-id="${escapeHtml(leg.id)}" title="${escapeHtml(formatScoreTooltip(ev))}" aria-expanded="${isScoreExpanded}">${escapeHtml(ev.verdict)} ${ev.score}% <span class="score-pill-btn__i" aria-hidden="true">ⓘ</span></button>`
+                          : `<span class="verdict-chip verdict-chip--neutral mono">Awaiting</span>`
                     }
                   </div>
                 </td>
@@ -1471,7 +1527,7 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
           <div class="hero-lamp hero-lamp--neutral">
             <span class="hero-lamp__verdict">${evaluation.overallVerdict === 'AWAITING' ? 'AWAITING' : escapeHtml(evaluation.overallVerdict)}</span>
             <div class="hero-lamp__sub">
-              <span class="hero-lamp__score mono">LOADS</span>
+              <span class="hero-lamp__score mono">${evaluation.overallVerdict === 'DEPARTED' ? 'COMPLETE' : 'LOADS'}</span>
             </div>
           </div>
         `}
@@ -1480,7 +1536,7 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
       <!-- CENTER: ROUTE & PRIMARY FLIGHT + PLAIN-ENGLISH TAKEAWAY -->
       <div class="hero-verdict__center">
         <div class="hero-kicker-row">
-          <span class="hero-plan-a-badge mono">${evaluation.primaryBranch ? 'PLAN A · PRIMARY' : 'ACTIVE TRIP'}</span>
+          <span class="hero-plan-a-badge mono ${evaluation.planADepartedWithActiveBackups ? 'hero-plan-a-badge--backup' : ''}">${escapeHtml(heroMeta.kickerText || (evaluation.primaryBranch ? 'PLAN A · PRIMARY' : 'ACTIVE TRIP'))}</span>
           ${heroMeta.showCustomTitle ? `<span class="hero-eyebrow">${escapeHtml(activeTrip.name)}</span>` : ''}
         </div>
         <div class="hero-headline-row">
@@ -1549,6 +1605,22 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
         </div>
       </div>
     </section>
+
+    ${evaluation.planADepartedWithActiveBackups ? `
+      <div class="plan-a-departed-banner" role="status" aria-live="polite">
+        <div class="plan-a-departed-banner__copy">
+          <span class="plan-a-departed-banner__dot" aria-hidden="true"></span>
+          <span><strong>Plan A departed</strong> • Backups still active</span>
+        </div>
+        <button
+          type="button"
+          class="btn btn--xs plan-a-departed-banner__btn"
+          data-action="archive-boarded-trip"
+          data-trip-id="${escapeHtml(activeTrip.id)}"
+          title="Move this trip into Recently Departed (24h) if you made Plan A"
+        >Boarded? Archive Trip</button>
+      </div>
+    ` : ''}
 
     ${heroBreakdownHtml}
 
@@ -1619,6 +1691,12 @@ export function renderRouteBoard(container, state, activeTrip, uiState, handlers
 
   container.querySelector('[data-action="edit-active-trip"]')?.addEventListener('click', () => {
     if (handlers.onOpenEditTripModal) handlers.onOpenEditTripModal();
+  });
+
+  container.querySelector('[data-action="archive-boarded-trip"]')?.addEventListener('click', (e) => {
+    if (handlers.onArchiveBoardedTrip) {
+      handlers.onArchiveBoardedTrip(e.currentTarget.dataset.tripId);
+    }
   });
 
   const heroDeleteBtn = container.querySelector('[data-action="delete-active-trip"]');

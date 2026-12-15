@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'nrfcc-v2.32.2';
+const CACHE_VERSION = 'nrfcc-v2.33.1';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -18,6 +18,7 @@ const STATIC_ASSETS = [
   './js/services/gistSync.js',
   './js/services/faaNas.js',
   './js/services/flightSchedule.js',
+  './js/services/flightStatus.js',
   './js/services/routeFinder.js',
   './js/services/weather.js',
   './js/ui/clock.js',

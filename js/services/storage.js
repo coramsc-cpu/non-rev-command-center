@@ -27,7 +27,9 @@ const STATE_KEY = 'nrfcc_state_v1';
 const SYNC_CFG_KEY = 'nrfcc_sync_config_v1';
 const FEED_CFG_KEY = 'nrfcc_feed_config_v1';
 const SCHEDULE_API_KEY = 'nrfcc_schedule_api_v1';
+const RECENTLY_DEPARTED_KEY = 'nrfcc_recently_departed_v1';
 
+export const RECENTLY_DEPARTED_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 export const SCHEMA_VERSION = 3;
 
 export function buildTripBranchesList(legs = []) {
@@ -458,12 +460,23 @@ export function loadFeedConfig() {
     useProxy: false,
     proxyUrl: '/api/proxy?url=',
     autoFetchOnLoad: true,
+    autoRemoveDeparted: true,
+    departureGraceMinutes: 60,
     lastFetchedAt: null
   };
   try {
     const raw = localStorage.getItem(FEED_CFG_KEY);
     if (!raw) return defaults;
-    return { ...defaults, ...JSON.parse(raw) };
+    const parsed = JSON.parse(raw);
+    const grace = [30, 60, 90].includes(Number(parsed?.departureGraceMinutes))
+      ? Number(parsed.departureGraceMinutes)
+      : defaults.departureGraceMinutes;
+    return {
+      ...defaults,
+      ...parsed,
+      autoRemoveDeparted: parsed?.autoRemoveDeparted !== undefined ? Boolean(parsed.autoRemoveDeparted) : defaults.autoRemoveDeparted,
+      departureGraceMinutes: grace
+    };
   } catch {
     return defaults;
   }
@@ -472,6 +485,96 @@ export function loadFeedConfig() {
 export function saveFeedConfig(config) {
   localStorage.setItem(FEED_CFG_KEY, JSON.stringify(config));
   return config;
+}
+
+/**
+ * 24-hour localStorage recovery bin for auto-removed departed trips AND pruned backup plans (Plans B–D).
+ * Automatically purges expired entries older than 24 hours on read/write.
+ */
+export function loadRecentlyDeparted(nowMs = Date.now()) {
+  try {
+    const raw = localStorage.getItem(RECENTLY_DEPARTED_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const kept = parsed.filter((item) => {
+      if (!item || !item.removedAt) return false;
+      const isBackup = item.kind === 'backup';
+      if (isBackup ? (!Array.isArray(item.legs) || !item.legs.length) : !item.trip) return false;
+      const ts = Date.parse(item.removedAt);
+      if (Number.isNaN(ts)) return false;
+      return (nowMs - ts) <= RECENTLY_DEPARTED_TTL_MS;
+    });
+    if (kept.length !== parsed.length) {
+      localStorage.setItem(RECENTLY_DEPARTED_KEY, JSON.stringify(kept));
+    }
+    return kept;
+  } catch {
+    return [];
+  }
+}
+
+export function addRecentlyDeparted(entry, nowMs = Date.now()) {
+  const isBackup = entry?.kind === 'backup';
+  if (isBackup) {
+    if (!entry?.tripId || !Array.isArray(entry.legs) || !entry.legs.length) {
+      return loadRecentlyDeparted(nowMs);
+    }
+    const slot = String(entry.planSlot || 'B').toUpperCase();
+    const recordId = entry.id || `bkp_${entry.tripId}_${slot}_${nowMs}`;
+    const existing = loadRecentlyDeparted(nowMs).filter((item) => item.id !== recordId);
+    const record = {
+      id: recordId,
+      kind: 'backup',
+      tripId: entry.tripId,
+      tripName: String(entry.tripName || '').trim(),
+      planSlot: slot,
+      branchName: String(entry.branchName || `Plan ${slot}`).trim(),
+      removedAt: entry.removedAt || new Date(nowMs).toISOString(),
+      triggerFlight: String(entry.triggerFlight || entry.legs[0]?.flight || '').trim(),
+      triggerRoute: String(entry.triggerRoute || '').trim(),
+      source: entry.source || 'schedule-fallback',
+      legs: JSON.parse(JSON.stringify(entry.legs))
+    };
+    const next = [record, ...existing].slice(0, 35);
+    try {
+      localStorage.setItem(RECENTLY_DEPARTED_KEY, JSON.stringify(next));
+    } catch (err) {
+      console.warn('[Storage] Failed to save pruned backup to recentlyDeparted:', err);
+    }
+    return next;
+  }
+
+  if (!entry?.trip?.id) return loadRecentlyDeparted(nowMs);
+  const existing = loadRecentlyDeparted(nowMs).filter((item) => !(item.kind !== 'backup' && (item.trip?.id === entry.trip.id || item.id === entry.trip.id)));
+  const record = {
+    id: entry.trip.id,
+    kind: 'trip',
+    removedAt: entry.removedAt || new Date(nowMs).toISOString(),
+    triggerFlight: String(entry.triggerFlight || '').trim(),
+    triggerRoute: String(entry.triggerRoute || '').trim(),
+    source: entry.source || 'schedule-fallback',
+    trip: normalizeTrip(JSON.parse(JSON.stringify(entry.trip)))
+  };
+  const next = [record, ...existing].slice(0, 35);
+  try {
+    localStorage.setItem(RECENTLY_DEPARTED_KEY, JSON.stringify(next));
+  } catch (err) {
+    console.warn('[Storage] Failed to save recentlyDeparted:', err);
+  }
+  return next;
+}
+
+export function removeRecentlyDeparted(entryId, nowMs = Date.now()) {
+  const existing = loadRecentlyDeparted(nowMs);
+  const target = existing.find((item) => item.id === entryId || (item.kind !== 'backup' && item.trip?.id === entryId)) || null;
+  const next = existing.filter((item) => item !== target);
+  try {
+    localStorage.setItem(RECENTLY_DEPARTED_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+  return { removed: target, list: next };
 }
 
 export function loadScheduleApiConfig() {

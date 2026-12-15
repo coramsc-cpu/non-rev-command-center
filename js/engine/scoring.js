@@ -885,6 +885,32 @@ export function evaluateLeg(
     };
   }
 
+  if (leg.status === 'DEPARTED') {
+    pushFactor('Flight departed', 100, { category: 'ops', isBase: true, tone: 'go', detail: 'Earlier leg has already departed — focus shifted to onward legs' });
+    return {
+      verdict: 'GO',
+      verdictLabel: 'DEPARTED',
+      departed: true,
+      awaitingLoads: false,
+      score: 100,
+      ratio: null,
+      netMargin: null,
+      totalOpen,
+      standby,
+      standbyPosition,
+      standbyPositions,
+      groupStandby,
+      seatsNeeded: null,
+      cushion: null,
+      priorityMeta,
+      connCheck,
+      opsFlags: [],
+      reasons: ['Leg departed'],
+      breakdown,
+      overrideNote: null
+    };
+  }
+
   if (leg.status === 'CLEARED') {
     pushFactor('Seat already cleared', 99, { category: 'ops', isBase: true, tone: 'go', detail: 'Boarding pass issued / cleared' });
     const clearedSeatsNeeded = hasMultiPositions
@@ -1498,20 +1524,25 @@ export function evaluateTripBranches(trip, airportStates = {}, { savedCarriers =
       };
     });
 
-    const evaluatedLegs = scoredLegs.filter((s) => !s.eval.awaitingLoads && s.eval.score !== null);
+    const allLegsDeparted = sortedLegs.length > 0 && sortedLegs.every((l) => l.status === 'DEPARTED');
+    const evaluatedLegs = allLegsDeparted
+      ? []
+      : scoredLegs.filter((s) => !s.eval.departed && !s.eval.awaitingLoads && s.eval.score !== null);
     const bottleneckItem = evaluatedLegs.length
       ? [...evaluatedLegs].sort((a, b) => a.eval.score - b.eval.score)[0]
       : null;
 
     let branchScore = null;
-    let verdict = 'AWAITING';
+    let verdict = allLegsDeparted ? 'DEPARTED' : 'AWAITING';
     let branchFormula = null;
 
-    if (evaluatedLegs.length > 0) {
+    if (!allLegsDeparted && evaluatedLegs.length > 0) {
       const minScore = bottleneckItem.eval.score;
       const avgScore = Math.round(evaluatedLegs.reduce((acc, s) => acc + s.eval.score, 0) / evaluatedLegs.length);
-      // Do not penalize separate-day round-trip outbound + return turnarounds as connecting domino chains
-      const nonReturnConnections = scoredLegs.filter((s, idx) => idx > 0 && s.eval.connCheck.status !== 'RETURN').length;
+      // Do not penalize separate-day round-trip outbound + return turnarounds or already-departed legs as connecting domino chains
+      const nonReturnConnections = scoredLegs.filter(
+        (s, idx) => idx > 0 && !s.eval.departed && !scoredLegs[idx - 1]?.eval?.departed && s.eval.connCheck.status !== 'RETURN'
+      ).length;
       const chainPenalty = nonReturnConnections > 0 ? nonReturnConnections * 4 : 0;
       const weightedScore = Math.round(minScore * 0.82 + avgScore * 0.18);
       branchScore = Math.max(0, Math.min(100, Math.round(minScore * 0.82 + avgScore * 0.18 - chainPenalty)));
@@ -1560,7 +1591,7 @@ export function evaluateTripBranches(trip, airportStates = {}, { savedCarriers =
 
     const hasLastFlightOut = sortedLegs.some((l) => Boolean(l.isLastFlightOut));
     const connWarnings = scoredLegs
-      .filter((s) => s.eval.connCheck.status === 'WARN' || s.eval.connCheck.status === 'CRITICAL')
+      .filter((s) => !s.eval.departed && (s.eval.connCheck.status === 'WARN' || s.eval.connCheck.status === 'CRITICAL'))
       .map((s) => s.eval.connCheck.warning);
 
     const scoredMargins = evaluatedLegs.map((s) => s.eval.netMargin).filter((m) => m !== null);
@@ -1569,6 +1600,7 @@ export function evaluateTripBranches(trip, airportStates = {}, { savedCarriers =
       name,
       planSlot: group.slot,
       isPrimary: trip.primaryBranch === name || group.slot === 'A',
+      allDeparted: allLegsDeparted,
       legs: scoredLegs,
       bottleneck: bottleneckItem,
       score: branchScore,
@@ -1588,30 +1620,45 @@ export function evaluateTripBranches(trip, airportStates = {}, { savedCarriers =
     return (b.score ?? -1) - (a.score ?? -1);
   });
 
-  const scoredBranches = branches.filter((b) => b.verdict !== 'AWAITING' && b.score !== null);
+  const activeBranches = branches.filter((b) => !b.allDeparted);
+  const scoredBranches = activeBranches.filter((b) => b.verdict !== 'AWAITING' && b.score !== null);
   const bestBranch = scoredBranches.length
     ? [...scoredBranches].sort((a, b) => b.score - a.score)[0]
     : null;
 
   const primaryBranchObj = branches.find((b) => b.planSlot === 'A') || branches[0] || null;
-  const activeBottleneck = primaryBranchObj?.bottleneck || bestBranch?.bottleneck || null;
+  const activeBackups = activeBranches.filter((b) => b.planSlot !== 'A');
+  const strongestActiveBackup = activeBackups.length
+    ? [...activeBackups].sort((a, b) => (b.score ?? -1) - (a.score ?? -1))[0]
+    : null;
+  const planADepartedWithActiveBackups = Boolean(primaryBranchObj?.allDeparted && activeBackups.length > 0);
+  const focusBranchObj = planADepartedWithActiveBackups
+    ? (bestBranch || strongestActiveBackup)
+    : (primaryBranchObj?.allDeparted ? bestBranch : (primaryBranchObj || bestBranch));
+  const activeBottleneck = focusBranchObj?.bottleneck || bestBranch?.bottleneck || null;
 
-  const goCount = branches.filter((b) => b.verdict === 'GO').length;
-  const marginalCount = branches.filter((b) => b.verdict === 'MARGINAL').length;
-  const nogoCount = branches.filter((b) => b.verdict === 'NO-GO').length;
-  const awaitingCount = branches.filter((b) => b.verdict === 'AWAITING').length;
+  const goCount = activeBranches.filter((b) => b.verdict === 'GO').length;
+  const marginalCount = activeBranches.filter((b) => b.verdict === 'MARGINAL').length;
+  const nogoCount = activeBranches.filter((b) => b.verdict === 'NO-GO').length;
+  const awaitingCount = activeBranches.filter((b) => b.verdict === 'AWAITING').length;
 
-  let overallVerdict = 'AWAITING';
+  let overallVerdict = branches.length > 0 && activeBranches.length === 0 ? 'DEPARTED' : 'AWAITING';
   let overallScore = null;
-  let summary = branches.length
-    ? 'Awaiting loads — type live Open (J/W/Y) and Stby counts directly into the Load Table to calculate GO / NO-GO.'
-    : 'Add at least one flight leg to evaluate GO / MARGINAL / NO-GO survivability.';
+  let summary = branches.length === 0
+    ? 'Add at least one flight leg to evaluate GO / MARGINAL / NO-GO survivability.'
+    : activeBranches.length === 0
+      ? 'All staged flight legs have departed.'
+      : planADepartedWithActiveBackups
+        ? 'Plan A departed — enter loads on remaining backup plan(s) to evaluate boarding margin.'
+        : 'Awaiting loads — type live Open (J/W/Y) and Stby counts directly into the Load Table to calculate GO / NO-GO.';
 
   if (bestBranch) {
     overallScore = bestBranch.score;
     overallVerdict = bestBranch.verdict;
 
-    if (overallVerdict === 'GO') {
+    if (planADepartedWithActiveBackups) {
+      summary = `Plan A departed — strongest remaining backup: Plan ${bestBranch.planSlot} (${bestBranch.path}, ${bestBranch.score}%).`;
+    } else if (overallVerdict === 'GO') {
       summary = `Strongest path: Plan ${bestBranch.planSlot} (${bestBranch.path}, ${bestBranch.score}%). ${goCount} GO branch${goCount === 1 ? '' : 'es'} ready.`;
     } else if (overallVerdict === 'MARGINAL') {
       summary = `Marginal clearance — keep backup listing active. Top branch: Plan ${bestBranch.planSlot} (${bestBranch.path}, ${bestBranch.score}%).`;
@@ -1622,8 +1669,11 @@ export function evaluateTripBranches(trip, airportStates = {}, { savedCarriers =
 
   return {
     branches,
+    activeBranches,
     bestBranch,
     primaryBranch: primaryBranchObj,
+    strongestActiveBackup,
+    planADepartedWithActiveBackups,
     bottleneck: activeBottleneck,
     bottleneckScore: activeBottleneck?.eval?.score ?? overallScore,
     overallVerdict,
@@ -1639,6 +1689,6 @@ export function evaluateTripBranches(trip, airportStates = {}, { savedCarriers =
 export function verdictClass(verdict) {
   if (verdict === 'GO') return 'go';
   if (verdict === 'MARGINAL' || verdict === 'CAUTION') return 'caution';
-  if (verdict === 'AWAITING') return 'neutral';
+  if (verdict === 'AWAITING' || verdict === 'DEPARTED') return 'neutral';
   return 'nogo';
 }
