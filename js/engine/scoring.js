@@ -50,8 +50,8 @@ export const RATIO_SCORING_KEY = {
       detail: 'More standbys than open seats—only viable if your confirmed gate Pos # is ≤ total open seats.'
     }
   ],
-  gatePositionNote: 'Once checked in, entering your actual waitlist spot (Pos #1, Pos #4, etc.) compares your exact place in line against open seats (J + W + Y) regardless of how many lower-priority standbys are behind you.',
-  modifiersNote: 'Confidence also adjusts automatically for Role-Aware Airport WX/FAA Risk (full weight at Origin & Connecting Hubs; attenuated at Final Terminal Destinations unless cancellation/closure severity occurs), Commuter Hubs & Crew Bases (late T-2h employee listings), Business-Hour / Sunday Return waves vs. Off-Peak mid-week banks, Regional Jet W&B vs. Widebody no-show churn, Economy-only ZED vs. J-ZED cabin eligibility, US Holiday / Seasonal surges, and Cross-Carrier terminal transfers.'
+  gatePositionNote: 'Once check-in opens (within T-24h), entering your actual waitlist spot (Pos #1, Pos #4, etc.) compares your exact place in line against open seats (J + W + Y) regardless of lower-priority standbys behind you. Positions entered >24h out are saved as tentative and lock in automatically at T-24h.',
+  modifiersNote: 'Confidence also adjusts automatically for Lead-Time Booking-Curve Risk (>24h seat attrition, early J0/W0 sellout signals & far-out certainty caps), Role-Aware Airport WX/FAA Risk (full weight at Origin & Connecting Hubs; attenuated at Final Terminal Destinations unless cancellation/closure severity occurs), Commuter Hubs & Crew Bases (late T-2h employee listings), Business-Hour / Sunday Return waves vs. Off-Peak mid-week banks, Regional Jet W&B vs. Widebody no-show churn, Economy-only ZED vs. J-ZED cabin eligibility, US Holiday / Seasonal surges, and Cross-Carrier terminal transfers.'
 };
 
 const KNOWN_DOMESTIC_US = new Set([
@@ -144,7 +144,7 @@ export function evaluateAircraftGauge(aircraftStr = '', origin = '', dest = '') 
  */
 export function evaluateCommuterPressure(
   leg,
-  { priorityMeta, totalOpen = null, netMargin = null, ratio = null, hasGatePos = false, gateCushion = null } = {}
+  { priorityMeta, totalOpen = null, netMargin = null, ratio = null, hasGatePos = false, gateCushion = null, hoursOut = 0 } = {}
 ) {
   const orig = String(leg?.origin || '').trim().toUpperCase();
   const dest = String(leg?.dest || '').trim().toUpperCase();
@@ -169,8 +169,11 @@ export function evaluateCommuterPressure(
   if (!isCorridor && !anyHigh && !crewBaseMatch) return null;
 
   const isZedOrLower = priorityMeta?.tier === 'ZED' || priorityMeta?.value === 'COMPANION';
-  const wideOpen = (hasGatePos && gateCushion !== null && gateCushion >= 7) ||
-    (!hasGatePos && ratio !== null && ratio >= 2.8 && netMargin !== null && netMargin >= 22);
+  const isFarOut = Number(hoursOut) > 48;
+  const wideOpen = isFarOut
+    ? (totalOpen !== null && totalOpen >= 45)
+    : ((hasGatePos && gateCushion !== null && gateCushion >= 7) ||
+      (!hasGatePos && ratio !== null && ratio >= 2.8 && netMargin !== null && netMargin >= 22));
   const tightLoads = (hasGatePos && gateCushion !== null && gateCushion <= 3) ||
     (!hasGatePos && ((netMargin !== null && netMargin < 8) || (ratio !== null && ratio < 1.5)));
 
@@ -228,7 +231,7 @@ export function evaluateCommuterPressure(
  */
 export function evaluateBusinessHourAndDayRisk(
   leg,
-  { hasGatePos = false, gateCushion = null, ratio = null, netMargin = null } = {}
+  { hasGatePos = false, gateCushion = null, ratio = null, netMargin = null, totalOpen = null, hoursOut = 0, isHolidayPeak = false } = {}
 ) {
   const orig = String(leg?.origin || '').trim().toUpperCase();
   const dest = String(leg?.dest || '').trim().toUpperCase();
@@ -241,8 +244,11 @@ export function evaluateBusinessHourAndDayRisk(
   const destProf = getCommuterProfile(dest);
   const isBusinessCorridor = Boolean(origProf?.businessHub || destProf?.businessHub);
   const isCongestedEvening = Boolean(origProf?.congestedEveningHub);
-  const wideOpen = (hasGatePos && gateCushion !== null && gateCushion >= 6) ||
-    (!hasGatePos && ratio !== null && ratio >= 2.8 && netMargin !== null && netMargin >= 22);
+  const isFarOut = Number(hoursOut) > 48;
+  const wideOpen = isFarOut
+    ? (totalOpen !== null && totalOpen >= 45)
+    : ((hasGatePos && gateCushion !== null && gateCushion >= 6) ||
+      (!hasGatePos && ratio !== null && ratio >= 2.8 && netMargin !== null && netMargin >= 22));
   const tightLoads = (hasGatePos && gateCushion !== null && gateCushion <= 3) ||
     (!hasGatePos && ((netMargin !== null && netMargin < 8) || (ratio !== null && ratio < 1.5)));
 
@@ -303,8 +309,10 @@ export function evaluateBusinessHourAndDayRisk(
   }
 
   // 5. Off-Peak Mid-Week (Tue/Wed) or Saturday Midday Relief + First-Wave Overnighted Aircraft Bonus
-  const notOversubscribed = (hasGatePos && gateCushion !== null && gateCushion >= 1) ||
-    (!hasGatePos && netMargin !== null && netMargin >= 0);
+  // Never grant off-peak bonuses during major US holiday peak windows (e.g., Wed before Thanksgiving / Dec 22-Jan 4)
+  const notOversubscribed = !isHolidayPeak &&
+    ((hasGatePos && gateCushion !== null && gateCushion >= 1) ||
+    (!hasGatePos && netMargin !== null && netMargin >= 0 && (!isFarOut || (totalOpen !== null && totalOpen >= 25))));
 
   if (notOversubscribed) {
     if ((dow === 2 || dow === 3 || dow === 6) && depMin !== null && depMin >= 300 && depMin <= 450) {
@@ -333,7 +341,7 @@ export function evaluateBusinessHourAndDayRisk(
  */
 export function evaluateHolidayPeakRisk(
   leg,
-  { hasGatePos = false, gateCushion = null, ratio = null, netMargin = null } = {}
+  { hasGatePos = false, gateCushion = null, ratio = null, netMargin = null, totalOpen = null, hoursOut = 0 } = {}
 ) {
   const dateInfo = parseIsoDateParts(leg?.depDate);
   if (!dateInfo) return null;
@@ -394,17 +402,178 @@ export function evaluateHolidayPeakRisk(
 
   if (!holidayName) return null;
 
-  const wideOpen = (hasGatePos && gateCushion !== null && gateCushion >= 6) ||
-    (!hasGatePos && ratio !== null && ratio >= 2.8 && netMargin !== null && netMargin >= 22);
+  const isFarOut = Number(hoursOut) > 48;
+  const wideOpen = isFarOut
+    ? (totalOpen !== null && totalOpen >= 60)
+    : ((hasGatePos && gateCushion !== null && gateCushion >= 6) ||
+      (!hasGatePos && ratio !== null && ratio >= 2.8 && netMargin !== null && netMargin >= 22));
 
   const delta = wideOpen ? 0 : basePenalty;
   return {
     delta,
+    holidayName,
     flag: { label: 'HOLIDAY', tone: delta <= -5 ? 'nogo' : delta < 0 ? 'caution' : 'neutral', title: `${holidayName} — elevated revenue load factors & low no-show rates` },
     label: holidayName,
     detail: wideOpen
       ? `${holidayName} — watch late revenue bookings (wide cushion currently holds)`
       : `${holidayName} — high paid load factors, family groups, and lower no-show rates tighten standby clearing`
+  };
+}
+
+/**
+ * Evaluate lead-time seat attrition & booking-curve sellout risk for flights beyond T-24h.
+ * Captures veteran airline non-rev reality:
+ * - Check-in & true gate position do not lock until T-24h.
+ * - Low open-seat counts days/weeks out (especially with J0/W0 sold out or on peak holidays)
+ *   often sell out to paid revenue bookings, IRROPS rebookings, and late T-24h non-rev surges.
+ * - Far-out flights carry a realistic confidence ceiling until check-in & forecast windows open.
+ */
+export function evaluateBookingCurveRisk(
+  leg,
+  {
+    horizon = null,
+    totalOpen = null,
+    openJ = null,
+    openW = null,
+    standby = null,
+    party = 1,
+    aircraftGauge = 'NARROWBODY',
+    isHolidayPeak = false,
+    holidayName = ''
+  } = {}
+) {
+  if (!horizon || !horizon.depDate || horizon.hoursOut <= 24 || totalOpen === null || totalOpen === undefined) {
+    return {
+      active: false,
+      hoursOut: horizon?.hoursOut ?? 0,
+      daysOut: horizon?.daysOut ?? 0,
+      tierLabel: '',
+      attritionDelta: 0,
+      premiumSoldOut: false,
+      premiumDelta: 0,
+      holidaySurgeDelta: 0,
+      partyScaleDelta: 0,
+      totalDelta: 0,
+      maxScoreCap: 100,
+      severity: 'NONE',
+      flag: null,
+      label: '',
+      detail: ''
+    };
+  }
+
+  const hoursOut = Number(horizon.hoursOut) || 0;
+  const daysOut = Math.max(1, Math.round(hoursOut / 24));
+  const gaugeScale = aircraftGauge === 'REGIONAL' ? 0.65 : aircraftGauge === 'WIDEBODY' ? 1.35 : 1.0;
+  const scaledOpen = totalOpen / gaugeScale;
+
+  let attritionDelta = 0;
+  let maxScoreCap = 100;
+  let tierLabel = '';
+
+  if (hoursOut > 240) {
+    tierLabel = `T-${daysOut}d`;
+    maxScoreCap = isHolidayPeak ? 78 : 80;
+    if (scaledOpen <= 12) attritionDelta = -22;
+    else if (scaledOpen <= 20) attritionDelta = -16;
+    else if (scaledOpen <= 32) attritionDelta = -9;
+    else if (scaledOpen <= 45) attritionDelta = -4;
+  } else if (hoursOut > 120) {
+    tierLabel = `T-${daysOut}d`;
+    maxScoreCap = isHolidayPeak ? 78 : 82;
+    if (scaledOpen <= 10) attritionDelta = -18;
+    else if (scaledOpen <= 18) attritionDelta = -13;
+    else if (scaledOpen <= 28) attritionDelta = -7;
+    else if (scaledOpen <= 38) attritionDelta = -3;
+  } else if (hoursOut > 48) {
+    tierLabel = `T-${daysOut}d`;
+    maxScoreCap = isHolidayPeak ? 82 : 86;
+    if (scaledOpen <= 8) attritionDelta = -14;
+    else if (scaledOpen <= 15) attritionDelta = -9;
+    else if (scaledOpen <= 24) attritionDelta = -4;
+  } else {
+    tierLabel = `T-${Math.round(hoursOut)}h`;
+    maxScoreCap = 90;
+    if (scaledOpen <= 6) attritionDelta = -8;
+    else if (scaledOpen <= 12) attritionDelta = -4;
+  }
+
+  // Premium sold-out signal (J0 W0 explicitly entered while cabin is already tight > 48h out)
+  const hasPremiumInput = openJ !== null || openW !== null;
+  const premiumSoldOut = Boolean(hasPremiumInput && (openJ || 0) === 0 && (openW || 0) === 0);
+  const premiumDelta = (hoursOut > 48 && premiumSoldOut && scaledOpen <= 28) ? -4 : 0;
+
+  // Peak holiday return waves & winter/holiday IRROPS devour remaining seats far faster
+  let holidaySurgeDelta = 0;
+  if (isHolidayPeak && hoursOut > 48 && scaledOpen <= 35) {
+    holidaySurgeDelta = hoursOut > 120 ? -6 : -4;
+  }
+
+  // Multi-traveler parties face compounded erosion on tight far-out cabins
+  const partyScaleDelta = (party > 1 && hoursOut > 48 && attritionDelta <= -9) ? -2 : 0;
+
+  const totalDelta = attritionDelta + premiumDelta + holidaySurgeDelta + partyScaleDelta;
+
+  let severity = 'LOW';
+  if (totalDelta <= -20) severity = 'HIGH';
+  else if (totalDelta <= -10) severity = 'MOD';
+
+  const parts = [];
+  if (attritionDelta < 0) {
+    parts.push(`${totalOpen} open seat${totalOpen === 1 ? '' : 's'} at ${tierLabel} can sell down rapidly to paid bookings & late T-24h non-rev listings`);
+  }
+  if (premiumDelta < 0) {
+    parts.push('J0/W0 already sold out (heavy paid demand & zero upgrade cascade cushion)');
+  }
+  if (holidaySurgeDelta < 0) {
+    parts.push(`${holidayName || 'Peak holiday'} demand & IRROPS rebookings accelerate sellout`);
+  }
+  if (partyScaleDelta < 0) {
+    parts.push(`party of ${party} needs multiple seats to survive booking-curve erosion`);
+  }
+  if (standby !== null && standby <= 2 && hoursOut > 48) {
+    parts.push('standby list is still unformed until T-24h check-in');
+  }
+
+  let flag = null;
+  if (severity === 'HIGH') {
+    flag = {
+      label: 'SELLOUT RISK',
+      tone: 'nogo',
+      title: `High booking-curve sellout risk (${tierLabel}): ${parts.join(' • ')}`
+    };
+  } else if (severity === 'MOD') {
+    flag = {
+      label: 'EARLY SNAPSHOT',
+      tone: 'caution',
+      title: `Booking-curve watch (${tierLabel}): ${parts.join(' • ')}`
+    };
+  }
+
+  const labelTags = [];
+  if (premiumDelta < 0) labelTags.push('J0/W0');
+  if (holidaySurgeDelta < 0) labelTags.push('Holiday Surge');
+  const tagSuffix = labelTags.length ? ` · ${labelTags.join(' + ')}` : '';
+  const label = severity === 'HIGH'
+    ? `Booking-Curve Sellout Risk (${tierLabel}${tagSuffix})`
+    : `Booking-Curve Attrition (${tierLabel}${tagSuffix})`;
+
+  return {
+    active: true,
+    hoursOut,
+    daysOut,
+    tierLabel,
+    attritionDelta,
+    premiumSoldOut,
+    premiumDelta,
+    holidaySurgeDelta,
+    partyScaleDelta,
+    totalDelta,
+    maxScoreCap,
+    severity,
+    flag,
+    label,
+    detail: parts.join(' • ')
   };
 }
 
@@ -768,6 +937,7 @@ export function evaluateLeg(
     ? String(nextLeg.dest).trim().toUpperCase()
     : '';
   const openJ = normalizeNullableCount(leg.openJ);
+  const openW = normalizeNullableCount(leg.openW);
   const openY = normalizeNullableCount(leg.openY);
   const totalOpen = getLegTotalOpen(leg);
   const standby = normalizeNullableCount(leg.standby ?? leg.standbys);
@@ -776,6 +946,11 @@ export function evaluateLeg(
   const standbyPositions = normalizeStandbyPositions(leg.standbyPositions, leg.standbyPosition);
   const standbyPosition = syncLegacyStandbyPosition(standbyPositions);
   const hasMultiPositions = standbyPositions.length > 1;
+  const horizon = computeWeatherHorizon(leg.depDate, leg.dep || leg.depTime, nowMs);
+  const isCheckInWindow = !horizon.depDate || horizon.hoursOut <= 24;
+  const hasAnyGatePosInput = hasMultiPositions || standbyPosition !== null;
+  const isGatePosConfirmed = hasAnyGatePosInput && isCheckInWindow;
+  const gatePosTentative = hasAnyGatePosInput && !isGatePosConfirmed;
   const opsFlags = [];
   const pushOpsFlag = (flagObj) => {
     if (!flagObj?.label) return;
@@ -985,14 +1160,16 @@ export function evaluateLeg(
   const demand = effectiveStandby + party;
   const ratio = Number((totalOpen / Math.max(1, demand)).toFixed(2));
   const netMargin = totalOpen - demand;
-  const seatsNeeded = hasMultiPositions
-    ? groupStandby.maxPos
-    : (standbyPosition !== null ? standbyPosition + party - 1 : null);
+  const seatsNeeded = isGatePosConfirmed
+    ? (hasMultiPositions
+      ? groupStandby.maxPos
+      : (standbyPosition !== null ? standbyPosition + party - 1 : null))
+    : null;
   const cushion = seatsNeeded !== null ? totalOpen - seatsNeeded : null;
 
   let score = 50;
 
-  if (hasMultiPositions) {
+  if (isGatePosConfirmed && hasMultiPositions) {
     const posListText = standbyPositions.map((p) => `#${p}`).join(', ');
     const groupCount = standbyPositions.length;
 
@@ -1044,7 +1221,7 @@ export function evaluateLeg(
         detail: `${totalOpen} open (J+W+Y) vs first group position #${groupStandby.minPos}`
       });
     }
-  } else if (standbyPosition !== null) {
+  } else if (isGatePosConfirmed && standbyPosition !== null) {
     // Checked-in actual standby list position calculation (single position)
     const posDetail = `${totalOpen} open (J+W+Y) vs ${seatsNeeded} seat${seatsNeeded === 1 ? '' : 's'} needed for Pos #${standbyPosition} (party of ${party})`;
     if (cushion < 0) {
@@ -1105,10 +1282,20 @@ export function evaluateLeg(
       reasons.push(`${priorityMeta.label} boards behind primary metal`);
       pushFactor(`${priorityMeta.label} boarding priority`, -6, { category: 'priority', tone: 'caution', detail: 'ZED pass boards after own-metal employees when ratio < 1.8x' });
     }
+
+    if (gatePosTentative) {
+      const posLbl = formatStandbyPositionsLabel(standbyPositions);
+      const leadLbl = horizon.hoursOut > 48 ? `T-${Math.max(2, horizon.daysOut)}d` : `T-${Math.round(horizon.hoursOut)}h`;
+      pushFactor(`Tentative Pre-Check-In ${posLbl} (${leadLbl})`, 0, {
+        category: 'horizon',
+        tone: 'neutral',
+        detail: 'Check-in opens at T-24h — early listing order is not locked; scored using open seats & booking-curve risk until T-24h'
+      });
+    }
   }
 
   if (leg.isLastFlightOut) {
-    if (standbyPosition !== null) {
+    if (isGatePosConfirmed && standbyPosition !== null) {
       if (cushion <= 1) {
         score -= 14;
         reasons.push('LAST FLIGHT OUT — high overnight stranding risk');
@@ -1171,13 +1358,23 @@ export function evaluateLeg(
     }
   }
 
-  // Real-World Non-Rev Modifiers: Commuter Hubs, Business/Return Peak Waves, Holidays, Aircraft Gauge & ZED Cabin Eligibility
-  const hasGatePos = standbyPosition !== null;
-  const evalCtx = { priorityMeta, totalOpen, netMargin, ratio, hasGatePos, gateCushion: cushion };
+  // Real-World Non-Rev Modifiers: Commuter Hubs, Business/Return Peak Waves, Holidays, Aircraft Gauge, Booking Curve & ZED Cabin Eligibility
+  const hasGatePos = isGatePosConfirmed;
+  const aircraftEval = evaluateAircraftGauge(leg.aircraft, leg.origin, leg.dest);
+  const evalCtx = {
+    priorityMeta,
+    totalOpen,
+    netMargin,
+    ratio,
+    hasGatePos,
+    gateCushion: cushion,
+    hoursOut: horizon.hoursOut
+  };
 
-  const commuterEval = evaluateCommuterPressure(leg, evalCtx);
-  const schedEval = evaluateBusinessHourAndDayRisk(leg, evalCtx);
   const holidayEval = evaluateHolidayPeakRisk(leg, evalCtx);
+  const isHolidayPeak = Boolean(holidayEval);
+  const commuterEval = evaluateCommuterPressure(leg, evalCtx);
+  const schedEval = evaluateBusinessHourAndDayRisk(leg, { ...evalCtx, isHolidayPeak });
 
   // Cap combined negative soft demand-pressure modifiers (commuter + peak-hour + holiday) at -12 pts
   // so soft demand heuristics inform borderline calls without overriding massive open seat counts.
@@ -1206,8 +1403,36 @@ export function evaluateLeg(
   applySoftDemandFactor(schedEval, 'schedule');
   applySoftDemandFactor(holidayEval, 'seasonal');
 
+  // Lead-Time Booking-Curve & Cabin Sellout Realism (> 24h before departure)
+  const bookingCurve = evaluateBookingCurveRisk(leg, {
+    horizon,
+    totalOpen,
+    openJ,
+    openW,
+    standby: effectiveStandby,
+    party,
+    aircraftGauge: aircraftEval.gauge,
+    isHolidayPeak,
+    holidayName: holidayEval?.holidayName || ''
+  });
+  if (bookingCurve.active && bookingCurve.totalDelta < 0) {
+    score += bookingCurve.totalDelta;
+    reasons.push(bookingCurve.label);
+    if (bookingCurve.flag) {
+      if (bookingCurve.severity === 'HIGH') {
+        if (!opsFlags.some((f) => f.label === bookingCurve.flag.label)) opsFlags.unshift(bookingCurve.flag);
+      } else {
+        pushOpsFlag(bookingCurve.flag);
+      }
+    }
+    pushFactor(bookingCurve.label, bookingCurve.totalDelta, {
+      category: 'horizon',
+      tone: bookingCurve.severity === 'HIGH' ? 'nogo' : 'caution',
+      detail: bookingCurve.detail
+    });
+  }
+
   // Aircraft Gauge: Regional Jet W&B vs. Widebody no-show turnover
-  const aircraftEval = evaluateAircraftGauge(leg.aircraft, leg.origin, leg.dest);
   if (aircraftEval.gauge === 'REGIONAL') {
     const rjPen = (hasGatePos && cushion !== null && cushion >= 6) ? -2 : aircraftEval.delta;
     score += rjPen;
@@ -1267,7 +1492,6 @@ export function evaluateLeg(
   const destState = airportStates[destCode] || {};
   const origRisk = origState.risk || getAirportProfile(origCode).defaultRisk;
   const destRisk = destState.risk || getAirportProfile(destCode).defaultRisk;
-  const horizon = computeWeatherHorizon(leg.depDate, leg.dep || leg.depTime, nowMs);
 
   const destRoleLabel = resolvedHasOnwardConnection
     ? 'Connecting Hub'
@@ -1445,6 +1669,18 @@ export function evaluateLeg(
 
   score = Math.max(0, Math.min(100, Math.round(score)));
 
+  // Far-out lead-time certainty cap: flights days/weeks out cannot claim 95% gate-side certainty
+  // while revenue sales, non-rev surges, and weather forecasts remain unsettled.
+  if (bookingCurve.active && bookingCurve.maxScoreCap < 100 && score > bookingCurve.maxScoreCap) {
+    const capDelta = bookingCurve.maxScoreCap - score;
+    score = bookingCurve.maxScoreCap;
+    pushFactor(`Lead-Time Certainty Cap (${bookingCurve.tierLabel})`, capDelta, {
+      category: 'horizon',
+      tone: 'neutral',
+      detail: `Flights at ${bookingCurve.tierLabel} are capped at ${bookingCurve.maxScoreCap}% until check-in (T-24h) & forecast windows settle`
+    });
+  }
+
   let verdict = 'GO';
   let overrideNote = null;
   if (score < 45 || activeGroundStop) {
@@ -1468,6 +1704,8 @@ export function evaluateLeg(
     standbyPosition,
     standbyPositions,
     groupStandby,
+    gatePosTentative,
+    bookingCurve,
     seatsNeeded,
     cushion,
     priorityMeta,

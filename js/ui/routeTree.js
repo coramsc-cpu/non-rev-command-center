@@ -193,7 +193,8 @@ function ratioColorClass(ev) {
   const positions = Array.isArray(ev.standbyPositions)
     ? ev.standbyPositions
     : (ev.standbyPosition !== null && ev.standbyPosition !== undefined ? [ev.standbyPosition] : []);
-  const allGroupClears = positions.length > 0 &&
+  const allGroupClears = !ev.gatePosTentative &&
+    positions.length > 0 &&
     ev.totalOpen !== null &&
     ev.totalOpen !== undefined &&
     ev.totalOpen >= Math.max(...positions);
@@ -638,8 +639,17 @@ export function buildHeroOperationalTakeaway(activeTrip, evaluation) {
   }
 
   const positions = Array.isArray(ev.standbyPositions) ? ev.standbyPositions : [];
+  const bc = ev.bookingCurve;
 
-  if (party > 1 && positions.length > 1 && ev.groupStandby && ev.totalOpen !== null) {
+  if (bc?.active && bc.severity === 'HIGH' && ev.totalOpen !== null) {
+    const premTxt = bc.premiumSoldOut ? ' (J0 W0)' : '';
+    const posTxt = ev.gatePosTentative && positions.length
+      ? `${formatStandbyPositionsLabel(positions)} tentative until T-24h`
+      : `${ev.standby ?? 0} listed (unformed until T-24h)`;
+    return `${prefix}High sellout risk (${bc.tierLabel}): ${ev.totalOpen} open${premTxt} · ${posTxt}`;
+  }
+
+  if (party > 1 && positions.length > 1 && ev.groupStandby && !ev.gatePosTentative && ev.totalOpen !== null) {
     const posLbl = formatStandbyPositionsLabel(positions);
     if (ev.groupStandby.status === 'ALL_CLEAR') {
       const buf = ev.groupStandby.buffer;
@@ -651,7 +661,7 @@ export function buildHeroOperationalTakeaway(activeTrip, evaluation) {
     return `${prefix}Seat deficit (${posLbl}): 0 of ${positions.length} clear ${ev.totalOpen} seats`;
   }
 
-  if (positions.length === 1 && ev.totalOpen !== null && ev.cushion !== null) {
+  if (positions.length === 1 && !ev.gatePosTentative && ev.totalOpen !== null && ev.cushion !== null) {
     const pos = positions[0];
     const totalListed = Math.max(pos, Number(ev.standby) || 0);
     const buf = ev.cushion;
@@ -667,6 +677,16 @@ export function buildHeroOperationalTakeaway(activeTrip, evaluation) {
   }
 
   if (ev.totalOpen !== null && ev.standby !== null && ev.netMargin !== null) {
+    if (bc?.active && bc.hoursOut > 48) {
+      const lead = bc.severity === 'MOD'
+        ? `Booking-curve watch (${bc.tierLabel})`
+        : `Early snapshot (${bc.tierLabel})`;
+      const posNote = ev.gatePosTentative && positions.length
+        ? ` · ${formatStandbyPositionsLabel(positions)} tentative until T-24h`
+        : '';
+      const partyTxt = party > 1 ? ` + party of ${party}` : '';
+      return `${prefix}${lead}: ${ev.totalOpen} open for ${ev.standby} listed${partyTxt}${posNote}`;
+    }
     const margin = ev.netMargin;
     const lead = margin >= 6
       ? 'Strong margin'
@@ -678,7 +698,10 @@ export function buildHeroOperationalTakeaway(activeTrip, evaluation) {
     const bufTxt = margin > 0 ? `+${margin} buffer` : margin === 0 ? '0 buffer' : `${Math.abs(margin)} short`;
     const partyTxt = party > 1 ? ` + party of ${party}` : '';
     const ratioTxt = ev.ratio !== null ? ` · ${ev.ratio.toFixed(2)}x` : '';
-    return `${prefix}${lead}: ${ev.totalOpen} seats for ${ev.standby} listed${partyTxt} (${bufTxt}${ratioTxt})`;
+    const posNote = ev.gatePosTentative && positions.length
+      ? ` · ${formatStandbyPositionsLabel(positions)} tentative`
+      : '';
+    return `${prefix}${lead}: ${ev.totalOpen} seats for ${ev.standby} listed${partyTxt} (${bufTxt}${ratioTxt})${posNote}`;
   }
 
   return evaluation.summary || 'Standby loads evaluated.';
@@ -958,13 +981,14 @@ export function buildSeatSafetyModel(leg, ev, partySize = 1) {
   const cabinSub = hasSeatInput ? `J${jVal} W${wVal} Y${yVal ?? '—'}` : 'Enter J / W / Y';
 
   let stbyHeadline = '— stby';
+  const tentMark = ev?.gatePosTentative ? '*' : '';
   if (party > 1 && positions.length > 1) {
     const pLbl = formatStandbyPositionsLabel(positions);
-    stbyHeadline = leg.standby !== null ? `${pLbl} / ${leg.standby}` : pLbl;
+    stbyHeadline = leg.standby !== null ? `${pLbl}${tentMark} / ${leg.standby}` : `${pLbl}${tentMark}`;
   } else if (positions.length === 1) {
     const pos = positions[0];
     const listed = leg.standby !== null ? Math.max(pos, Number(leg.standby)) : null;
-    stbyHeadline = listed !== null ? `#${pos} / ${listed} stby` : `Pos #${pos}`;
+    stbyHeadline = listed !== null ? `#${pos}${tentMark} / ${listed} stby` : `Pos #${pos}${tentMark}`;
   } else if (leg.standby !== null) {
     stbyHeadline = `${leg.standby} stby`;
   }
@@ -1001,7 +1025,7 @@ export function buildSeatSafetyModel(leg, ev, partySize = 1) {
     barTone = 'neutral';
     fillPct = hasAnyLoad ? 24 : 0;
     bufferText = leg.openY === null ? 'Add Main Y' : 'Add Standbys';
-  } else if (party > 1 && ev?.groupStandby?.status === 'PARTIAL') {
+  } else if (party > 1 && !ev?.gatePosTentative && ev?.groupStandby?.status === 'PARTIAL') {
     barTone = 'caution';
     fillPct = Math.max(20, Math.min(84, Math.round((ev.groupStandby.clearedCount / party) * 100)));
     bufferText = `${ev.groupStandby.clearedCount}/${party} clear`;
@@ -1022,7 +1046,10 @@ export function buildSeatSafetyModel(leg, ev, partySize = 1) {
         ? Math.round(((totalOpen - Math.max(0, demandUsed - 1)) / totalOpen) * 100)
         : 14;
       fillPct = Math.max(16, Math.min(100, safetyRatio));
-      bufferText = `+${effectiveBuffer} buffer`;
+      const isFarBookingWindow = Boolean(ev?.bookingCurve?.active && ev.bookingCurve.hoursOut > 48);
+      bufferText = isFarBookingWindow
+        ? `+${effectiveBuffer} now · ${ev.bookingCurve.tierLabel}`
+        : `+${effectiveBuffer} buffer`;
     }
   }
 
@@ -1112,6 +1139,12 @@ function renderLoadQuickEditor(leg, ev, partySize = 1) {
         ${renderStepperField({ legId: leg.id, field: 'openJ', label: 'First / J', value: leg.openJ, max: 100 })}
         ${renderStepperField({ legId: leg.id, field: 'openW', label: 'Prem W', value: leg.openW, max: 100 })}
       </div>
+
+      ${ev?.gatePosTentative ? `
+        <div class="load-popover__hint">
+          Pre-check-in (${escapeHtml(ev.bookingCurve?.tierLabel || '&gt;24h')}): <strong>Pos</strong> is saved as tentative and locks in automatically at T-24h check-in.
+        </div>
+      ` : ''}
 
       ${party > 1 ? `
         <div class="load-popover__group">
